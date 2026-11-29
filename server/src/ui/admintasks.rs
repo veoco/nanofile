@@ -765,14 +765,11 @@ fn skip_pending_key(reason: SkipReason) -> Option<&'static str> {
     }
 }
 
-/// The name of the job a run belongs to. A run outlives its job, so the lookup
-/// walks: a job this build runs, a retired slug it still names, the slug itself.
+/// The name of the job a run belongs to. A run outlives its job, so a slug this
+/// build no longer runs falls back to the slug itself.
 fn run_name(slug: &str, t: &I18n) -> String {
-    if let Some(key) = JobKey::from_slug(slug) {
-        return t.tr(&job_name_key(key)).to_string();
-    }
-    match crate::tasks::spec::retired_job_name_key(slug) {
-        Some(key) => t.tr(key).to_string(),
+    match JobKey::from_slug(slug) {
+        Some(key) => t.tr(&job_name_key(key)).to_string(),
         None => slug.to_string(),
     }
 }
@@ -1427,13 +1424,6 @@ mod tests {
         let t = I18n::get(None);
         assert_eq!(run_name("gc", t), "Garbage collection");
         assert_eq!(run_name("retired-job", t), "retired-job");
-        // A slug this build retired still has a name, so its rows do not read
-        // as code vocabulary.
-        assert_eq!(run_name("share-link-cleanup", t), "Share link cleanup");
-        assert_eq!(
-            run_name("temp-upload-cleanup", t),
-            "Temporary upload cleanup"
-        );
     }
 
     /// A stale bookmark must not ask for a slug or verdict that does not exist.
@@ -1499,25 +1489,6 @@ mod tests {
         assert_eq!(outcomes[0].label, "All results");
         assert_eq!(outcomes[1].id, "succeeded");
         assert_eq!(outcomes[1].label, "Succeeded");
-    }
-
-    /// Every retired slug has a name in every language: its rows stay in the journal.
-    #[test]
-    fn every_retired_job_is_named_in_every_language() {
-        for (slug, name_key) in crate::tasks::spec::RETIRED_JOBS {
-            assert_eq!(
-                crate::tasks::spec::retired_job_name_key(slug),
-                Some(*name_key),
-                "{slug} is not resolvable"
-            );
-            assert!(
-                !name_key.ends_with("_desc"),
-                "{slug} has no registry row to describe"
-            );
-            for t in languages() {
-                assert_ne!(t.tr(name_key), *name_key, "{name_key} is missing");
-            }
-        }
     }
 
     /// A submitted run has no account, and an account can be deleted while its

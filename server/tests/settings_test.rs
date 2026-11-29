@@ -452,12 +452,6 @@ async fn a_setting_captured_at_startup_reports_the_hook_that_applies_it() {
             "8",
             infra::settings::Hook::SyncStatics,
         ),
-        (
-            Section::Email,
-            "email.enabled",
-            "true",
-            infra::settings::Hook::MailDrain,
-        ),
         // The media helper is a grant, not a command line: the sandbox has to
         // re-resolve it, which is the same hook the sandbox's own settings use.
         (
@@ -557,12 +551,6 @@ async fn every_settings_page_renders_for_an_admin_only() {
             section == infra::settings::Section::Advanced,
             "{path} rendered the layering policy on the wrong page"
         );
-    }
-    {
-        let path = "/sysadmin/settings/general/";
-        let (status, html) = page(&server, &admin, path).await;
-        assert_eq!(status, 200, "the first page's old id must still render");
-        assert!(html.matches("class=\"badge").count() >= 2, "{path}");
     }
     let (status, _) = page(&server, &admin, "/sysadmin/settings/nope/").await;
     assert_eq!(status, 200);

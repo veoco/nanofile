@@ -42,12 +42,6 @@ pub struct SearchTrashQuery {
 type RevertTrashBody = HashMap<String, Vec<String>>;
 
 #[derive(Deserialize)]
-pub struct RevertDirentsForm {
-    pub commit_id: String,
-    pub file_names: Option<String>,
-}
-
-#[derive(Deserialize)]
 pub struct CleanTrashBody {
     pub keep_days: Option<i64>,
 }

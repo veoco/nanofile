@@ -1105,10 +1105,6 @@ impl TaskSystem {
         }
     }
 
-    pub fn is_shutting_down(&self) -> bool {
-        self.shutdown_token().is_cancelled()
-    }
-
     /// Start the interval loops for every periodic job, the load sampler and the
     /// single run sweeper. Called once per generation, after registration.
     pub fn start_schedules(&self) {
@@ -1335,11 +1331,6 @@ impl TaskSystem {
     /// The priority of a registered job, for the admin listing.
     pub fn priority_of(&self, key: JobKey) -> Option<Priority> {
         self.job(key).map(|job| job.spec.priority)
-    }
-
-    /// The terminal state a run would show if it were stopped now.
-    pub fn state_of(&self, id: &RunId) -> Option<JobState> {
-        self.inner.store.get(id).map(|run| run.state)
     }
 }
 

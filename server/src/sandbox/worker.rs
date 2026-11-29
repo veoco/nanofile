@@ -880,17 +880,19 @@ fn measure_capability(profile: Profile) -> Result<Report, String> {
 
 /// Point the worker at a specific binary instead of this process's own.
 ///
-/// For tests: Cargo builds the binary and the integration test separately, and the
+/// Test support: Cargo builds the binary and the integration test separately, and the
 /// test process cannot re-execute itself. Returns whether *this* call set it, since
 /// the value is process-global and set once.
+#[doc(hidden)]
 pub fn configure_executable(path: PathBuf) -> bool {
     EXECUTABLE.set(path).is_ok()
 }
 
 /// Whether a worker binary has already been named.
 ///
-/// The value is process-global and set once, so the caller that must win is the one
-/// that went first.
+/// Test support: the value is process-global and set once, so the caller that must
+/// win is the one that went first.
+#[doc(hidden)]
 pub fn executable_is_configured() -> bool {
     EXECUTABLE.get().is_some()
 }

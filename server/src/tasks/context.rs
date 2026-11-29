@@ -239,10 +239,6 @@ impl JobContext {
         self.progress.report(done, total, None);
     }
 
-    pub fn report_with_message(&self, done: u64, total: Option<u64>, message: impl Into<String>) {
-        self.progress.report(done, total, Some(message.into()));
-    }
-
     /// Record a small fact the client-compatibility projection needs after the
     /// run's params have been released.
     pub fn set_detail(&self, key: &str, value: serde_json::Value) {

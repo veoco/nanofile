@@ -235,13 +235,6 @@ impl SettingsService {
         )
     }
 
-    pub fn resolved_for(&self, section: Section) -> Vec<Resolved> {
-        self.resolved()
-            .into_iter()
-            .filter(|entry| entry.def.section == section)
-            .collect()
-    }
-
     pub fn resolved_one(&self, key: &str) -> Option<Resolved> {
         self.resolved()
             .into_iter()

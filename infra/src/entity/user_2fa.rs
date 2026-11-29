@@ -8,14 +8,18 @@ pub struct Model {
     pub user_id: i32,
     #[sea_orm(not_null)]
     pub totp_secret: String,
+    /// Write-only historical column: TOTP verification is fixed to SHA1.
     #[sea_orm(not_null, default_value = "SHA1")]
     pub algorithm: String,
+    /// Write-only historical column: TOTP verification is fixed to 6 digits.
     #[sea_orm(not_null, default_value = 6)]
     pub digits: i16,
+    /// Write-only historical column: TOTP verification is fixed to 30 seconds.
     #[sea_orm(not_null, default_value = 30)]
     pub period: i16,
     #[sea_orm(not_null, default_value = false)]
     pub enabled: bool,
+    /// Write-only historical column: when the account enabled 2FA.
     pub enabled_at: Option<i64>,
     /// Highest TOTP time step already accepted. Verification allows ±1 step (~90 s of
     /// skew), so without this an observed code stays usable; rejecting

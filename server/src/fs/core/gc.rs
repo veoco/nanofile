@@ -1,6 +1,5 @@
 use crate::fs::core::upload_activity;
 use crate::repository::Repositories;
-use crate::repository::gc_state::LAST_AUDIT_AT;
 use crate::tasks::run::JobFailure;
 use base::common::{
     FsDirData, FsFileData, S_IFDIR, SEAF_METADATA_TYPE_DIR, SEAF_METADATA_TYPE_FILE,
@@ -360,10 +359,6 @@ impl GcManager {
     }
 
     /// Whether one library's own full audit is due.
-    ///
-    /// The row falls back to the pre-per-library timestamp: an installation upgrading
-    /// from a single whole-server audit time keeps its amortisation instead of
-    /// auditing every library again on the first incremental pass.
     async fn audit_due(
         repos: &Repositories,
         repo_id: &str,
@@ -374,10 +369,7 @@ impl GcManager {
             return Ok(false);
         }
         let key = crate::repository::gc_state::audit_key(repo_id);
-        let last = match repos.gc_state.get_i64(&key).await? {
-            Some(last) => Some(last),
-            None => repos.gc_state.get_i64(LAST_AUDIT_AT).await?,
-        };
+        let last = repos.gc_state.get_i64(&key).await?;
         Ok(match last {
             Some(last) => {
                 now.saturating_sub(last) >= i64::try_from(interval_secs).unwrap_or(i64::MAX)
@@ -2407,61 +2399,6 @@ mod tests {
                 .unwrap(),
             Some(other_time),
             "a library that was not due keeps its old row"
-        );
-    }
-
-    /// An installation that only has the pre-per-library row treats it as every
-    /// library's baseline, so the upgrade does not trigger an audit of everything.
-    #[tokio::test]
-    async fn a_legacy_global_audit_time_still_defers_the_audit() {
-        let db = setup_gc_test_db(0, 0).await;
-        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
-        let (_dir, store) = temp_block_store();
-        let now = chrono::Utc::now().timestamp();
-        let root = "a1".repeat(20);
-        insert_commit(&db, "a2", &root, now).await;
-        insert_fs_object(&db, &root, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
-        let global_time = now - 60;
-        repos
-            .gc_state
-            .set_i64(crate::repository::gc_state::LAST_AUDIT_AT, global_time)
-            .await
-            .unwrap();
-
-        let report = GcManager::garbage_collect_report(
-            &repos,
-            &store,
-            GcPolicy {
-                mode: GcMode::Incremental,
-                audit_interval_secs: 3600,
-                verify_head: false,
-                upload_activity_ttl: None,
-                ..GcPolicy::new(0)
-            },
-            None,
-        )
-        .await
-        .expect("gc succeeds");
-
-        assert_eq!(report.audited_repos, 0);
-        assert_eq!(report.incremental_repos, 1);
-        assert!(
-            repos
-                .gc_state
-                .get_i64(&crate::repository::gc_state::audit_key(REPO))
-                .await
-                .unwrap()
-                .is_none(),
-            "no per-library row is written when the library is not audited"
-        );
-        assert_eq!(
-            repos
-                .gc_state
-                .get_i64(crate::repository::gc_state::LAST_AUDIT_AT)
-                .await
-                .unwrap(),
-            Some(global_time),
-            "the legacy row is read, not rewritten"
         );
     }
 

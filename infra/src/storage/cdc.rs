@@ -165,6 +165,10 @@ fn roll(fingerprint: u64, outgoing: u8, incoming: u8) -> u64 {
 }
 
 /// Compute the chunk offsets of `data` with the production sizes.
+///
+/// Reference implementation for the contract tests: the shipping upload path uses
+/// the streaming [`Chunker`], which yields the same boundaries without buffering the
+/// whole file.
 pub fn file_chunk_cdc(data: &[u8]) -> Vec<(usize, usize)> {
     file_chunk_cdc_with(data, ChunkSizes::SEAFILE)
 }

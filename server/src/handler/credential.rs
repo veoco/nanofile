@@ -19,15 +19,6 @@ use crate::middleware::auth::AuthUser;
 use crate::service::credential::{CredentialKind, CredentialService};
 use base::error::AppError;
 
-pub fn credential_routes() -> axum::Router<Arc<AppState>> {
-    axum::Router::new()
-        .route("/credentials/", axum::routing::get(list_credentials))
-        .route(
-            "/credentials/{kind}/{id}/",
-            axum::routing::delete(revoke_credential),
-        )
-}
-
 /// Everything long-lived the account holds. Requires `device.read`.
 pub async fn list_credentials(
     auth: AuthUser,

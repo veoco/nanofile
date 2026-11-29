@@ -190,12 +190,9 @@ mod tests {
     fn retired_stored_capabilities_are_dropped_not_rejected() {
         // Retired ids name grants no build ever enforced; dropping them keeps an
         // old key usable without widening it, because nothing consults them.
-        let authority = KeyAuthority::from_lookup(&lookup(
-            "file.read,invitation.write,history.manage",
-            false,
-            &[("a", "rw")],
-        ))
-        .expect("retired ids must not break the key");
+        let authority =
+            KeyAuthority::from_lookup(&lookup("file.read,history.write", false, &[("a", "rw")]))
+                .expect("retired ids must not break the key");
         assert!(authority.has(Capability::FileRead));
         assert_eq!(authority.capabilities.len(), 1, "only the live id survives");
     }

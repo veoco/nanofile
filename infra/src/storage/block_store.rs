@@ -340,14 +340,6 @@ impl BlockStorage {
         self.base_dir.join(LAYOUT_MARKER_FILE)
     }
 
-    /// Whether the block root is already on the per-repository layout.
-    pub async fn layout_is_current(&self) -> bool {
-        match tokio::fs::read_to_string(self.layout_marker_path()).await {
-            Ok(v) => v.trim() == LAYOUT_VERSION,
-            Err(_) => false,
-        }
-    }
-
     /// Record that the block root is on the per-repository layout.
     pub async fn write_layout_marker(&self) -> io::Result<()> {
         tokio::fs::write(self.layout_marker_path(), LAYOUT_VERSION.as_bytes()).await
@@ -1243,9 +1235,12 @@ mod tests {
     #[tokio::test]
     async fn layout_marker_roundtrip() {
         let (_root, store) = temp_storage();
-        assert!(!store.layout_is_current().await);
+        assert!(!store.layout_marker_path().exists());
         store.write_layout_marker().await.unwrap();
-        assert!(store.layout_is_current().await);
+        let marker = tokio::fs::read_to_string(store.layout_marker_path())
+            .await
+            .unwrap();
+        assert_eq!(marker.trim(), LAYOUT_VERSION);
     }
 
     #[tokio::test]

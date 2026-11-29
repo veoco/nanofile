@@ -29,29 +29,6 @@ impl SsoService {
         }
     }
 
-    /// Create a new one-time SSO login token (POST /api2/client-login/).
-    pub async fn create_login_token(&self) -> Result<String, AppError> {
-        let token = uuid::Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().timestamp();
-
-        self.repos
-            .sso_login_token
-            .create_sso_token(CreateSsoLoginTokenParams {
-                token: token.clone(),
-                platform: None,
-                device_id: None,
-                device_name: None,
-                client_version: None,
-                status: "pending".to_string(),
-                username: None,
-                api_token: None,
-                created_at: now,
-                expires_at: Some(now + 3600),
-            })
-            .await?;
-        Ok(token)
-    }
-
     /// Create an SSO link token with optional device metadata
     /// (POST /api2/client-sso-link/); returns the raw token.
     pub async fn create_sso_link(

@@ -5,11 +5,8 @@ use std::sync::Arc;
 use base::error::AppError;
 use infra::entity::gc_state;
 
-/// Key for the time of the last full audit pass, as Unix epoch seconds.
-///
-/// Kept as the pre-per-library row: an installation upgrading from a build that
-/// recorded one timestamp for the whole server still gets it as the baseline, so the
-/// first incremental pass does not audit every library again.
+/// Prefix of one library's last-completed full-audit timestamp, in Unix epoch
+/// seconds: [`audit_key`] appends `:{repo_id}`.
 pub const LAST_AUDIT_AT: &str = "last_audit_at";
 
 /// Key of one library's last completed full audit, as Unix epoch seconds.

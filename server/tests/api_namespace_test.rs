@@ -398,7 +398,7 @@ async fn seafile_transfer_paths_stay_at_the_root() {
 
 /// The avatar bytes are served on seahub's public `render_primary` view: the JSON
 /// endpoint mints that path, the bytes come from it without a credential, and the
-/// root spelling released up to 0.1.23 answers a permanent redirect because avatar
+/// root spelling released up to 0.1.24 answers a permanent redirect because avatar
 /// URLs are embedded in pages and clients.
 #[tokio::test]
 async fn the_avatar_image_lives_on_the_seahub_path() {

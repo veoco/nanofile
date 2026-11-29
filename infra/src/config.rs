@@ -174,21 +174,6 @@ impl Default for SyncConfig {
     }
 }
 
-impl SyncConfig {
-    /// Whether received FS objects should be rejected on an id/content mismatch.
-    pub fn reject_fs_object_mismatch(&self) -> bool {
-        !matches!(
-            self.verify_fs_objects.to_ascii_lowercase().as_str(),
-            "log" | "off"
-        )
-    }
-
-    /// Whether to verify at all (strict or log).
-    pub fn verify_fs_objects(&self) -> bool {
-        !matches!(self.verify_fs_objects.to_ascii_lowercase().as_str(), "off")
-    }
-}
-
 /// Web UI localization settings.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]

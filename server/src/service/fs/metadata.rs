@@ -637,24 +637,6 @@ impl MetadataService {
             .collect())
     }
 
-    /// List stored key-value metadata records for a repo.
-    pub async fn get_metadata_records(
-        &self,
-        repo_id: &str,
-    ) -> Result<Vec<serde_json::Value>, AppError> {
-        let records = self.repos.metadata_record.find_by_repo_id(repo_id).await?;
-        Ok(records
-            .into_iter()
-            .map(|r| {
-                serde_json::json!({
-                    "file_path": r.file_path,
-                    "key": r.record_key,
-                    "value": r.record_value,
-                })
-            })
-            .collect())
-    }
-
     /// Legacy key-value metadata record update.
     pub async fn update_metadata_record(
         &self,

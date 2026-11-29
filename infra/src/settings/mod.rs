@@ -59,11 +59,10 @@ impl Section {
         }
     }
 
-    /// Parse a URL segment. `general` is the old name of the first page; accepting it
-    /// keeps an older bookmark on the page it named.
+    /// Parse a URL segment.
     pub fn from_id(value: &str) -> Option<Self> {
         match value {
-            "general" | "server" => Some(Section::Server),
+            "server" => Some(Section::Server),
             "security" => Some(Section::Security),
             "authentication" => Some(Section::Authentication),
             "rate-limits" => Some(Section::RateLimits),
@@ -167,8 +166,6 @@ pub enum Hook {
     NotificationManager,
     /// The process-wide sync-protocol statics (`traversal`, FS-object check).
     SyncStatics,
-    /// The outbound-mail drainer; its task checks the live switch itself.
-    MailDrain,
     /// The process-wide sandbox switch every confined child is told.
     Sandbox,
 }
@@ -195,13 +192,12 @@ pub enum Apply {
 
 impl Hook {
     /// Every hook, for callers that want to re-apply all of them.
-    pub const ALL: [Hook; 7] = [
+    pub const ALL: [Hook; 6] = [
         Hook::RateLimits,
         Hook::TaskSystem,
         Hook::TaskLoad,
         Hook::NotificationManager,
         Hook::SyncStatics,
-        Hook::MailDrain,
         Hook::Sandbox,
     ];
 }
@@ -281,11 +277,6 @@ pub struct SettingDef {
 }
 
 impl SettingDef {
-    /// Identity for `Debug`: the key and apply mode, not the function pointers.
-    pub fn debug_label(&self) -> String {
-        format!("{} ({:?})", self.key, self.apply)
-    }
-
     /// The locale key of this setting's label.
     pub fn label_key(&self) -> String {
         label_key(self.key)
@@ -1311,8 +1302,6 @@ mod tests {
             assert_eq!(Section::from_id(section.id()), Some(section));
         }
         assert_eq!(Section::from_id("nope"), None);
-        // The first page kept its old id as an alias for older bookmarks.
-        assert_eq!(Section::from_id("general"), Some(Section::Server));
     }
 
     /// Every page has a title and a description, and no two share one: a duplicate

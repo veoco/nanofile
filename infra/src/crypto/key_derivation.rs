@@ -255,25 +255,6 @@ pub fn generate_magic(
     }
 }
 
-/// Extract the key portion (the whole magic): 32 bytes for v2/v4, 16 for v1.
-pub fn extract_key_from_magic(magic: &str, enc_version: i32) -> Option<Vec<u8>> {
-    match enc_version {
-        1 => {
-            if magic.len() != 32 {
-                return None;
-            }
-            hex::decode(magic).ok()
-        }
-        2..=4 => {
-            if magic.len() != 64 {
-                return None;
-            }
-            hex::decode(magic).ok()
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,9 +308,6 @@ mod tests {
     fn test_generate_magic_v2() {
         let magic = generate_magic("abc123", "password", 2, "").unwrap();
         assert_eq!(magic.len(), 64);
-
-        let key = extract_key_from_magic(&magic, 2).unwrap();
-        assert_eq!(key.len(), 32);
     }
 
     #[test]
@@ -344,26 +322,6 @@ mod tests {
         let magic1 = generate_magic("repo1", "pass1", 2, "").unwrap();
         let magic2 = generate_magic("repo1", "pass2", 2, "").unwrap();
         assert_ne!(magic1, magic2);
-    }
-
-    #[test]
-    fn test_extract_key_from_magic_v1() {
-        let magic = "abcdef0123456789abcdef0123456789"; // 32 hex chars = 16 bytes
-        let key = extract_key_from_magic(magic, 1).unwrap();
-        assert_eq!(key.len(), 16);
-    }
-
-    #[test]
-    fn test_extract_key_from_magic_v2() {
-        let magic = generate_magic("r", "pw", 2, "").unwrap();
-        let key = extract_key_from_magic(&magic, 2).unwrap();
-        assert_eq!(key.len(), 32);
-    }
-
-    #[test]
-    fn test_extract_key_from_magic_invalid() {
-        assert!(extract_key_from_magic("too_short", 2).is_none());
-        assert!(extract_key_from_magic("nothex__nothex__nothex__nothex__nothex__", 2).is_none());
     }
 
     #[test]

@@ -593,19 +593,6 @@ pub async fn verify_link_password(
     .await)
 }
 
-pub async fn check_share_link_password(
-    link: &infra::entity::share_link::Model,
-    provided_password: Option<&str>,
-    password_hash_iterations: u32,
-) -> Result<bool, AppError> {
-    verify_link_password(
-        link.password.as_deref(),
-        provided_password,
-        password_hash_iterations,
-    )
-    .await
-}
-
 /// Fire-and-forget view count increment.
 pub fn increment_view_cnt(
     share_link_repo: Arc<dyn crate::repository::share_link::ShareLinkRepository>,

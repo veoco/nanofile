@@ -39,7 +39,7 @@ pub struct GenerateForm {
     pub csrf_token: Option<String>,
 }
 
-/// GET /profile/invitations/ — list invitation codes (admin only).
+/// GET /settings/invitations/ — list invitation codes (admin only).
 pub async fn list_invitations(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -86,7 +86,7 @@ pub async fn list_invitations(
     Ok(Html(html))
 }
 
-/// POST /profile/invitations/ — create a new invitation code (admin only).
+/// POST /settings/invitations/ — create a new invitation code (admin only).
 pub async fn generate_invitation(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -107,7 +107,7 @@ pub async fn generate_invitation(
     Ok((StatusCode::FOUND, [("Location", "/settings/invitations/")]).into_response())
 }
 
-/// POST /profile/invitations/{id}/delete — remove an invitation code (admin only).
+/// POST /settings/invitations/{id}/delete — remove an invitation code (admin only).
 pub async fn delete_invitation(
     user: WebUser,
     State(state): State<Arc<AppState>>,

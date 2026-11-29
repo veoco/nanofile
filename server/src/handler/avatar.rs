@@ -132,7 +132,7 @@ pub fn render_primary_routes() -> Router<Arc<AppState>> {
     )
 }
 
-/// `/avatars/user/{email}/resized/{size}/` — the image route's home up to 0.1.23.
+/// `/avatars/user/{email}/resized/{size}/` — the image route's home through 0.1.24.
 ///
 /// It answers a permanent redirect, not a 404: the URLs are embedded in
 /// responses and pages, so a browser holding one keeps rendering the image.

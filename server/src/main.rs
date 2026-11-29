@@ -509,9 +509,7 @@ fn main() -> anyhow::Result<()> {
                      [server] secret_key) to a strong, persisted value."
                 );
             }
-            if config.server.secret_key.is_empty()
-                || config.server.secret_key == "nanofile-server-secret"
-            {
+            if config.server.secret_key.is_empty() {
                 let mut key = [0u8; 32];
                 rand::rng().fill_bytes(&mut key);
                 config.server.secret_key = hex::encode(key);
@@ -1516,7 +1514,6 @@ mod secret_strength_tests {
     #[test]
     fn rejects_empty_and_placeholder() {
         assert!(!secret_is_strong(""));
-        assert!(!secret_is_strong("nanofile-server-secret"));
         assert!(!secret_is_strong("short-secret"));
     }
 

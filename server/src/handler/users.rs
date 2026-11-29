@@ -6,11 +6,9 @@
 //! `get_user_info()` with the parts Nanofile stores (no login id, no contact-email
 //! profile, no social auth, and `role` is always `default`).
 
-use axum::Router;
 use axum::{
     Json,
     extract::{Path, Query, State},
-    routing::get,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,15 +20,6 @@ use crate::middleware::auth::AuthUser;
 use crate::service::admin::UserAdminInfo;
 use crate::service::user::{effective_quota_total, primary_avatar_url};
 use base::error::AppError;
-
-pub fn admin_user_routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/users/", get(list_users).post(create_user))
-        .route(
-            "/users/{user_id}/",
-            get(get_user).put(update_user).delete(delete_user),
-        )
-}
 
 /// seahub's list query parameters. `role` and `source` are accepted for shape
 /// compatibility; Nanofile has no roles and no LDAP, so a non-default role

@@ -27,7 +27,7 @@ pub fn default_avatar_bytes() -> &'static [u8] {
 ///
 /// This is seahub's public avatar view (`/avatar/render_primary/{user}/{size}/`,
 /// the target of its `primary_avatar` template tag). The image bytes are served
-/// from the same path; the top-level `/avatars/…` spelling of 0.1.23 and earlier
+/// from the same path; the top-level `/avatars/…` spelling of 0.1.24 and earlier
 /// answers a permanent redirect.
 pub fn primary_avatar_url(email: &str, size: u32) -> String {
     format!("/avatar/render_primary/{}/{}/", email, size)

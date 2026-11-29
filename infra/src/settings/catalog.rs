@@ -1244,7 +1244,7 @@ pub static CATALOG: &[SettingDef] = &[
         Email,
         "NANOFILE_EMAIL_ENABLED",
         Kind::Bool,
-        Apply::LiveWithHook(Hook::MailDrain),
+        Apply::Live,
         |c| fmt_bool(c.email.enabled),
         |c, v| {
             c.email.enabled = parse_bool(v)?;

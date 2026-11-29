@@ -219,35 +219,6 @@ impl AppState {
         Self::build(db, layers, temp_file_manager, None, IndexerSlot::Create)
     }
 
-    /// Build with the real layers: the config file plus the saved settings.
-    ///
-    /// The saved rows are read here, so every setting's value is decided in one place.
-    pub fn new_with_layers(
-        db: DatabaseConnection,
-        layers: SettingsLayers,
-        temp_file_manager: TempFileManager,
-    ) -> Self {
-        Self::build(db, layers, temp_file_manager, None, IndexerSlot::Create)
-    }
-
-    /// Build with a task system that outlives this generation: the binary passes the
-    /// process-lifetime instance, so run history and schedule state survive an in-place
-    /// restart; tests and callers without a process loop get a private one.
-    pub fn new_with_layers_and_tasks(
-        db: DatabaseConnection,
-        layers: SettingsLayers,
-        temp_file_manager: TempFileManager,
-        tasks: Arc<TaskSystem>,
-    ) -> Self {
-        Self::build(
-            db,
-            layers,
-            temp_file_manager,
-            Some(tasks),
-            IndexerSlot::Create,
-        )
-    }
-
     /// Build with the process-lifetime task system *and* the index writer selected
     /// for this generation. The binary uses this so a restart reuses the writer
     /// instead of trying to lock the index directory a second time.
@@ -573,8 +544,6 @@ impl AppState {
                         &config.sync.verify_fs_objects,
                     );
                 }
-                // The outbox drainer is always registered and checks the live switch itself.
-                Hook::MailDrain => {}
                 Hook::Sandbox => {
                     crate::sandbox::worker::configure_requirement(
                         crate::sandbox::Requirement::new(config.sandbox.enabled),

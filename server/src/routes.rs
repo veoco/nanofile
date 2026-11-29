@@ -327,7 +327,8 @@ pub fn api_routes() -> Router<Arc<AppState>> {
 /// Nothing here exists in Seafile's official reference or in the seahub server:
 /// these are this project's own API (API keys and the credential inventory,
 /// search/index controls, EXIF, library visibility, and the pre-move block URL
-/// kept for links minted before 0.1.24). Keeping them on a prefix of their own is
+/// kept for links minted before the 0.1.25 move). Keeping them on a prefix of
+/// their own is
 /// what lets `/api2/` and `/api/v2.1/` be read as "the Seafile API" without a
 /// Nanofile invention mixed in, and the same rule holds for the fileserver
 /// surface at the root.

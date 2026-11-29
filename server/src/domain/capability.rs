@@ -71,8 +71,6 @@ pub enum Capability {
 pub enum CapabilityDomain {
     Account,
     Device,
-    /// Reserved for the retired invitation grants; no live capability maps here.
-    Invitation,
     Library,
     File,
     Trash,
@@ -88,10 +86,9 @@ pub enum CapabilityDomain {
 }
 
 impl CapabilityDomain {
-    pub const ALL: [CapabilityDomain; 15] = [
+    pub const ALL: [CapabilityDomain; 14] = [
         CapabilityDomain::Account,
         CapabilityDomain::Device,
-        CapabilityDomain::Invitation,
         CapabilityDomain::Library,
         CapabilityDomain::File,
         CapabilityDomain::Trash,
@@ -110,7 +107,6 @@ impl CapabilityDomain {
         match self {
             CapabilityDomain::Account => "account",
             CapabilityDomain::Device => "device",
-            CapabilityDomain::Invitation => "invitation",
             CapabilityDomain::Library => "library",
             CapabilityDomain::File => "file",
             CapabilityDomain::Trash => "trash",
@@ -308,28 +304,19 @@ impl Capability {
 
 /// Identifiers that were once grantable and are not any more.
 ///
-/// A capability is offered only while something enforces it: `invitation.*` was
-/// a session-only admin feature with no route, `history.manage` had nothing
-/// beyond `history.read`/`history.write` (and `history.write` retired when the
-/// revision restore became `operation=revert` on the file endpoint), and
-/// `member.*`/`group.read` guarded sharing and groups that are gone (the
-/// remaining group routes are stubs gated on `library.read`, as is
-/// `related-users`).
+/// A capability is offered only while something enforces it. `history.write`
+/// was grantable from v0.1.15 until the revision restore became
+/// `operation=revert` on the file endpoint, so a key minted in that window may
+/// still name it. The other identifiers once listed here (`invitation.*`,
+/// `history.manage`, `member.*`, `group.read`) never left the initial-release
+/// window and no released key can carry them.
 ///
-/// A stored list may still name them: a key minted from `full` or `readonly_all`
-/// before this build carries them. Stored lists drop such ids
+/// A stored list may still name `history.write`: a key minted from `full` or
+/// `readonly_all` before this build carries it. Stored lists drop it
 /// ([`CapabilitySet::parse_stored`]) — a grant nothing consults cannot make a key
 /// more permissive — while client input remains strict ([`CapabilitySet::parse`]
 /// rejects a retired id rather than accepting a no-op).
-pub const RETIRED_IDS: &[&str] = &[
-    "invitation.read",
-    "invitation.write",
-    "history.manage",
-    "history.write",
-    "member.read",
-    "member.write",
-    "group.read",
-];
+pub const RETIRED_IDS: &[&str] = &["history.write"];
 
 /// Capabilities implied by another capability, applied on parse so a stored list
 /// never needs the implied entries: a client posting only `file.write` still gets
@@ -720,7 +707,7 @@ mod tests {
     #[test]
     fn retired_ids_are_dropped_from_stored_lists_but_rejected_as_input() {
         // A key minted by an older build keeps working with what we can enforce.
-        let parsed = CapabilitySet::from_canonical("invitation.read,file.read,history.manage")
+        let parsed = CapabilitySet::from_canonical("history.write,file.read")
             .expect("stored lists tolerate retirement");
         assert_eq!(parsed, set(&["file.read"]));
         assert_eq!(parsed.to_canonical(), "file.read");

@@ -80,12 +80,6 @@ pub enum AppError {
     /// needs the 403 plain-text shape above; one variant each keeps both.
     #[error("file is locked: {0}")]
     LockedDelete(String),
-
-    #[error("two factor auth token is missing")]
-    TwoFactorRequired,
-
-    #[error("invalid two factor auth token")]
-    TwoFactorInvalid,
 }
 
 impl AppError {
@@ -213,14 +207,6 @@ mod into_response_impl {
                 AppError::LockedDelete(path) => (
                     StatusCode::LOCKED,
                     json!({ "error_msg": format!("File {} is locked", path) }),
-                ),
-                AppError::TwoFactorRequired => (
-                    StatusCode::BAD_REQUEST,
-                    json!({"non_field_errors": ["Two factor auth token is missing."]}),
-                ),
-                AppError::TwoFactorInvalid => (
-                    StatusCode::BAD_REQUEST,
-                    json!({"non_field_errors": ["Invalid two factor auth token."]}),
                 ),
             };
 

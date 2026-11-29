@@ -209,13 +209,6 @@ impl AccessTokenManager {
         }
     }
 
-    /// Bind an upload token to its upload link. Kept for callers that only know
-    /// the link id; [`Self::set_upload_link`] additionally carries the link's
-    /// expiry.
-    pub fn set_upload_link_id(&self, token: &str, link_id: i32) {
-        self.set_upload_link(token, link_id, None);
-    }
-
     /// Bind a block-download token to the file whose blocks it may serve.
     ///
     /// Seafile's block URL names only the token and the block id, so the file id

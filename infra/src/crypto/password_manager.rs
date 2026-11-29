@@ -52,15 +52,6 @@ impl PasswordManager {
         }
     }
 
-    /// Create a new PasswordManager with a custom TTL and 10k max entries.
-    pub fn new_with_ttl(ttl_secs: i64) -> Self {
-        Self {
-            cache: Arc::new(RwLock::new(HashMap::new())),
-            ttl_secs,
-            max_entries: 10_000,
-        }
-    }
-
     fn cache_key(repo_id: &str, user_id: i32) -> String {
         format!("{}:{}", repo_id, user_id)
     }
@@ -200,24 +191,11 @@ impl PasswordManager {
         }
     }
 
-    /// Remove a cached password entry.
-    pub async fn remove_password(&self, repo_id: &str, user_id: i32) {
-        let mut cache = self.cache.write().await;
-        cache.remove(&Self::cache_key(repo_id, user_id));
-    }
-
     /// Remove all cached passwords for a repo (e.g. when repo is deleted).
     pub async fn remove_repo(&self, repo_id: &str) {
         let mut cache = self.cache.write().await;
         let prefix = format!("{}:", repo_id);
         cache.retain(|k, _| !k.starts_with(&prefix));
-    }
-
-    /// Remove all cached passwords for a user (e.g. on logout).
-    pub async fn remove_user(&self, user_id: i32) {
-        let mut cache = self.cache.write().await;
-        let suffix = format!(":{}", user_id);
-        cache.retain(|k, _| !k.ends_with(&suffix));
     }
 
     /// Remove all expired entries and return the count; the task `Scheduler` owns the
@@ -336,26 +314,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_remove_password() {
-        let mgr = PasswordManager::new();
-        let repo_id = "test-repo-id-123456789012345678901234567890123456";
-        let (magic, random_key, salt) = create_test_magic_and_key();
-
-        mgr.set_password(
-            repo_id,
-            1,
-            "test-password",
-            &magic_material(2, &magic, &random_key, &salt),
-        )
-        .await
-        .unwrap();
-        assert!(mgr.is_password_set(repo_id, 1).await);
-
-        mgr.remove_password(repo_id, 1).await;
-        assert!(!mgr.is_password_set(repo_id, 1).await);
-    }
-
-    #[tokio::test]
     async fn test_different_users_independent() {
         let mgr = PasswordManager::new();
         let repo_id = "test-repo-id-123456789012345678901234567890123456";
@@ -381,25 +339,9 @@ mod tests {
         assert!(mgr.is_password_set(repo_id, 1).await);
         assert!(mgr.is_password_set(repo_id, 2).await);
 
-        mgr.remove_user(1).await;
+        mgr.remove_repo(repo_id).await;
         assert!(!mgr.is_password_set(repo_id, 1).await);
-        assert!(mgr.is_password_set(repo_id, 2).await);
-    }
-
-    #[tokio::test]
-    async fn test_new_with_ttl() {
-        let mgr = PasswordManager::new_with_ttl(3600);
-        let repo_id = "test-repo-id-123456789012345678901234567890123456";
-        let (magic, random_key, salt) = create_test_magic_and_key();
-        mgr.set_password(
-            repo_id,
-            1,
-            "test-password",
-            &magic_material(2, &magic, &random_key, &salt),
-        )
-        .await
-        .unwrap();
-        assert!(mgr.is_password_set(repo_id, 1).await);
+        assert!(!mgr.is_password_set(repo_id, 2).await);
     }
 
     #[tokio::test]
@@ -432,7 +374,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_password_not_set_after_expiry() {
-        let mgr = PasswordManager::new_with_ttl(0);
+        let mgr = PasswordManager {
+            cache: Arc::new(RwLock::new(HashMap::new())),
+            ttl_secs: 0,
+            max_entries: 10_000,
+        };
         let repo_id = "test-repo-id-123456789012345678901234567890123456";
         let (magic, random_key, salt) = create_test_magic_and_key();
         mgr.set_password(

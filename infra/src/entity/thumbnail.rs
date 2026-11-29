@@ -10,7 +10,8 @@ pub struct Model {
     pub repo_id: String,
     #[sea_orm(not_null)]
     pub path: String,
-    #[sea_orm(not_null, default_value = 128)]
+    /// The requested size; every row is inserted with an explicit value.
+    #[sea_orm(not_null)]
     pub size: i32,
     /// Container the cached bytes are encoded in: `jpeg` or `png`.
     #[sea_orm(not_null, default_value = "png")]

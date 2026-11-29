@@ -338,10 +338,7 @@ async fn the_catalog_is_rendered_without_secrets() {
     );
     // A capability with no enforcement point is not offered at all.
     assert!(
-        !ids.iter().any(|id| matches!(
-            *id,
-            "invitation.read" | "invitation.write" | "history.manage"
-        )),
+        !ids.iter().any(|id| matches!(*id, "history.write")),
         "retired capabilities must not be offered"
     );
     // Each entry explains what it buys, so a client can render the picker.
@@ -402,7 +399,7 @@ async fn a_retired_capability_cannot_be_granted() {
 
     // The catalog never offers it, and posting one by hand is refused rather
     // than accepted as a no-op grant.
-    for id in ["invitation.read", "invitation.write", "history.manage"] {
+    for id in ["history.write"] {
         let mut body = bound_body(&f);
         body["capabilities"] = json!([id]);
         assert_eq!(
@@ -415,7 +412,7 @@ async fn a_retired_capability_cannot_be_granted() {
     // Mixing one with a live capability is refused too: silently dropping it
     // would mint a key with less access than its creator asked for.
     let mut body = bound_body(&f);
-    body["capabilities"] = json!(["file.read", "invitation.read"]);
+    body["capabilities"] = json!(["file.read", "history.write"]);
     assert_eq!(create(&f, &body).await.status(), 400);
 }
 

@@ -165,8 +165,9 @@ impl I18n {
         (**self.dict).get(key).map(|s| s.as_str()).unwrap_or(key)
     }
 
-    /// Whether a key exists, so a caller can render nothing instead of a raw key
-    /// (the settings pages do this for each setting's optional help text).
+    /// Whether a key exists in this dictionary. Test-only helper: production
+    /// callers always render a key and rely on the key-as-fallback contract.
+    #[cfg(test)]
     pub fn has(&self, key: &str) -> bool {
         (**self.dict).contains_key(key)
     }
@@ -410,11 +411,6 @@ mod tests {
         }
         for key in ServiceKey::ALL {
             slug_keys("admin.service_", key.as_str());
-        }
-        // A retired job keeps its name only: the journal still holds rows under
-        // that slug, so the label has a reader, but no registry row to describe.
-        for (_, name_key) in crate::tasks::spec::RETIRED_JOBS {
-            keys.push((*name_key).to_string());
         }
 
         // Not a hard-coded list: `missing()` is what `missing_labels` translates,

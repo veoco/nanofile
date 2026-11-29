@@ -283,25 +283,6 @@ impl IndexService {
             .await
     }
 
-    /// Rebuild the index for a moved subtree: every file below it needs a document at
-    /// its new path, and the caller drops the old ones.
-    pub async fn reindex_subtree(
-        &self,
-        ctx: Option<&JobContext>,
-        repo_id: &str,
-        dir_fs_id: &str,
-        base_path: &str,
-    ) -> Result<IndexCounts, AppError> {
-        let entries =
-            collect_file_entries_under(&self.repos, repo_id, dir_fs_id, base_path).await?;
-        let targets: Vec<IndexTarget> = entries
-            .into_iter()
-            .map(|entry| IndexTarget::new(entry.path, Some(entry.fs_id)))
-            .collect();
-        self.index_batch(ctx, repo_id, &targets, IndexMode::Explicit)
-            .await
-    }
-
     /// Look at one repository's files and index whatever is missing or stale.
     ///
     /// The pass advances `cursor` so on a busy server every repository is reached

@@ -147,12 +147,6 @@ pub fn validate_legacy_filename(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Validate a Seafile-relative path (e.g. "/dir/file.txt").
-pub fn validate_path(path: &str) -> Result<(), &'static str> {
-    canonicalize_path(path)?;
-    Ok(())
-}
-
 /// Canonicalize a virtual path by resolving `.` and `..` components.
 ///
 /// Returns the normalized path with all `.` components removed and `..`
@@ -436,17 +430,17 @@ mod tests {
 
     #[test]
     fn test_valid_paths() {
-        assert!(validate_path("/").is_ok());
-        assert!(validate_path("/file.txt").is_ok());
-        assert!(validate_path("/dir/file.txt").is_ok());
+        assert!(canonicalize_path("/").is_ok());
+        assert!(canonicalize_path("/file.txt").is_ok());
+        assert!(canonicalize_path("/dir/file.txt").is_ok());
     }
 
     #[test]
     fn test_invalid_paths() {
-        assert!(validate_path("").is_err());
-        assert!(validate_path("file.txt").is_err());
-        assert!(validate_path("/../etc").is_err());
-        assert!(validate_path("/foo\0bar").is_err());
+        assert!(canonicalize_path("").is_err());
+        assert!(canonicalize_path("file.txt").is_err());
+        assert!(canonicalize_path("/../etc").is_err());
+        assert!(canonicalize_path("/foo\0bar").is_err());
     }
 
     /// Path components share the *stored-path* rule, not the creation rule: a
@@ -456,12 +450,18 @@ mod tests {
     #[test]
     fn test_path_component_rules_are_the_stored_path_rules() {
         for path in ["/foo\0bar", "/foo'bar", "/foo\"bar", "/foo<bar", "/foo>bar"] {
-            assert!(validate_path(path).is_err(), "{path:?} should be rejected");
+            assert!(
+                canonicalize_path(path).is_err(),
+                "{path:?} should be rejected"
+            );
         }
         // A path addresses an existing entry even when a *new* name with these
         // characters would be refused by `validate_filename`.
         for path in ["/foo:bar", "/foo*bar", "/foo?bar", "/foo|bar", "/a/b|c"] {
-            assert!(validate_path(path).is_ok(), "{path} must stay addressable");
+            assert!(
+                canonicalize_path(path).is_ok(),
+                "{path} must stay addressable"
+            );
         }
         assert!(validate_filename("foo:bar").is_err());
         assert!(validate_filename("foo|bar").is_err());

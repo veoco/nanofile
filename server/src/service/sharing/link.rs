@@ -70,27 +70,6 @@ pub fn upload_link_created_json(info: &UploadLinkInfo, has_password: bool) -> se
     })
 }
 
-pub async fn list_upload_links(
-    repos: &Repositories,
-    base_url: &str,
-    user_id: i32,
-) -> Result<Vec<UploadLinkInfo>, AppError> {
-    let links = repos.upload_link.find_by_creator_id(user_id).await?;
-
-    let infos: Vec<UploadLinkInfo> = links
-        .into_iter()
-        .map(|l| UploadLinkInfo {
-            token: l.token.clone(),
-            link: upload_link_url(&l.token, base_url),
-            repo_id: l.repo_id,
-            path: l.path,
-            created_at: l.created_at,
-        })
-        .collect();
-
-    Ok(infos)
-}
-
 /// Shared implementation for creating an upload link (used by both v2 and v2.1).
 async fn create_upload_link_impl(
     repos: &Repositories,

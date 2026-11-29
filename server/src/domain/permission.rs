@@ -14,7 +14,8 @@ pub enum RepoCeiling {
 
 impl RepoCeiling {
     /// Parse a persisted permission. Anything that is not exactly `"r"` is
-    /// treated as `"rw"`, matching how the legacy WebDAV keys were stored.
+    /// treated as `"rw"`: older WebDAV keys had no read-only spelling of their
+    /// own, and an unrecognized value must not silently narrow to read.
     pub fn from_permission(permission: &str) -> Self {
         if permission == "r" {
             RepoCeiling::Read

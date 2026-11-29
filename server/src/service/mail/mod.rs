@@ -32,11 +32,6 @@ pub use i18n::MailStrings;
 pub use message::MailParams;
 pub use settings::{EmailSettings, TlsMode};
 
-/// Scheduler task name for the outbox drainer. Three places must agree on it: the
-/// scheduler registration, the admin page's button and the task list it reads a
-/// label from.
-pub const TASK_NAME: &str = "email delivery";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailKind {
     PasswordReset,

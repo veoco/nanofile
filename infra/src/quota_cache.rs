@@ -196,6 +196,10 @@ impl QuotaCache {
     }
 
     /// Bytes reserved by `user_id` across every repository.
+    /// Sum of in-flight reservations for one user. Test support: production checks
+    /// quota through `cached_usage`/reserve/release, and this accessor only lets an
+    /// integration test observe the reservation ledger.
+    #[doc(hidden)]
     pub fn reserved_total(&self, user_id: i32) -> i64 {
         self.reserved
             .lock()

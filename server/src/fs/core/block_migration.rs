@@ -99,8 +99,8 @@ impl BlockLayoutMigration {
 
     /// Whether the legacy layout or an interrupted migration is still present.
     ///
-    /// The startup guard uses this: while it returns `true` the server must not serve,
-    /// because the new code paths only look in the per-repository layout.
+    /// Used by the integration tests and by operator checks; the startup path
+    /// calls [`Self::run`] unconditionally, which is cheap when nothing is left.
     pub async fn migration_pending(block_dir: &Path) -> bool {
         let store = BlockStorage::new(block_dir.to_path_buf());
         matches!(store.legacy_layout_present().await, Ok(true))
@@ -380,7 +380,13 @@ mod tests {
         assert_eq!(report.missing_sources, 0);
 
         let store = BlockStorage::new(block_dir.clone());
-        assert!(store.layout_is_current().await);
+        assert_eq!(
+            tokio::fs::read_to_string(store.layout_marker_path())
+                .await
+                .unwrap()
+                .trim(),
+            infra::storage::block_store::LAYOUT_VERSION
+        );
         assert!(!store.legacy_layout_present().await.unwrap());
         assert!(store.has_block(REPO_A, &shared_id).await);
         assert!(store.has_block(REPO_B, &shared_id).await);
@@ -428,7 +434,7 @@ mod tests {
 
         let store = BlockStorage::new(block_dir.clone());
         assert!(store.legacy_layout_present().await.unwrap());
-        assert!(!store.layout_is_current().await);
+        assert!(!store.layout_marker_path().exists());
         assert!(!store.has_block(REPO_A, &id).await);
     }
 

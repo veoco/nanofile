@@ -225,6 +225,11 @@ impl LoginRateLimiter {
     }
 
     /// Record a failed login attempt against all three limits.
+    ///
+    /// Test support: the login path reserves an attempt atomically through
+    /// [`Self::begin_login_attempt`] and records failure through its guard; unit and
+    /// integration tests still use this one-shot helper to seed a limiter.
+    #[doc(hidden)]
     pub fn record_login_failure(&self, keys: &LoginKeys) {
         self.record_failures(&[keys.ip_key.as_str(), keys.pair_key.as_str()]);
         self.record_username_failure(&keys.client_ip, &keys.username);

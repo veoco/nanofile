@@ -106,6 +106,7 @@ impl ServiceProbe {
 
     /// Whether the registered executable is gone (a moved or renamed install).
     #[allow(dead_code)] // asserted by the tests below; the menu only asks `is_ours`
+    #[cfg(test)]
     pub fn is_broken(&self) -> bool {
         match self {
             ServiceProbe::OtherInstall { missing, .. } => *missing,
@@ -114,6 +115,7 @@ impl ServiceProbe {
     }
 
     #[allow(dead_code)] // asserted by the tests below; the menu only asks `is_ours`
+    #[cfg(test)]
     pub fn is_installed(&self) -> bool {
         !matches!(self, ServiceProbe::NotInstalled | ServiceProbe::Unknown)
     }

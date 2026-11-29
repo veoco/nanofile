@@ -213,9 +213,10 @@ pub async fn collect_selected_entries(
     for name in dirents {
         // The names in this request are client-supplied and name a *new* selection:
         // a traversal sequence, a control character or a name the platform cannot
-        // store is a bad request, not a missing entry. (The stored-tree walk below
-        // is more lenient, so legacy entries still export inside a whole-directory
-        // archive.)
+        // store is a bad request, not a missing entry. The stored-tree walk below
+        // stays lenient because a library may already contain names an older
+        // release accepted; a whole-directory archive is a read-only export and
+        // must not fail on them.
         if validate_filename(name).is_err() {
             return Err(AppError::BadRequest(format!(
                 "invalid entry name: {name:?}"

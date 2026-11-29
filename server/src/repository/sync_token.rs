@@ -315,9 +315,11 @@ fn peer_query(
     }
 }
 
-/// One-time migration: encrypt every legacy plaintext sync-token row in place. Clients keep
-/// presenting the same raw token, so this is non-disruptive; rows already carrying
-/// `TOKEN_CIPHER_PREFIX` are skipped. Returns the number of rows rewritten.
+/// Encrypt every legacy plaintext sync-token row in place. Clients keep presenting the
+/// same raw token, so this is non-disruptive; rows already carrying
+/// `TOKEN_CIPHER_PREFIX` are skipped. Idempotent and cheap on a small table: the
+/// startup path runs it on every boot so a restored old backup is covered too.
+/// Returns the number of rows rewritten.
 pub async fn encrypt_legacy_sync_tokens(
     db: &DatabaseConnection,
     cipher: &TokenCipher,

@@ -127,7 +127,7 @@ async fn render_page(
     Ok(Html(html))
 }
 
-/// GET /profile/two-factor/ — show the 2FA management page.
+/// GET /settings/two-factor/ — show the 2FA management page.
 ///
 /// Read-only: a GET must never mutate state. A pending secret is shown
 /// as-is, and a brand-new setup is started from the POST form below.
@@ -138,7 +138,7 @@ pub async fn setup_page(
     render_page(&user, &state, None, None, None).await
 }
 
-/// POST /profile/two-factor/setup — start setup: create/persist a pending
+/// POST /settings/two-factor/setup — start setup: create/persist a pending
 /// TOTP secret and render the QR + verification form.
 ///
 /// Backup codes are deliberately **not** generated here: they are created only
@@ -219,7 +219,7 @@ pub async fn setup_2fa(
         .map(|html| (StatusCode::OK, html).into_response())
 }
 
-/// POST /profile/two-factor/verify — verify TOTP code and enable 2FA.
+/// POST /settings/two-factor/verify — verify TOTP code and enable 2FA.
 pub async fn verify_2fa(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -320,7 +320,7 @@ pub async fn verify_2fa(
     }
 }
 
-/// POST /profile/two-factor/disable — disable 2FA (requires password).
+/// POST /settings/two-factor/disable — disable 2FA (requires password).
 pub async fn disable_2fa(
     user: WebUser,
     State(state): State<Arc<AppState>>,
