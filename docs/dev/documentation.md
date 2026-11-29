@@ -105,6 +105,9 @@ same change.
 
 - Site-internal links are absolute and clean: `/guide/use/files-and-sharing`, not a
   relative `.md` path.
+- An API operation is linked as `/reference/api/operations/<operationId>`; the
+  checker resolves the id against the committed OpenAPI documents. Do not link a
+  removed topic page — the redirects exist for readers, not for the docs.
 - A stable cross-page link uses an explicit anchor (`## Sharing policy {#sharing-policy}`).
   The checker resolves explicit anchors and heading slugs.
 - Moving a page means adding a static redirect under `docs/public/` and updating every
@@ -131,33 +134,55 @@ same change.
 - [ ] `npm run --prefix docs check` and `npm run --prefix docs build` pass.
 - [ ] The page is in the sidebar; a key page is also linked from the guide index.
 
-## API specification
+## API reference
 
-The interactive reference renders `docs/public/openapi.json` (English) and
-`docs/public/openapi.zh.json` (Chinese). Both are generated from the reference
-pages; do not edit them by hand.
+`docs/reference/api/` holds only the pages that do not describe a single
+operation:
 
-- `npm run --prefix docs openapi` rebuilds both files after a page,
-  route-table or overlay change.
-- `docs/scripts/openapi/lib.mjs` parses the `##`/`###` sections and their
-  endpoint markers; `docs/scripts/openapi/overlay.mjs` holds the few summaries a
-  heading cannot provide (a section that documents two operations).
-- The operation set is pinned twice: `npm run --prefix docs check` compares the
-  committed files with a fresh generation, and
-  `server/tests/openapi_spec_test.rs` compares the document with
-  `capability::route_inventory()`. A new endpoint needs the capability table, the
-  reference page and a regenerated document in the same change.
-- `docs/reference/api/interactive.md` and its Chinese mirror only load the
-  document and configure the Playground; they hold no endpoint list.
-- `docs/reference/api/operations/[operationId].md` (and its Chinese mirror) is a
-  VitePress dynamic route; `[operationId].paths.js` enumerates the operations
-  from the committed document. `docs/.vitepress/config.mts` builds the **API
-  operations** sidebar from the same document with
-  `useSidebar(...).generateSidebarGroups()`; the entries carry the HTML method
-  badges, so they are read at build time and nothing extra is committed.
-- VitePress local search does not index dynamic routes. The prose pages and the
-  one-page reference stay searchable; an operation page is reached from the
-  sidebar or the `Full reference` link in its description.
+- `index.md` — the overview: surfaces, credentials, conventions, limits.
+- `interactive.md` — the committed OpenAPI document rendered with
+  `vitepress-openapi`, grouped by tag and with a Playground per operation.
+- `authentication.md` — the credential and API-key model.
+- `compatibility.md` — the comparison with the official Seafile API reference.
+- `transfers.md`, `sync.md`, `webdav.md`, `notification.md` — the HTTP surfaces
+  the OpenAPI document does not cover: token transfer URLs and protocols.
+- `operations/[operationId].md` — a VitePress dynamic route. It renders one
+  operation from the committed document; `[operationId].paths.js` enumerates the
+  routes, and `docs/.vitepress/config.mts` builds the **API operations** sidebar
+  group from the same document. Neither is hand-maintained.
+
+The sidebar is keyed once for `/reference/`, so the operation groups are
+visible from every reference page and expand by themselves when the active page
+is one of their operations. Do not add a per-page sidebar key.
+
+### The OpenAPI source
+
+`docs/openapi/<locale>/*.md` is where an endpoint is described: one `##` section
+per operation, holding the marker, the prose, the examples and the Seafile note.
+A section documents one operation, or several methods of one route. The file
+name is the tag (`files`, `sharing`, …); its description in
+`docs/scripts/openapi/config.mjs` renders at the top of the tag's group.
+
+- The generator (`docs/scripts/openapi/lib.mjs`) uses the section's whole prose
+  as the operation `description` — the marker, the response examples and the
+  bare `**Response …**` labels are dropped, because the operation page renders
+  the responses itself. It reads the query parameters from the marker, the
+  success status and the example from the section, and rewrites every link to
+  the operation page or to a published page. A link it cannot resolve fails the
+  build instead of shipping a dead link.
+- `npm run --prefix docs openapi` rewrites `docs/public/openapi.json` and
+  `docs/public/openapi.zh.json`; `npm run --prefix docs check` fails when the
+  committed files are stale.
+- The operation set is pinned twice: `openapi_spec_test` compares the document
+  with `capability::route_inventory()`, and `docs_api_reference` compares the
+  source tree with the same table. A new endpoint needs the capability table and
+  a source section in the same change.
+- `docs/openapi/` is not rendered as pages. An operation is described there and
+  nowhere else: the topic pages that used to duplicate the prose are gone, and
+  their URLs have a static redirect under `docs/public/`.
+- VitePress local search does not index dynamic routes, so the operation pages
+  are reached through the sidebar. The overview, the concept pages and the
+  protocol pages stay searchable.
 
 ## Commands
 
@@ -173,7 +198,9 @@ cargo test -p server --test api openapi_spec
 The checker walks `docs/guide`, `docs/reference` and `docs/dev`; it compares the
 English and Chinese page sets, every internal link and anchor, the sidebar
 coverage and — on the guide only — the heading levels and the `description`
-frontmatter. A missing `description` is a warning, not an error. The checker also
+frontmatter. It resolves links to the dynamic operation pages against the
+committed OpenAPI documents, and it requires a static redirect for every page
+that moved. A missing `description` is a warning, not an error. The checker also
 verifies the compatibility page's Summary counts against its operation rows.
 
 ## Related

@@ -91,6 +91,7 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 ## 链接与锚点
 
 - 站内链接用绝对路径和 clean URL：`/guide/use/files-and-sharing`，不要用相对的 `.md` 路径。
+- 链接一个 API 接口写成 `/reference/api/operations/<operationId>`；checker 会对照已提交的 OpenAPI 文档解析这个 id。不要链接已删除的专题页——重定向是给读者的，不是给文档用的。
 - 需要稳定的跨页链接时用显式 anchor（`## Sharing policy {#sharing-policy}`）。checker 会解析显式 anchor 与标题 slug。
 - 移动页面时，在 `docs/public/` 下加静态重定向，并更新所有内部链接、sidebar、指南索引与 README。
 - 不要把 `http://localhost` 写成自动链接；放进反引号里，免得 VitePress 把它当成死页面。
@@ -113,27 +114,28 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 - [ ] `npm run --prefix docs check` 与 `npm run --prefix docs build` 通过。
 - [ ] 页面在 sidebar 中；关键页面还会从指南索引链接过去。
 
-## API 规范
+## API 参考
 
-交互式参考渲染 `docs/public/openapi.json`（英文）与
-`docs/public/openapi.zh.json`（中文）。两份文件都由参考页生成，不要手工修改。
+`docs/reference/api/` 只保留不描述单个接口的页面：
 
-- 改过页面、路由表或 overlay 之后运行 `npm run --prefix docs openapi` 重新生成。
-- `docs/scripts/openapi/lib.mjs` 解析 `##`/`###` 小节与端点 marker；
-  `docs/scripts/openapi/overlay.mjs` 存放标题给不出的少数摘要（一个小节记录两个接口的情况）。
-- operation 集合由两道守卫锁定：`npm run --prefix docs check` 把已提交文件与重新生成的
-  结果逐字节比较，`server/tests/openapi_spec_test.rs` 把文档与
-  `capability::route_inventory()` 比较。新增接口时，能力表、参考页与重新生成的
-  文档必须在同一个改动里。
-- `docs/reference/api/interactive.md` 与它的中文镜像只负责加载文档并配置
-  Playground，不保存接口清单。
-- `docs/reference/api/operations/[operationId].md`（及其中文镜像）是 VitePress 的
-  动态路由；`[operationId].paths.js` 从已提交的文档枚举出接口。
-  `docs/.vitepress/config.mts` 用同一份文档、通过
-  `useSidebar(...).generateSidebarGroups()` 生成 **API 接口** 侧边栏；条目里的方法徽章是
-  HTML，构建时读取，不需要额外提交文件。
-- VitePress 的本地搜索不会索引动态路由。可搜索的是文字页与单页交互参考；接口页从侧边栏
-  或接口描述里的 `完整参考` 链接进入。
+- `index.md` —— 概述：接口面、凭据、约定、限制。
+- `interactive.md` —— 用 `vitepress-openapi` 渲染已提交的 OpenAPI 文档，按 tag 分组，每个接口带 Playground。
+- `authentication.md` —— 凭据与 API 密钥模型。
+- `compatibility.md` —— 与官方 Seafile API 参考的对照。
+- `transfers.md`、`sync.md`、`webdav.md`、`notification.md` —— OpenAPI 文档覆盖不到的 HTTP 接口面：token 传输 URL 与协议。
+- `operations/[operationId].md` —— VitePress 动态路由。它从已提交的文档渲染单个接口；`[operationId].paths.js` 枚举路由，`docs/.vitepress/config.mts` 用同一份文档生成 **API 接口** 侧边栏。两者都不手工维护。
+
+侧边栏只按 `/reference/` 设一个键，所以参考区每个页面都能看到接口分组；当前页面属于某个分组时，该分组会自动展开。不要再加按页面的侧边栏键。
+
+### OpenAPI 源
+
+接口写在 `docs/openapi/<locale>/*.md`：每个接口一个 `##` 小节，含 marker、散文、示例与 Seafile 说明。一个小节可以记录一个接口，也可以记录同一路由的多个 method。文件名就是 tag（`files`、`sharing` 等）；它在 `docs/scripts/openapi/config.mjs` 里的描述会渲染在该 tag 分组的顶部。
+
+- 生成器（`docs/scripts/openapi/lib.mjs`）把小节的整段散文作为接口的 `description`——marker、响应示例与只有标签的 `**Response …**` 行会被去掉，因为接口页自己会渲染响应；查询参数取自 marker，成功状态与示例取自小节，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
+- `npm run --prefix docs openapi` 重写 `docs/public/openapi.json` 与 `docs/public/openapi.zh.json`；已提交文件过期时 `npm run --prefix docs check` 失败。
+- operation 集合由两道守卫锁定：`openapi_spec_test` 把文档与 `capability::route_inventory()` 比较，`docs_api_reference` 把源目录与同一张表比较。新增接口时，能力表与源小节必须在同一个改动里。
+- `docs/openapi/` 不作为页面渲染。一个接口只在源里描述一次：过去重复散文的专题页已删除，它们的 URL 在 `docs/public/` 下有静态重定向。
+- VitePress 的本地搜索不会索引动态路由，接口页从侧边栏进入；概述、概念页与协议页仍可搜索。
 
 ## 命令
 
@@ -146,7 +148,7 @@ cargo test -p server --test api docs_api_reference
 cargo test -p server --test api openapi_spec
 ```
 
-checker 会遍历 `docs/guide`、`docs/reference` 与 `docs/dev`，比较中英页面集合、所有内部链接与锚点、sidebar 覆盖，并且在指南上比较标题层级与 `description` frontmatter；缺少 `description` 只是 warning，不是 error。checker 还会校验 compatibility 页的 Summary 计数与它的操作行是否一致。
+checker 会遍历 `docs/guide`、`docs/reference` 与 `docs/dev`，比较中英页面集合、所有内部链接与锚点、sidebar 覆盖，并且在指南上比较标题层级与 `description` frontmatter。它把指向动态接口页的链接对照已提交的 OpenAPI 文档解析，并要求每个移动过的页面都有静态重定向。缺少 `description` 只是 warning，不是 error。checker 还会校验 compatibility 页的 Summary 计数与它的操作行是否一致。
 
 ## 相关
 
