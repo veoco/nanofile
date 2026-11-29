@@ -100,10 +100,14 @@ test("a preset ticks the matching capabilities", async ({ page }) => {
 
 test("the picker says what a capability grants and how broad a preset is", async ({ page }) => {
   // Each capability names its enforcement points, so "which endpoint does this
-  // buy?" is answered in the page rather than by documentation.
+  // buy?" is answered in the page rather than by documentation; the title also
+  // lists the capabilities the grant implies.
   const label = (id: string) =>
     page.locator(`#create-key-form label:has(input[name="cap__${id}"])`);
-  await expect(label("search.write")).toHaveAttribute("title", "POST /api/index-file-text/");
+  await expect(label("search.write")).toHaveAttribute(
+    "title",
+    "POST /api/index-file-text/; also grants: search.read",
+  );
   await expect(label("search.read")).toHaveAttribute("title", /GET \/api2\/search\//);
   await expect(label("webdav.write")).toHaveAttribute("title", /\/dav\/\{repo_id\}/);
 
