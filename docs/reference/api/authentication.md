@@ -4,6 +4,12 @@ Credentials, login and the endpoints a client uses to obtain and discard them.
 See the [overview](/reference/api/#authentication) for the four credential types
 and which surfaces accept them.
 
+::: tip Trying these requests
+Use the [interactive reference](/reference/api/interactive) to send them from the
+browser. There, authenticate with an API key, not a password: a key needs no OTP
+code and does not depend on a browser session.
+:::
+
 Source: `server/src/handler/login.rs`, `server/src/handler/client_login.rs`,
 `server/src/handler/sso.rs`, `server/src/handler/device_wipe.rs`;
 tests: `server/tests/auth_test.rs`, `server/tests/client_compat_test.rs`.

@@ -2,6 +2,10 @@
 
 凭据、登录，以及客户端获取与丢弃凭据的接口。四种凭据类型与适用范围见[概述](/zh/reference/api/#authentication)。
 
+::: tip 在线试一下
+用[交互式参考](/zh/reference/api/interactive)在浏览器里直接发这些请求。那里请用 API 密钥而不是密码：密钥不需要 OTP 验证码，也不依赖浏览器会话。
+:::
+
 源码：`server/src/handler/login.rs`、`server/src/handler/client_login.rs`、`server/src/handler/sso.rs`、`server/src/handler/device_wipe.rs`；测试：`server/tests/auth_test.rs`、`server/tests/client_compat_test.rs`。
 
 ## 获取账号令牌 {#post-api2-auth-token}

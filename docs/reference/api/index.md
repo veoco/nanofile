@@ -11,6 +11,11 @@ The reference describes what this server actually answers. Where an endpoint is
 deliberately different from upstream Seafile, the difference is stated on the
 endpoint's page and collected on the compatibility page.
 
+Prefer trying requests instead of reading them? The
+[interactive reference](/reference/api/interactive) renders the same endpoints as
+an OpenAPI 3.1 document, with a Playground for every operation. The document
+itself is downloadable from that page.
+
 ## Surfaces
 
 | Prefix | What it serves |

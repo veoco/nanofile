@@ -62,6 +62,7 @@ const enSidebar = {
       text: 'API reference',
       items: [
         { text: 'Overview', link: '/reference/api/' },
+        { text: 'Interactive reference', link: '/reference/api/interactive' },
         { text: 'Authentication', link: '/reference/api/authentication' },
         { text: 'API keys and credentials', link: '/reference/api/api-keys' },
         { text: 'Accounts and administration', link: '/reference/api/accounts' },
@@ -169,6 +170,7 @@ const zhSidebar = {
       text: 'API 参考',
       items: [
         { text: '概述', link: '/zh/reference/api/' },
+        { text: '交互式参考', link: '/zh/reference/api/interactive' },
         { text: '认证', link: '/zh/reference/api/authentication' },
         { text: 'API 密钥与凭据', link: '/zh/reference/api/api-keys' },
         { text: '账号与管理', link: '/zh/reference/api/accounts' },
