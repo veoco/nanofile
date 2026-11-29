@@ -11,7 +11,7 @@
 ```json
 {
   "capabilities": [
-    { "id": "file.read", "domain": "file", "write": false, "enforced_by": ["GET /api2/repos/{repo_id}/file/"] }
+    { "id": "file.write", "domain": "file", "write": true, "enforced_by": ["POST /api2/repos/{repo_id}/file/"], "implies": ["file.read"] }
   ],
   "presets": [{ "id": "readonly_all", "capabilities": ["account.read"] }],
   "ttl_presets_days": [7, 30, 90, 180, 365],
@@ -19,7 +19,7 @@
 }
 ```
 
-返回的能力集合取决于调用者是否为管理员：`admin.*` 只提供给管理员。`max_ttl_days` 为 `0` 表示服务器不设上限。
+返回的能力集合取决于调用者是否为管理员：`admin.*` 只提供给管理员。`max_ttl_days` 为 `0` 表示服务器不设上限。`implies` 列出该授予同时带来的传递能力。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 

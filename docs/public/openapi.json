@@ -1373,7 +1373,7 @@
     "/api/keys/catalog/": {
       "get": {
         "summary": "Get the capability catalog",
-        "description": "Returns the capabilities, presets and lifetime options, so a client can render\nthe same picker as the settings page.\n\nThe set of capabilities returned depends on whether the caller is an\nadministrator: the `admin.*` capabilities are only offered to admins.\n`max_ttl_days` is `0` when the server sets no upper bound.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Returns the capabilities, presets and lifetime options, so a client can render\nthe same picker as the settings page.\n\nThe set of capabilities returned depends on whether the caller is an\nadministrator: the `admin.*` capabilities are only offered to admins.\n`max_ttl_days` is `0` when the server sets no upper bound. `implies` lists the\ntransitive capabilities the grant also confers.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "get-api-keys-catalog",
         "tags": [
           "API keys and credentials"
@@ -1394,7 +1394,7 @@
                         "properties": {
                           "id": {
                             "type": "string",
-                            "example": "file.read"
+                            "example": "file.write"
                           },
                           "domain": {
                             "type": "string",
@@ -1402,27 +1402,40 @@
                           },
                           "write": {
                             "type": "boolean",
-                            "example": false
+                            "example": true
                           },
                           "enforced_by": {
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "example": "GET /api2/repos/{repo_id}/file/"
+                              "example": "POST /api2/repos/{repo_id}/file/"
                             },
                             "example": [
-                              "GET /api2/repos/{repo_id}/file/"
+                              "POST /api2/repos/{repo_id}/file/"
+                            ]
+                          },
+                          "implies": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "example": "file.read"
+                            },
+                            "example": [
+                              "file.read"
                             ]
                           }
                         }
                       },
                       "example": [
                         {
-                          "id": "file.read",
+                          "id": "file.write",
                           "domain": "file",
-                          "write": false,
+                          "write": true,
                           "enforced_by": [
-                            "GET /api2/repos/{repo_id}/file/"
+                            "POST /api2/repos/{repo_id}/file/"
+                          ],
+                          "implies": [
+                            "file.read"
                           ]
                         }
                       ]
@@ -1479,11 +1492,14 @@
                   "example": {
                     "capabilities": [
                       {
-                        "id": "file.read",
+                        "id": "file.write",
                         "domain": "file",
-                        "write": false,
+                        "write": true,
                         "enforced_by": [
-                          "GET /api2/repos/{repo_id}/file/"
+                          "POST /api2/repos/{repo_id}/file/"
+                        ],
+                        "implies": [
+                          "file.read"
                         ]
                       }
                     ],
@@ -1508,11 +1524,14 @@
                 "example": {
                   "capabilities": [
                     {
-                      "id": "file.read",
+                      "id": "file.write",
                       "domain": "file",
-                      "write": false,
+                      "write": true,
                       "enforced_by": [
-                        "GET /api2/repos/{repo_id}/file/"
+                        "POST /api2/repos/{repo_id}/file/"
+                      ],
+                      "implies": [
+                        "file.read"
                       ]
                     }
                   ],

@@ -9,7 +9,9 @@ use infra::config::AuthConfig;
 use infra::entity::api_key;
 
 use crate::domain::api_key::ApiKeyBinding;
-use crate::domain::capability::{Capability, CapabilitySet, PRESETS, Preset, enforced_by};
+use crate::domain::capability::{
+    Capability, CapabilitySet, PRESETS, Preset, enforced_by, implied_capabilities,
+};
 use crate::repository::Repositories;
 use crate::repository::api_key::{CreateApiKeyParams, UpdateApiKeyParams};
 use crate::service::auth::token::generate_api_token;
@@ -69,6 +71,8 @@ pub struct CatalogEntry {
     /// The routes (or WebDAV/sync surfaces) that consult this capability, so a
     /// picker can say what a grant actually buys.
     pub enforced_by: Vec<String>,
+    /// The capabilities this grant also confers, transitively.
+    pub implies: Vec<&'static str>,
 }
 
 pub struct CatalogPreset {
@@ -255,6 +259,10 @@ pub fn catalog(is_admin: bool) -> (Vec<CatalogEntry>, Vec<CatalogPreset>) {
             domain: capability.domain().id(),
             write: capability.is_write(),
             enforced_by: enforced_by(*capability),
+            implies: implied_capabilities(*capability)
+                .iter()
+                .map(|implied| implied.id())
+                .collect(),
         })
         .collect();
     let presets = PRESETS
@@ -539,6 +547,21 @@ mod tests {
             "retired capabilities must not be offered"
         );
         assert!(entries.iter().any(|entry| entry.id == "search.write"));
+        let trash = entries
+            .iter()
+            .find(|entry| entry.id == "trash.write")
+            .expect("trash.write");
+        assert!(
+            trash.implies.contains(&"file.delete"),
+            "the catalog must expose the transitive grant: {:?}",
+            trash.implies
+        );
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.implies.contains(&entry.id)),
+            "a capability must not imply itself"
+        );
         let (admin_entries, _) = catalog(true);
         assert!(
             admin_entries

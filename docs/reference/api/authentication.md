@@ -116,10 +116,17 @@ Capabilities are grouped by domain:
 | key | `key.read`, `key.write` (reserved: never granted, because key management is session-only) |
 
 A write capability implies the matching read capability; `sync.token` also
-implies `sync.write` and `sync.read`. Unknown ids are rejected. Every operation
-page names the capability it needs. The live list is
+implies `sync.write` and `sync.read`. A few grants reach further:
+`trash.write` implies `file.delete` (which implies `file.write` and `file.read`);
+`history.read` implies `file.read`; `metadata.read` implies `library.read`;
+`tag.read` implies `metadata.read`; `search.write` and `search.reindex` imply
+`search.read`. The catalog's `implies` field and a created key's expanded
+capability list report the effective set. Unknown ids are rejected. Every
+operation page names the capability it needs. The live list is
 [`GET /api/keys/catalog/`](/reference/api/operations/get-api-keys-catalog), which
-also returns each capability's `enforced_by` routes and the presets.
+also returns each capability's `enforced_by` routes, `implies` closure and the
+presets. `notification.read` gates a Seahub compatibility endpoint that always
+reports `0`.
 
 ### Presets
 
@@ -131,8 +138,8 @@ edited before saving.
 | `sync_client_rw`, `sync_client_ro` | A third-party sync client |
 | `webdav_rw`, `webdav_ro` | A WebDAV client |
 | `ci_upload` | Upload into one library without deleting |
-| `readonly_all` | Read-only across the user surface |
-| `full` | Everything except the reserved `key.*` |
+| `readonly_all` | Read-only across the user surface, including WebDAV reads |
+| `full` | Everything except `admin.*` and the reserved `key.*` |
 
 ### Lifetime and scope
 

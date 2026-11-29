@@ -360,6 +360,23 @@ async fn the_catalog_is_rendered_without_secrets() {
         index_text["enforced_by"],
         json!(["POST /api/index-file-text/"])
     );
+    let trash_write = entries
+        .iter()
+        .find(|entry| entry["id"] == "trash.write")
+        .expect("trash.write");
+    assert!(
+        trash_write["implies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|implied| implied == "file.delete"),
+        "the catalog must expose the transitive grant: {}",
+        trash_write["implies"]
+    );
+    assert!(
+        entries.iter().all(|entry| entry["implies"].is_array()),
+        "every entry carries an implies array"
+    );
 
     let presets: Vec<&str> = catalog["presets"]
         .as_array()

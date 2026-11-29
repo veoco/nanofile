@@ -68,7 +68,7 @@ API 密钥是 Nanofile 自己的凭据，供脚本与第三方工具使用：一
 | admin | `admin.user.read`、`admin.user.write` |
 | key | `key.read`、`key.write`（保留：永不授予，因为密钥管理只接受会话） |
 
-写能力隐含对应的读能力；`sync.token` 还隐含 `sync.write` 与 `sync.read`。未知 id 会被拒绝。每个接口页都写明它需要的能力。实时清单是 [`GET /api/keys/catalog/`](/zh/reference/api/operations/get-api-keys-catalog)，它同时返回每个能力的 `enforced_by` 路由与预设。
+写能力隐含对应的读能力；`sync.token` 还隐含 `sync.write` 与 `sync.read`。少数授予会走得更远：`trash.write` 隐含 `file.delete`（进而 `file.write` 与 `file.read`）；`history.read` 隐含 `file.read`；`metadata.read` 隐含 `library.read`；`tag.read` 隐含 `metadata.read`；`search.write` 与 `search.reindex` 隐含 `search.read`。目录接口的 `implies` 字段与创建后的密钥能力列表都会给出实际生效的集合。未知 id 会被拒绝。每个接口页都写明它需要的能力。实时清单是 [`GET /api/keys/catalog/`](/zh/reference/api/operations/get-api-keys-catalog)，它同时返回每个能力的 `enforced_by` 路由、`implies` 闭包与预设。`notification.read` 把关的是一个永远返回 `0` 的 seahub 兼容接口。
 
 ### 预设
 
@@ -79,8 +79,8 @@ API 密钥是 Nanofile 自己的凭据，供脚本与第三方工具使用：一
 | `sync_client_rw`、`sync_client_ro` | 第三方同步客户端 |
 | `webdav_rw`、`webdav_ro` | WebDAV 客户端 |
 | `ci_upload` | 上传进一个资料库，不带删除权限 |
-| `readonly_all` | 用户接口面上的只读 |
-| `full` | 除保留的 `key.*` 之外的全部 |
+| `readonly_all` | 用户接口面上的只读，包含 WebDAV 读取 |
+| `full` | 除 `admin.*` 与保留的 `key.*` 之外的全部 |
 
 ### 有效期与范围
 

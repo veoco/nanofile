@@ -1373,7 +1373,7 @@
     "/api/keys/catalog/": {
       "get": {
         "summary": "获取能力目录",
-        "description": "返回能力、预设与有效期选项，客户端可渲染与设置页相同的选择器。\n\n返回的能力集合取决于调用者是否为管理员：`admin.*` 只提供给管理员。`max_ttl_days` 为 `0` 表示服务器不设上限。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
+        "description": "返回能力、预设与有效期选项，客户端可渲染与设置页相同的选择器。\n\n返回的能力集合取决于调用者是否为管理员：`admin.*` 只提供给管理员。`max_ttl_days` 为 `0` 表示服务器不设上限。`implies` 列出该授予同时带来的传递能力。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-keys-catalog",
         "tags": [
           "API 密钥与凭据"
@@ -1394,7 +1394,7 @@
                         "properties": {
                           "id": {
                             "type": "string",
-                            "example": "file.read"
+                            "example": "file.write"
                           },
                           "domain": {
                             "type": "string",
@@ -1402,27 +1402,40 @@
                           },
                           "write": {
                             "type": "boolean",
-                            "example": false
+                            "example": true
                           },
                           "enforced_by": {
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "example": "GET /api2/repos/{repo_id}/file/"
+                              "example": "POST /api2/repos/{repo_id}/file/"
                             },
                             "example": [
-                              "GET /api2/repos/{repo_id}/file/"
+                              "POST /api2/repos/{repo_id}/file/"
+                            ]
+                          },
+                          "implies": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "example": "file.read"
+                            },
+                            "example": [
+                              "file.read"
                             ]
                           }
                         }
                       },
                       "example": [
                         {
-                          "id": "file.read",
+                          "id": "file.write",
                           "domain": "file",
-                          "write": false,
+                          "write": true,
                           "enforced_by": [
-                            "GET /api2/repos/{repo_id}/file/"
+                            "POST /api2/repos/{repo_id}/file/"
+                          ],
+                          "implies": [
+                            "file.read"
                           ]
                         }
                       ]
@@ -1479,11 +1492,14 @@
                   "example": {
                     "capabilities": [
                       {
-                        "id": "file.read",
+                        "id": "file.write",
                         "domain": "file",
-                        "write": false,
+                        "write": true,
                         "enforced_by": [
-                          "GET /api2/repos/{repo_id}/file/"
+                          "POST /api2/repos/{repo_id}/file/"
+                        ],
+                        "implies": [
+                          "file.read"
                         ]
                       }
                     ],
@@ -1508,11 +1524,14 @@
                 "example": {
                   "capabilities": [
                     {
-                      "id": "file.read",
+                      "id": "file.write",
                       "domain": "file",
-                      "write": false,
+                      "write": true,
                       "enforced_by": [
-                        "GET /api2/repos/{repo_id}/file/"
+                        "POST /api2/repos/{repo_id}/file/"
+                      ],
+                      "implies": [
+                        "file.read"
                       ]
                     }
                   ],

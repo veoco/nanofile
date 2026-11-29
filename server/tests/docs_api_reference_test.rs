@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use server::domain::capability::Capability;
+
 /// `(method, normalized path)`.
 type Route = (String, String);
 
@@ -331,5 +333,52 @@ fn every_published_page_has_a_single_title() {
                 "{locale}/{name}.md has level-one headings beyond its title: {extra:?}"
             );
         }
+    }
+}
+
+/// The backticked capability ids inside the capability table.
+fn documented_capabilities(text: &str, heading: &str) -> BTreeSet<String> {
+    let start = text.find(heading).expect("capability heading");
+    let rest = &text[start + heading.len()..];
+    let end = rest.find("\n### ").unwrap_or(rest.len());
+    let mut ids = BTreeSet::new();
+    for (index, part) in rest[..end].split('`').enumerate() {
+        if index % 2 == 0 {
+            continue;
+        }
+        let id = part.trim();
+        if id.contains('.')
+            && !id.contains(' ')
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '.' || c == '_')
+        {
+            ids.insert(id.to_string());
+        }
+    }
+    ids
+}
+
+#[test]
+fn both_capability_tables_match_the_catalog() {
+    let expected: BTreeSet<String> = Capability::ALL
+        .iter()
+        .map(|capability| capability.id().to_string())
+        .collect();
+    for (locale, heading) in [
+        ("en", "### Capabilities {#capabilities}"),
+        ("zh", "### 能力 {#capabilities}"),
+    ] {
+        let path = repo_root().join(if locale == "zh" {
+            "docs/zh/reference/api/authentication.md"
+        } else {
+            "docs/reference/api/authentication.md"
+        });
+        let text = fs::read_to_string(&path).expect("readable authentication page");
+        assert_eq!(
+            documented_capabilities(&text, heading),
+            expected,
+            "{locale} capability table drifted from the catalog"
+        );
     }
 }

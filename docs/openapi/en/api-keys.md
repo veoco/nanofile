@@ -16,7 +16,7 @@ the same picker as the settings page.
 ```json
 {
   "capabilities": [
-    { "id": "file.read", "domain": "file", "write": false, "enforced_by": ["GET /api2/repos/{repo_id}/file/"] }
+    { "id": "file.write", "domain": "file", "write": true, "enforced_by": ["POST /api2/repos/{repo_id}/file/"], "implies": ["file.read"] }
   ],
   "presets": [{ "id": "readonly_all", "capabilities": ["account.read"] }],
   "ttl_presets_days": [7, 30, 90, 180, 365],
@@ -26,7 +26,8 @@ the same picker as the settings page.
 
 The set of capabilities returned depends on whether the caller is an
 administrator: the `admin.*` capabilities are only offered to admins.
-`max_ttl_days` is `0` when the server sets no upper bound.
+`max_ttl_days` is `0` when the server sets no upper bound. `implies` lists the
+transitive capabilities the grant also confers.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 

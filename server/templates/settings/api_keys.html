@@ -179,7 +179,7 @@
                                 <div class="v">
                                     {% for capability in domain.capabilities %}
                                     <label class="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2"
-                                           title="{{ capability.targets }}">
+                                           title="{{ capability.targets }}{% if !capability.implies.is_empty() %}; {{ t.tr("apikey.implies") }}: {{ capability.implies }}{% endif %}">
                                         <input type="checkbox" name="cap__{{ capability.id }}" value="1"
                                                {% if key.has(capability.id) %}checked{% endif %}
                                                class="rounded border-line-ctrl accent-ink">
@@ -288,7 +288,7 @@
                             <div class="v">
                                 {% for capability in domain.capabilities %}
                                 <label class="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2"
-                                       title="{{ capability.targets }}">
+                                       title="{{ capability.targets }}{% if !capability.implies.is_empty() %}; {{ t.tr("apikey.implies") }}: {{ capability.implies }}{% endif %}">
                                     <input type="checkbox" name="cap__{{ capability.id }}" value="1"
                                            class="rounded border-line-ctrl accent-ink">
                                     <span class="font-mono text-[11.5px] text-ink">{{ capability.id }}</span>

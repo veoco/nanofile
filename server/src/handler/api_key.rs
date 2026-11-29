@@ -227,6 +227,7 @@ pub async fn api_key_catalog(
                 "domain": entry.domain,
                 "write": entry.write,
                 "enforced_by": entry.enforced_by,
+                "implies": entry.implies,
             }))
             .collect::<Vec<_>>(),
         "presets": presets

@@ -81,6 +81,9 @@ pub struct CapabilityView {
     /// The enforcement points that consult this capability, pre-joined for the
     /// label's tooltip. Language-neutral (methods and paths), so no i18n key.
     pub targets: String,
+    /// The transitive capabilities this grant also confers, pre-joined for the
+    /// same tooltip.
+    pub implies: String,
 }
 
 pub struct DomainGroup {
@@ -195,6 +198,7 @@ async fn render(
                 id: entry.id,
                 write: entry.write,
                 targets: entry.enforced_by.join(", "),
+                implies: entry.implies.join(", "),
             })
             .collect();
         if !capabilities.is_empty() {
