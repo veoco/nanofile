@@ -697,8 +697,8 @@ These routes are served but are not an operation in the official reference. Most
 | `GET /api/v2.1/repos/{repo_id}/trash2/search/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-trash2-search) |
 | `POST /api/v2.1/repos/{repo_id}/trash2/revert/` | [docs](/reference/api/operations/post-api-v2-1-repos-repo-id-trash2-revert) |
 | `GET /api2/repo_history_changes/{repo_id}/` | [docs](/reference/api/operations/get-api2-repo-history-changes-repo-id) |
-| `GET /api2/shared-links/` | [docs](/reference/api/operations/get-api2-shared-links) |
-| `POST /api2/shared-links/` | [docs](/reference/api/operations/post-api2-shared-links) |
+| `GET /api2/shared-links` | [docs](/reference/api/operations/get-api2-shared-links) |
+| `POST /api2/shared-links` | [docs](/reference/api/operations/post-api2-shared-links) |
 | `GET /api/v2.1/share-links/{token}/` | [docs](/reference/api/operations/get-api-v2-1-share-links-token) |
 | `PUT /api/v2.1/share-links/{token}/` | [docs](/reference/api/operations/put-api-v2-1-share-links-token) |
 | `DELETE /api/v2.1/upload-links/clean-invalid/` | [docs](/reference/api/operations/delete-api-v2-1-upload-links-clean-invalid) |

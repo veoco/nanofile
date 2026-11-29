@@ -94,8 +94,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET",    "/api2/repo_history_changes/{repo_id}/"),
     ("GET",    "/api/v2.1/repos/{repo_id}/file/history/"),
     ("GET",    "/api2/repos/{repo_id}/file/revision/"),
-    ("GET",    "/api2/shared-links/"),
-    ("POST",   "/api2/shared-links/"),
+    ("GET",    "/api2/shared-links"),
+    ("POST",   "/api2/shared-links"),
     ("GET",    "/api/v2.1/share-links/"),
     ("POST",   "/api/v2.1/share-links/"),
     ("POST",   "/api/v2.1/multi-share-links/"),
@@ -232,7 +232,11 @@ fn api_literals(source: &str) -> Vec<String> {
             let after = &rest[start + 1..];
             let Some(end) = after.find('"') else { break };
             let literal = &after[..end];
-            if literal.starts_with("/api2") || literal.starts_with("/api/v2.1") {
+            if literal.starts_with("/api2")
+                || literal.starts_with("/api/v2.1")
+                || literal.starts_with("/api/")
+                || literal.starts_with("/repos/")
+            {
                 out.push(literal.to_string());
             }
             rest = &after[end + 1..];

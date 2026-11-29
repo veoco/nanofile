@@ -344,3 +344,7 @@ path = "tests/media.rs"
 [[test]]
 name = "misc"
 path = "tests/misc.rs"
+
+[[test]]
+name = "capabilities"
+path = "tests/capabilities.rs"

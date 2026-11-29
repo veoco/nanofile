@@ -368,9 +368,43 @@ fn implied_by(capability: Capability) -> &'static [Capability] {
         .unwrap_or(&[])
 }
 
+/// Every capability this grant also confers, transitively, excluding itself.
+///
+/// The catalog reports this list so a picker can show the effective grant; the
+/// failure matrix uses the same closure to build a key that truly lacks a
+/// capability without re-adding it through an implied writer.
+pub fn implied_capabilities(capability: Capability) -> Vec<Capability> {
+    let mut reached = CapabilitySet::EMPTY;
+    let mut stack = vec![capability];
+    while let Some(current) = stack.pop() {
+        for implied in implied_by(current) {
+            if *implied != capability && !reached.contains(*implied) {
+                reached.insert(*implied);
+                stack.push(*implied);
+            }
+        }
+    }
+    Capability::ALL
+        .iter()
+        .copied()
+        .filter(|candidate| reached.contains(*candidate))
+        .collect()
+}
+
+/// Capabilities whose grant includes `capability`, including itself.
+pub fn capabilities_implying(capability: Capability) -> Vec<Capability> {
+    Capability::ALL
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            *candidate == capability || implied_capabilities(*candidate).contains(&capability)
+        })
+        .collect()
+}
+
 /// A set of capabilities, stored in memory as a bit set.
 ///
-/// `u128` covers the catalog (40 today); a 129th capability fails to compile at
+/// `u128` covers the catalog (39 today); a 129th capability fails to compile at
 /// `Capability::bit`, prompting a widening together with the persisted format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CapabilitySet(u128);
@@ -928,12 +962,12 @@ const ROUTES: &[RouteEntry] = &[
     ),
     (
         "GET",
-        "/api2/shared-links/",
+        "/api2/shared-links",
         RouteAccess::Capability(Capability::ShareLinkRead),
     ),
     (
         "POST",
-        "/api2/shared-links/",
+        "/api2/shared-links",
         RouteAccess::Capability(Capability::ShareLinkWrite),
     ),
     (
@@ -1565,6 +1599,45 @@ mod tests {
         let parsed = set(&["sync.token"]);
         assert!(parsed.contains(Capability::SyncWrite));
         assert!(parsed.contains(Capability::SyncRead));
+    }
+
+    #[test]
+    fn implication_closures_are_transitive_and_reversible() {
+        let trash = implied_capabilities(Capability::TrashWrite);
+        assert!(trash.contains(&Capability::TrashRead));
+        assert!(trash.contains(&Capability::FileDelete));
+        assert!(trash.contains(&Capability::FileWrite));
+        assert!(trash.contains(&Capability::FileRead));
+        assert!(
+            !trash.contains(&Capability::TrashWrite),
+            "must exclude self"
+        );
+
+        let tag = implied_capabilities(Capability::TagWrite);
+        assert!(tag.contains(&Capability::TagRead));
+        assert!(tag.contains(&Capability::MetadataRead));
+        assert!(tag.contains(&Capability::LibraryRead));
+
+        let sync = implied_capabilities(Capability::SyncToken);
+        assert!(sync.contains(&Capability::SyncWrite));
+        assert!(sync.contains(&Capability::SyncRead));
+
+        let writers = capabilities_implying(Capability::FileDelete);
+        assert!(
+            writers.contains(&Capability::FileDelete),
+            "must include self"
+        );
+        assert!(writers.contains(&Capability::TrashWrite));
+        assert!(!writers.contains(&Capability::FileRead));
+
+        // Every capability appears in the reverse closure of its own grant.
+        for capability in Capability::ALL {
+            assert!(
+                capabilities_implying(capability).contains(&capability),
+                "{} is missing from its own reverse closure",
+                capability.id()
+            );
+        }
     }
 
     #[test]

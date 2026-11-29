@@ -9,7 +9,7 @@ Source: `server/src/handler/links.rs`, `server/src/handler/share.rs`,
 
 ## List share links {#get-api2-shared-links}
 
-`GET /api2/shared-links/`
+`GET /api2/shared-links`
 
 Every share link the caller created, restricted to libraries an API key may see.
 
@@ -37,7 +37,7 @@ Every share link the caller created, restricted to libraries an API key may see.
 
 ## Create a share link {#post-api2-shared-links}
 
-`POST /api2/shared-links/`
+`POST /api2/shared-links`
 
 The legacy creation endpoint. It takes JSON with `repo_id`, `path`, optional
 `password` and optional `expires_at` (Unix seconds).

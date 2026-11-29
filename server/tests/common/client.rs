@@ -97,6 +97,22 @@ impl TestClient {
         req.send().await.unwrap()
     }
 
+    /// Send a method with no body; used by the capability matrices, which only
+    /// need to observe the credential guard before handler parsing.
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+    ) -> reqwest::Response {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).expect("valid method");
+        let mut req = self.client.request(method, self.url(path));
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        req.send().await.unwrap()
+    }
+
     pub async fn get_with_range(
         &self,
         path: &str,

@@ -2,7 +2,7 @@
 
 ## 列出分享链接 {#get-api2-shared-links}
 
-`GET /api2/shared-links/`
+`GET /api2/shared-links`
 
 调用者创建的全部分享链接，受 API 密钥可见范围限制。
 
@@ -29,7 +29,7 @@
 
 ## 创建分享链接 {#post-api2-shared-links}
 
-`POST /api2/shared-links/`
+`POST /api2/shared-links`
 
 旧版创建接口。接受 JSON，字段为 `repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。
 

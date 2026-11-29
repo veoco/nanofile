@@ -203,6 +203,16 @@ impl ActivityService {
         // through the activity feed.
         repo_ids.retain(|id| repo_scope.allows_read(id));
 
+        // The repository's second branch also returns the caller's own activity
+        // in repositories outside `repo_ids`; that is useful for a session (its
+        // own history survives leaving a library) but would cross a bound key's
+        // library scope. Suppress it for any restricted scope.
+        let restricted = !repo_scope.is_unrestricted();
+        if restricted && repo_ids.is_empty() {
+            return Ok(serde_json::json!({"events": [], "total_count": 0}));
+        }
+        let direct_user_id = if restricted { None } else { Some(user_id) };
+
         // An email that matches no user yields an empty page.
         let op_user_id = match op_user {
             Some(email) => match repos.user.find_by_email(email).await? {
@@ -222,14 +232,14 @@ impl ActivityService {
                 repo_id,
                 offset,
                 per_page as u64,
-                Some(user_id),
+                direct_user_id,
             )
             .await?;
 
         // Also fetch total count (separate query to avoid counting paginated results).
         let total = repos
             .activity
-            .count_by_repo_ids_filtered(repo_ids, op_user_id, repo_id, Some(user_id))
+            .count_by_repo_ids_filtered(repo_ids, op_user_id, repo_id, direct_user_id)
             .await?;
 
         // Batch-fetch the distinct users referenced by this page (avoid N+1).

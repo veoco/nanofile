@@ -16148,7 +16148,7 @@
         "x-nanofile-try-it": true
       }
     },
-    "/api2/shared-links/": {
+    "/api2/shared-links": {
       "get": {
         "summary": "List share links",
         "description": "Every share link the caller created, restricted to libraries an API key may see.\n\n`s_type` is `d` for a folder link and `f` for a file link. Requires\n`share_link.read`.",

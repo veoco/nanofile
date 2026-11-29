@@ -16148,7 +16148,7 @@
         "x-nanofile-try-it": true
       }
     },
-    "/api2/shared-links/": {
+    "/api2/shared-links": {
       "get": {
         "summary": "列出分享链接",
         "description": "调用者创建的全部分享链接，受 API 密钥可见范围限制。\n\n`s_type` 为 `d` 表示目录链接、`f` 表示文件链接。需要 `share_link.read`。",
