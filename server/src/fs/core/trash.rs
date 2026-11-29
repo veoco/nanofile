@@ -857,7 +857,6 @@ pub async fn restore_deleted_repo(
                 history_limit: Set(0),
                 history_ttl_days: Set(0),
                 visibility: Set("private".to_string()),
-                r#type: Set("repo".to_string()),
             })
             .await?;
     }

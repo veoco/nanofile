@@ -10,8 +10,11 @@ pub struct Migration;
 /// Both are gone (a debounced write and a woken service), so stored tick rows are the
 /// only thing between an upgrade and a run list that says something.
 ///
-/// The slug literals are **frozen on purpose**, like the thumbnail sizes: an old
-/// installation still has to lose these rows. Only finished rows are touched — an
+/// The slug literals are **frozen on purpose**, like the thumbnail sizes. These
+/// rows were only ever written by development builds in the window before
+/// `job_runs` shipped; no released version (v0.1.15 and earlier had no such
+/// table) can hold them, so this is a no-op for every released database and
+/// stays in the chain for its integrity. Only finished rows are touched — an
 /// unfinished one is somebody's pending work that the recovery pass reads, and closing
 /// it as interrupted is the next start's job. Hence no `down`: inventing the rows back
 /// would be a lie.

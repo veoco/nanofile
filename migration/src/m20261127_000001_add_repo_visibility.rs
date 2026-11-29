@@ -163,8 +163,17 @@ mod tests {
         .await;
 
         crate::Migrator::up(&db, None).await.expect("run migration");
-        // Apply exactly this migration's down, not the next one's.
-        crate::Migrator::down(&db, Some(1)).await.expect("roll back");
+        // Roll back this migration and everything applied after it; a later
+        // cleanup migration may sit on top, so count instead of hard-coding 1.
+        let names = crate::migration_names();
+        let position = names
+            .iter()
+            .position(|name| *name == "m20261127_000001_add_repo_visibility")
+            .expect("this migration is registered");
+        let steps = (names.len() - position) as u32;
+        crate::Migrator::down(&db, Some(steps))
+            .await
+            .expect("roll back");
 
         let count: i64 = db
             .query_one_raw(Statement::from_string(

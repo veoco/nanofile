@@ -68,7 +68,6 @@ impl RepoProvisioningRepository for DbRepoProvisioningRepository {
             history_limit: Set(0),
             history_ttl_days: Set(0),
             visibility: Set("private".to_string()),
-            r#type: Set(params.r#type),
         })
         .exec(&txn)
         .await?;
@@ -128,7 +127,6 @@ mod tests {
             permission: "rw".to_string(),
             created_at: 1,
             updated_at: 1,
-            r#type: "repo".to_string(),
         }
     }
 

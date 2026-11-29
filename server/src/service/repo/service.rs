@@ -801,7 +801,6 @@ impl RepoService {
             permission: "rw".to_string(),
             created_at: now,
             updated_at: now,
-            r#type: "repo".to_string(),
         };
         let created = repos
             .provisioning

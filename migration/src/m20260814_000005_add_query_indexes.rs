@@ -10,6 +10,9 @@ use sea_orm_migration::prelude::*;
 /// - `metadata_records(repo_id, file_path, record_key)` (currently zero indexes)
 /// - `metadata_config.repo_id`
 /// - `file_tags.repo_tag_id` (tag file listing)
+///
+/// `idx_commits_repo_ctime` is replaced by `m20260814_000008` before the first
+/// release that shipped this migration, so it never existed in a released schema.
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 

@@ -40,8 +40,6 @@ pub struct CreateRepoParams {
     pub permission: String,
     pub created_at: i64,
     pub updated_at: i64,
-    /// Repository type (`"repo"` for a normal library).
-    pub r#type: String,
 }
 
 /// The password-verifier columns rewritten by a password rotation.
@@ -222,10 +220,7 @@ impl RepoRepository for DbRepoRepository {
             history_limit: Set(0),
             history_ttl_days: Set(0),
             visibility: Set("private".to_string()),
-            r#type: Set(params.r#type),
         };
-        // NOTE: `ActiveModelTrait::insert` (`RETURNING *`) fails to map the `type` column back to
-        // `r#type` for this entity, so insert and re-fetch by id instead.
         repo::Entity::insert(model).exec(self.db.as_ref()).await?;
         self.find_by_id(&params.id)
             .await?

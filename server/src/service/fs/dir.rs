@@ -650,7 +650,6 @@ impl DirService {
                     permission: "rw".to_string(),
                     created_at: now,
                     updated_at: now,
-                    r#type: "repo".to_string(),
                 },
                 crate::repository::member::CreateMemberParams {
                     repo_id: new_repo_id.clone(),

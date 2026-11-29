@@ -4,6 +4,14 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
+/// Convert zlib-compressed FS objects to JSON.
+///
+/// Only databases created by development builds before the first release can hold
+/// compressed rows; every released version has written JSON from the start. The
+/// loop therefore finds nothing (or only unreadable rows) in a real database and
+/// is a no-op there; it stays in the chain because removing an applied migration
+/// breaks the chain.
+
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {

@@ -52,11 +52,7 @@ pub struct Model {
     /// `m20261127_000001_add_repo_visibility`.
     #[sea_orm(not_null, default_value = "private", length = 10)]
     pub visibility: String,
-    /// `"repo"`; "type" is reserved, hence the `r#` escape and explicit column name.
-    #[sea_orm(column_name = "type", not_null, default_value = "repo", length = 20)]
-    pub r#type: String,
 }
-
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(

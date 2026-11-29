@@ -9,8 +9,11 @@ use sea_orm_migration::prelude::*;
 /// configuration while doing nothing is worse than no row.
 ///
 /// The key is a **frozen literal on purpose**, like the thumbnail sizes in
-/// `m20260918_000002`: remove what an older release wrote, not what the catalog lists
-/// today. There is no `down`: the policy token has no equivalent in the new model.
+/// `m20260918_000002`. The catalog carried it only in the development window
+/// before `settings` shipped (v0.1.16); no released database can hold the row,
+/// so this is a no-op for every released database and stays in the chain for its
+/// integrity. There is no `down`: the policy token has no equivalent in the new
+/// model.
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 

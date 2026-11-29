@@ -553,7 +553,6 @@ mod tests {
             history_limit: Set(0),
             history_ttl_days: Set(0),
             visibility: Set("private".to_string()),
-            r#type: Set("repo".to_string()),
         })
         .exec(db)
         .await

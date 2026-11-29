@@ -9,6 +9,10 @@ use sea_orm_migration::prelude::*;
 /// users/api_tokens/repos/commits/sync_tokens, indexes on the hot lookup columns, and
 /// the starred_files, locked_files, groups, user_contacts, sso_login_tokens and
 /// thumbnails tables.
+///
+/// `groups` and `user_contacts` were removed again by
+/// `m20260920_000001_drop_groups_and_contacts`; the tables named here are history,
+/// not the current schema.
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
