@@ -42,7 +42,7 @@ impl Drop for ScratchFile {
 
 /// Remove files a killed process left in one scratch directory.
 ///
-/// Scratch files are removed by their [`ScratchFile`] guard, but a crash or a
+/// Scratch files are removed by the scratch-file guard, but a crash or a
 /// `kill -9` cannot run `Drop`; the next start sweeps the directory before any
 /// request races it. Only files directly inside `directory` are removed (the
 /// scratch directories are flat and request-private), and a missing directory is
