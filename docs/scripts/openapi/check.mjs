@@ -5,8 +5,12 @@
 //
 // Four guards live here:
 //   1. the committed JSON is exactly what the generator would write now;
-//   2. the English and Chinese documents describe the same operations;
-//   3. every operation carries the fields the interactive page relies on;
+//   2. the English and Chinese documents describe the same operations and the
+//      same request/response examples (and therefore the same schemas);
+//   3. every operation carries the fields the interactive page relies on,
+//      documents a JSON example for its request body and success response, and
+//      carries the schema derived from that example (never the old
+//      `additionalProperties` placeholder);
 //   4. every link in a description points at a page or operation page that
 //      exists (the generator rewrites the authored links; this proves it).
 //
@@ -22,6 +26,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   BINARY_OPERATIONS,
+  BODYLESS_OPERATIONS,
+  EMPTY_RESPONSE_OPERATIONS,
   PUBLISHED_PAGES,
   PUBLIC_OPERATIONS,
   SESSION_ONLY_OPERATIONS,
@@ -53,6 +59,25 @@ function entryShape(entry) {
 const PUBLIC_SHAPES = new Set(PUBLIC_OPERATIONS.map(entryShape));
 const SESSION_ONLY_SHAPES = new Set(SESSION_ONLY_OPERATIONS.map(entryShape));
 const BINARY_SHAPES = new Set(BINARY_OPERATIONS.map(entryShape));
+const BODYLESS_SHAPES = new Set(BODYLESS_OPERATIONS.map(entryShape));
+const EMPTY_RESPONSE_SHAPES = new Set(EMPTY_RESPONSE_OPERATIONS.map(entryShape));
+
+/** Whether an `additionalProperties` keyword survives anywhere in a schema. */
+function hasAdditionalProperties(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (Object.prototype.hasOwnProperty.call(value, 'additionalProperties')) return true;
+  return Object.values(value).some(hasAdditionalProperties);
+}
+
+/** The media-type content of an operation that both locales must share. */
+function documentedContent(operation) {
+  const codes = Object.keys(operation.responses ?? {});
+  const success = codes.find((code) => /^[23]\d\d$/.test(code));
+  return {
+    success: operation.responses?.[success]?.content ?? {},
+    request: operation.requestBody?.content ?? {},
+  };
+}
 
 const LOCALES = [
   {
@@ -229,6 +254,62 @@ function validate(locale, spec) {
       fail(`${label}: ${where}: no success response`);
     }
 
+    // Every JSON response and request body documents a captured example; the
+    // schema is derived from it, so a missing example also means a missing
+    // schema. Binary and empty responses are declared as such instead, and a
+    // bodyless route must not document a body at all.
+    const successCode = codes.find((code) => /^[23]\d\d$/.test(code));
+    if (EMPTY_RESPONSE_SHAPES.has(shape)) {
+      if (responses[successCode]?.content !== undefined) {
+        fail(`${label}: ${where}: an empty success response must not declare content`);
+      }
+    } else if (BINARY_SHAPES.has(shape)) {
+      if (responses[successCode]?.content?.['application/octet-stream'] === undefined) {
+        fail(`${label}: ${where}: a binary operation must declare application/octet-stream`);
+      }
+    } else {
+      const media = responses[successCode]?.content?.['application/json'];
+      if (!media) {
+        fail(`${label}: ${where}: the success response does not declare application/json`);
+      } else {
+        if (media.example === undefined) {
+          fail(`${label}: ${where}: the success response has no JSON example`);
+        }
+        if (!media.schema) {
+          fail(`${label}: ${where}: the success response has no schema derived from its example`);
+        }
+      }
+    }
+    if (BODYLESS_SHAPES.has(shape) && operation.requestBody) {
+      fail(`${label}: ${where}: a bodyless operation must not document a request body`);
+    }
+    for (const [contentType, media] of Object.entries(operation.requestBody?.content ?? {})) {
+      if (media.example === undefined) {
+        fail(`${label}: ${where}: the ${contentType} request body has no example`);
+      }
+      if (!media.schema) {
+        fail(`${label}: ${where}: the ${contentType} request body has no schema`);
+      }
+    }
+    for (const [code, response] of Object.entries(responses)) {
+      for (const [contentType, media] of Object.entries(response.content ?? {})) {
+        if (hasAdditionalProperties(media.schema)) {
+          fail(
+            `${label}: ${where}: ${code} ${contentType} keeps an additionalProperties schema; ` +
+              'describe the body with an example instead',
+          );
+        }
+      }
+    }
+    for (const [contentType, media] of Object.entries(operation.requestBody?.content ?? {})) {
+      if (hasAdditionalProperties(media.schema)) {
+        fail(
+          `${label}: ${where}: the ${contentType} request body keeps an additionalProperties schema; ` +
+            'describe the body with an example instead',
+        );
+      }
+    }
+
     const access = operation['x-nanofile-access'];
     if (!['public', 'session-only', 'capability'].includes(access)) {
       fail(`${label}: ${where}: invalid x-nanofile-access ${access}`);
@@ -298,6 +379,27 @@ if (specs.size === 2) {
     }
     if (zhOperation?.operation.summary !== value.zh) {
       fail(`overlay summary ${key} is not applied in openapi.zh.json`);
+    }
+  }
+
+  // The two locales document the same wire format: identical examples and
+  // therefore identical schemas. Only the prose around them is translated.
+  const enOperations = new Map(
+    operationsOf(specs.get(en)).map(({ method, path, operation }) => [shapeKey(method, path), operation]),
+  );
+  const zhOperations = new Map(
+    operationsOf(specs.get(zh)).map(({ method, path, operation }) => [shapeKey(method, path), operation]),
+  );
+  for (const [shape, enOperation] of enOperations) {
+    const zhOperation = zhOperations.get(shape);
+    if (!zhOperation) continue;
+    if (
+      JSON.stringify(documentedContent(enOperation)) !==
+      JSON.stringify(documentedContent(zhOperation))
+    ) {
+      fail(
+        `openapi.zh.json and openapi.json describe different request/response examples for ${shape}`,
+      );
     }
   }
 }

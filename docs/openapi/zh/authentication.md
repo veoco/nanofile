@@ -8,6 +8,10 @@
 
 **请求体** —— 默认 URL 编码表单；也接受 JSON 与 `multipart/form-data`，按 `Content-Type` 选择。
 
+```json
+{ "username": "user@example.com", "password": "password123" }
+```
+
 | 字段 | 类型 | 必填 | 含义 |
 | --- | --- | --- | --- |
 | `username` | string | 是 | 账号邮箱。 |
@@ -44,7 +48,9 @@
 
 `GET /api2/auth/ping/`
 
-检查凭据是否有效。任何有效凭据都可以；响应体是 JSON 字符串 `"pong"`。
+检查凭据是否有效。任何有效凭据都可以。
+
+**响应 `200`** —— `"pong"`。
 
 ## 注销当前令牌 {#post-api2-logout-device}
 
@@ -89,13 +95,13 @@
 
 轮询 SSO 链接状态。与创建接口一样是公开的。
 
-**响应 `200`** —— 以下之一：
+**响应 `200`** —— 浏览器确认流程后的轮询结果：
 
 ```json
-{ "status": "waiting" }
 { "status": "success", "username": "user@example.com", "apiToken": "…" }
-{ "status": "error" }
 ```
+
+尚未完成的链接返回 `{"status": "waiting"}`；300 秒完成窗口已过的链接返回 `{"status": "error"}`。
 
 未知令牌返回 `404`。浏览器完成流程后的 300 秒窗口内，每次轮询都返回同一个 `success` 与 `apiToken`；客户端把 `apiToken` 存为账号令牌。
 
@@ -104,6 +110,8 @@
 `POST /api2/device-wiped/`
 
 被远程擦除的客户端上报自己，让服务器丢弃它持有的凭据。按协议公开，用被吊销的令牌自身认证：`Authorization: Bearer <token>`/`Token <token>`，或 URL 编码表单里的 `token` 字段（桌面客户端发这种）。
+
+**请求体**（表单）—— `{"token": "…"}`；改用 `Authorization` 头的客户端发空请求体。
 
 **响应 `200`** —— `{"success": true}`。
 

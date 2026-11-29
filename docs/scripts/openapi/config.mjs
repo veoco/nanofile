@@ -57,11 +57,26 @@ export const SESSION_ONLY_OPERATIONS = [
 // Operations that answer with bytes instead of JSON. They keep their security
 // requirement but are marked as not runnable from the playground.
 export const BINARY_OPERATIONS = [
-  'GET /api2/avatars/user/{email}/resized/{size}/',
   'GET /api2/repos/{repo_id}/file/revision/',
+  'GET /api2/repos/{repo_id}/thumbnail/',
   'GET /repos/{repo_id}/files/{path}',
   'GET /api/transfers/blks/{token}/{file_id}/{block_id}',
 ]
+
+// POST/PUT routes that take no request body: the credential is the request
+// itself, the parameters ride on the query string, or the handler only acts on
+// the route. The interactive page must not show a request-body schema for them.
+export const BODYLESS_OPERATIONS = [
+  'POST /api2/client-login/',
+  'POST /api2/client-sso-link/',
+  'POST /api2/default-repo/',
+  'POST /api2/logout-device/',
+  'PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/',
+]
+
+// Routes whose success response has no body at all: the handler answers a bare
+// status. The page keeps the status description but must not claim a JSON body.
+export const EMPTY_RESPONSE_OPERATIONS = ['POST /api2/repos/{repo_id}/fileops/delete/']
 
 // One tag per source file under `docs/openapi/<locale>/`. The description
 // renders at the top of the tag's group in the interactive reference, so it

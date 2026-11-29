@@ -167,9 +167,26 @@ name is the tag (`files`, `sharing`, …); its description in
   as the operation `description` — the marker, the response examples and the
   bare `**Response …**` labels are dropped, because the operation page renders
   the responses itself. It reads the query parameters from the marker, the
-  success status and the example from the section, and rewrites every link to
-  the operation page or to a published page. A link it cannot resolve fails the
-  build instead of shipping a dead link.
+  success status and the request and response examples from the section, and
+  rewrites every link to the operation page or to a published page. A link it
+  cannot resolve fails the build instead of shipping a dead link.
+- Every operation documents its wire shape with a JSON example: the success
+  response under `**Response \`NNN\`**`, and a request body under `**Body**`
+  with its media type (`(JSON)`, `(form)`, `(multipart/form-data)`). The
+  generator derives the operation's JSON Schema from that example (object
+  properties, scalar types, array items) and the operation page renders the
+  example and the schema; the Playground starts from the request example.
+  Binary operations (file bytes, thumbnail, revision, block) declare
+  `application/octet-stream` instead, the routes in `BODYLESS_OPERATIONS`
+  document no body at all, and `EMPTY_RESPONSE_OPERATIONS` answers with a bare
+  status and documents no content.
+- Those examples are the only typed shape the document carries: the server
+  builds Seafile's dynamic JSON from `serde_json` values, so there is no schema
+  metadata to generate. An example therefore has to be valid JSON and accurate
+  — take it from the handler and its tests. The English and Chinese payloads
+  must be identical; `check` compares them. The generator removes the example
+  block and its label from the description, so never write the same example
+  twice.
 - `npm run --prefix docs openapi` rewrites `docs/public/openapi.json` and
   `docs/public/openapi.zh.json`; `npm run --prefix docs check` fails when the
   committed files are stale.

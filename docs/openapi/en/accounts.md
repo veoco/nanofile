@@ -47,6 +47,20 @@ user edits their nickname.
 
 **Response `200`** — the same shape as `GET /api2/account/info/`.
 
+```json
+{
+  "email": "user@example.com",
+  "name": "New name",
+  "nickname": "New name",
+  "id": 2,
+  "usage": 22020651,
+  "total": 30000000,
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "contact_email": "user@example.com",
+  "space_usage": "73.40217%"
+}
+```
+
 Requires `account.write`; keys carrying it may call this.
 
 ## Get an avatar {#get-api2-avatars-user-email-resized-size}
@@ -71,12 +85,19 @@ without an avatar returns the default-avatar URL with `is_default: true` and
 
 `POST /api/v2.1/user-avatar/`
 
-Uploads a new primary avatar for the authenticated account.
-
-**Body** — `multipart/form-data` with an `avatar` file field (also accepted as
+Uploads a new primary avatar for the authenticated account. The request is a
+`multipart/form-data` body with an `avatar` file field (also accepted as
 `file`). Maximum 1 MiB. The original is stored with its own extension (`.png`,
 `.jpg`, `.jpeg` or `.gif`); every thumbnail is rendered as PNG. Requires
 `account.write`.
+
+**Body** (multipart/form-data)
+
+```json
+{
+  "avatar": "avatar.png"
+}
+```
 
 **Response `200`**
 
@@ -89,6 +110,8 @@ Uploads a new primary avatar for the authenticated account.
 `GET /api/v2.1/admin/users/?page=&per_page=&is_active=&role=&source=&order_by=&direction=`
 
 Administrator only. Returns accounts in seahub's envelope:
+
+**Response `200`**
 
 ```json
 {
@@ -147,7 +170,37 @@ Administrator only. Accepts JSON or `application/x-www-form-urlencoded`
 | `quota_total` | no | Megabytes; `0` means unlimited, omitted uses the server default. |
 | `role` | no | Only `""` or `default`; Nanofile has no custom roles. |
 
+**Body** (JSON) — the fields above; a form body uses the same names.
+
+```json
+{
+  "email": "new.user@example.com",
+  "password": "password123",
+  "name": "New User",
+  "quota_total": 100
+}
+```
+
 **Response `200`** — the created account in the list-item shape.
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/new.user@example.com/80/",
+  "email": "new.user@example.com",
+  "name": "New User",
+  "contact_email": "new.user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": true,
+  "quota_usage": 0,
+  "quota_total": 104857600,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "",
+  "last_access_time": "",
+  "social_auth": []
+}
+```
 
 `400` for an invalid email, an existing account (`User <email> already exists.`)
 or a password below the policy. Requires `admin.user.write`.
@@ -166,9 +219,29 @@ Administrator only. The path segment is the account's **email**: seahub's URL
 regex matches an email there even though the reference names the parameter
 `{user_id}`.
 
-**Response `200`** — one list item (including `last_login`,
-`last_access_time` and `social_auth`). An unknown account is `404`
-(`User <email> not found.`). Requires `admin.user.read`.
+**Response `200`** — one list item with `last_login`, `last_access_time` and `social_auth`.
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "email": "user@example.com",
+  "name": "user",
+  "contact_email": "user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": true,
+  "quota_usage": 22020651,
+  "quota_total": 30000000,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "2026-10-24T09:00:00+00:00",
+  "last_access_time": "2026-10-24T09:00:00+00:00",
+  "social_auth": []
+}
+```
+
+An unknown account is `404` (`User <email> not found.`). Requires
+`admin.user.read`.
 
 ## Update user info {#put-api-v2-1-admin-users-user-id}
 
@@ -186,9 +259,37 @@ fields keep their current values.
 | `password` | New password, subject to the configured policy. |
 | `role` | Only `""` or `default`. |
 
-**Response `200`** — the updated list item plus
-`"update_status_tip": ""` (this server sends no notification email). Requires
-`admin.user.write`.
+**Body** (JSON) — any subset of the fields above; a form body uses the same names.
+
+```json
+{
+  "is_active": false,
+  "quota_total": 100,
+  "name": "Renamed"
+}
+```
+
+**Response `200`** — the updated list item plus `"update_status_tip": ""` (this server sends no notification email). Requires `admin.user.write`.
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "email": "user@example.com",
+  "name": "Renamed",
+  "contact_email": "user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": false,
+  "quota_usage": 22020651,
+  "quota_total": 104857600,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "2026-10-24T09:00:00+00:00",
+  "last_access_time": "2026-10-24T09:00:00+00:00",
+  "social_auth": [],
+  "update_status_tip": ""
+}
+```
 
 `login_id`, `contact_email`, `institution` and the Pro rate-limit fields have no
 storage here and are ignored; there is no `keep_sharing` switch (deactivation

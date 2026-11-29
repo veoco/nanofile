@@ -19,7 +19,8 @@
     "has_password": true,
     "expire_at": 1762592000,
     "s_type": "d",
-    "view_cnt": 4
+    "view_cnt": 4,
+    "description": "Team photos"
   }
 ]
 ```
@@ -30,9 +31,37 @@
 
 `POST /api2/shared-links/`
 
-旧版创建接口。**请求体**（JSON）：`repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。
+旧版创建接口。接受 JSON，字段为 `repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。
 
-**响应 `200`** —— 与列表项同形状的一项。需要 `share_link.write` 与资料库读权限；加密资料库会被拒绝。关闭分享下载（`server.share_download_enabled`）或资料库加密时拒绝。
+**请求体**（JSON）—— 字段同上。
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "password": "s3cret",
+  "expires_at": 1762592000
+}
+```
+
+**响应 `200`** —— 与列表项同形状的一项。
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "path": "/photos",
+  "created_at": 1760000000,
+  "has_password": true,
+  "expire_at": 1762592000,
+  "s_type": "d",
+  "view_cnt": 0,
+  "description": null
+}
+```
+
+需要 `share_link.write` 与资料库读权限；加密资料库会被拒绝，关闭分享下载（`server.share_download_enabled`）时同样拒绝。
 
 ## 列出分享链接（v2.1） {#get-api-v2-1-share-links}
 
@@ -40,7 +69,26 @@
 
 列出调用者的链接。两个过滤参数都可选；`path` 只有在同时给 `repo_id` 时才有意义，且调用者必须能读该资料库。
 
-**响应 `200`** —— 与旧版列表相同的条目数组。需要 `share_link.read`。
+**响应 `200`** —— 与旧版列表相同的条目数组。
+
+```json
+[
+  {
+    "token": "…",
+    "link": "https://files.example.com/d/…/",
+    "repo_id": "…",
+    "path": "/photos",
+    "created_at": 1760000000,
+    "has_password": true,
+    "expire_at": 1762592000,
+    "s_type": "d",
+    "view_cnt": 4,
+    "description": "Team photos"
+  }
+]
+```
+
+需要 `share_link.read`。
 
 ## 创建分享链接（v2.1） {#post-api-v2-1-share-links}
 
@@ -56,6 +104,16 @@
 | `expire_days` | 否 | 多少天后过期。 |
 | `expiration_time` | 否 | RFC 3339 过期时间，`expire_days` 缺席时使用。 |
 | `description` | 否 | 随链接保存的说明。 |
+
+**请求体**（JSON）—— 字段同上；表单体使用同样的字段名。
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "expire_days": 7
+}
+```
 
 **响应 `200`**
 
@@ -89,11 +147,68 @@
 
 与 `POST /api/v2.1/share-links/` 相同；Android 客户端向这里发送。
 
+**请求体**（JSON）—— 单条创建读取的字段。
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "expire_days": 7
+}
+```
+
+**响应 `200`**
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "repo_name": null,
+  "path": "/photos",
+  "obj_name": "photos",
+  "s_type": "d",
+  "is_dir": true,
+  "username": null,
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "expire_date": 1762592000,
+  "is_expired": false,
+  "has_password": false,
+  "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
+  "password": null,
+  "description": null
+}
+```
+
 ## 获取分享链接 {#get-api-v2-1-share-links-token}
 
 `GET /api/v2.1/share-links/{token}/`
 
 调用者的一条链接，detail 形状：创建形状去掉 `s_type`。需要 `share_link.read`；别人的链接返回 `404`。
+
+**响应 `200`**
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "repo_name": null,
+  "path": "/photos",
+  "obj_name": "photos",
+  "is_dir": true,
+  "username": null,
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "expire_date": 1762592000,
+  "is_expired": false,
+  "has_password": false,
+  "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
+  "password": null,
+  "description": null
+}
+```
 
 ## 更新分享链接 {#put-api-v2-1-share-links-token}
 
@@ -101,7 +216,34 @@
 
 更新 `password`、`expire_days` 和/或 `description`（JSON）。发 `null` 清空字段，省略则保持不变。
 
-**响应 `200`** —— 旧版列表形状的链接（不是创建形状）。需要 `share_link.write`。
+**请求体**（JSON）—— 只写要改的字段。
+
+```json
+{
+  "password": "s3cret",
+  "expire_days": 7,
+  "description": "Team photos"
+}
+```
+
+**响应 `200`** —— 旧版列表形状的链接（不是创建形状）。
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "path": "/photos",
+  "created_at": 1760000000,
+  "has_password": true,
+  "expire_at": 1762592000,
+  "s_type": "d",
+  "view_cnt": 4,
+  "description": "Team photos"
+}
+```
+
+需要 `share_link.write`。
 
 ## 删除分享链接（v2.1） {#delete-api-v2-1-share-links-token}
 
@@ -129,7 +271,37 @@
 
 字段与编码同分享链接创建。
 
-**响应 `200`** —— 创建的上传链接，包含 `link`、`ctime`、`obj_name` 等 v2.1 字段。需要 `upload_link.write`。
+**请求体**（JSON）—— 分享链接创建读取的字段。
+
+```json
+{
+  "repo_id": "…",
+  "path": "/incoming",
+  "expire_days": 7
+}
+```
+
+**响应 `200`** —— 创建的上传链接，包含 `link`、`ctime`、`obj_name` 等 v2.1 字段。
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/u/…/",
+  "repo_id": "…",
+  "path": "/incoming",
+  "ctime": 1760000000,
+  "username": null,
+  "expire_date": null,
+  "is_expired": false,
+  "has_password": false,
+  "password": null,
+  "description": null,
+  "view_cnt": 0,
+  "obj_name": "incoming"
+}
+```
+
+需要 `upload_link.write`。
 
 ## 获取上传链接 {#get-api-v2-1-upload-links-token}
 
@@ -137,11 +309,43 @@
 
 调用者的一条上传链接。需要 `upload_link.read`。
 
+**响应 `200`**
+
+```json
+{
+  "token": "…",
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "path": "/incoming",
+  "obj_name": "incoming",
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "link": "https://files.example.com/u/…/",
+  "username": "",
+  "expire_date": null,
+  "is_expired": false,
+  "has_password": false,
+  "description": null
+}
+```
+
 ## 更新上传链接 {#put-api-v2-1-upload-links-token}
 
 `PUT /api/v2.1/upload-links/{token}/`
 
-更新 `password`、`expire_days` 和/或 `description`。**响应 `200`** —— `{"success": true}`。需要 `upload_link.write`。
+更新 `password`、`expire_days` 和/或 `description`。
+
+**请求体**（JSON）—— 只写要改的字段。
+
+```json
+{
+  "password": "s3cret",
+  "expire_days": 7,
+  "description": "Team photos"
+}
+```
+
+**响应 `200`** —— `{"success": true}`。需要 `upload_link.write`。
 
 ## 删除上传链接（v2.1） {#delete-api-v2-1-upload-links-token}
 
@@ -171,7 +375,30 @@
 
 `GET /api/v2.1/repos/{repo_id}/upload-links/`
 
-为一个资料库中调用者自己创建的上传链接；不返回其他用户创建的链接。**响应 `200`** —— 上传链接条目数组。需要读权限与 `upload_link.read`。
+为一个资料库中调用者自己创建的上传链接；不返回其他用户创建的链接。
+
+**响应 `200`** —— 上传链接条目数组。
+
+```json
+[
+  {
+    "token": "…",
+    "repo_id": "…",
+    "repo_name": "Docs",
+    "path": "/incoming",
+    "obj_name": "incoming",
+    "link": "https://files.example.com/u/…/",
+    "view_cnt": 0,
+    "ctime": 1760000000,
+    "expire_date": null,
+    "is_expired": false,
+    "has_password": false,
+    "description": null
+  }
+]
+```
+
+需要读权限与 `upload_link.read`。
 
 ## 列出收藏文件 {#get-api2-starredfiles}
 
@@ -223,7 +450,25 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 **请求体** —— JSON `{"repo_id": "…", "path": "/notes.txt"}`，或同样字段的 multipart。路径必须存在；收藏 `/` 表示收藏资料库。
 
-**响应 `200`** —— 列表形状的收藏项。需要 `star.write` 与资料库读权限。
+**响应 `200`** —— 列表形状的收藏项。
+
+```json
+{
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "repo_encrypted": false,
+  "is_dir": false,
+  "path": "/notes.txt",
+  "obj_name": "notes.txt",
+  "mtime": "2026-10-24T09:00:00+00:00",
+  "deleted": false,
+  "user_email": "user@example.com",
+  "user_name": "User",
+  "user_contact_email": "user@example.com"
+}
+```
+
+需要 `star.write` 与资料库读权限。
 
 ## 取消收藏 {#delete-api-v2-1-starred-items}
 
@@ -308,15 +553,51 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 新增用户共享；已存在则替换权限。body 可以是桌面客户端发送的表单（`share_type=user&username=…&permission=r|rw`），也可以是同名字段的 JSON。`permission` 默认 `r`。把 `private` 库共享出去会同时变成 `shared`。
 
+**请求体**（表单）—— 桌面客户端发送的字段。
+
+```json
+{
+  "share_type": "user",
+  "username": "reader@example.com",
+  "permission": "rw"
+}
+```
+
 公开库不能再列用户（`400`），需先取消公开；加密库、owner 自己、未知/停用用户、非 `/` 的 `p` 都会被拒。需要 `library.update` 与管理员的 owner 身份。
 
-**响应 `200`** —— `{"success": [<共享项>], "failed": [], "virtual_repo_id": null}`。
+响应把新增的共享项放进信封，失败列表为空。
+
+**响应 `200`**
+
+```json
+{
+  "success": [
+    {
+      "share_type": "user",
+      "user_info": {
+        "name": "reader@example.com",
+        "nickname": "Reader",
+        "contact_email": "reader@example.com",
+        "avatar_url": "https://files.example.com/avatar/render_primary/reader@example.com/72/"
+      },
+      "permission": "rw",
+      "is_admin": false
+    }
+  ],
+  "failed": [],
+  "virtual_repo_id": null
+}
+```
 
 ### 修改用户权限 {#post-api2-repos-repo-id-dir-shared-items}
 
 `POST /api2/repos/{repo_id}/dir/shared_items/?p=/&share_type=user&username=<email>`
 
-body `permission=r|rw`（表单或 JSON）。用户必须已在共享列表中，否则 `404`。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{"success": true}`。
+请求体带 `permission`（`r` 或 `rw`，表单或 JSON）。
+
+**请求体**（JSON）—— `{"permission": "rw"}`。
+
+用户必须已在共享列表中，否则 `404`。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{"success": true}`。
 
 ### 移除用户共享 {#delete-api2-repos-repo-id-dir-shared-items}
 
@@ -342,7 +623,9 @@ body `permission=r|rw`（表单或 JSON）。用户必须已在共享列表中�
 
 `PUT /api/repos/{repo_id}/visibility/`
 
-body（JSON 或表单）：`{"visibility": "private" | "shared" | "public"}`。
+body 把 `visibility` 设为 `private`、`shared` 或 `public`（JSON 或表单）。
+
+**请求体**（JSON）—— `{"visibility": "public"}`。
 
 `private` 与 `public` 会在同一操作中清空已列用户；`shared` 保留（允许空列表）。加密库只能是 `private`。需要 `library.update` 与管理员的 owner 身份。这是 Nanofile 扩展，官方客户端没有对应接口。
 
@@ -356,13 +639,19 @@ body（JSON 或表单）：`{"visibility": "private" | "shared" | "public"}`。
 
 桌面端的群组对话框在显示分享表单前会调用它。永远返回空数组：Nanofile 没有群组。
 
+**响应 `200`** —— `[]`。
+
 需要 `library.read`。
 
 ## 列出群组（v2.1） {#get-api-v2-1-groups}
 
 `GET /api/v2.1/groups/?with_repos=<0|1>`
 
-Android 的库列表加载链在列出资料库前会调用它；`404` 会让整条链失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。需要 `library.read`。
+Android 的库列表加载链在列出资料库前会调用它；`404` 会让整条链失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。
+
+**响应 `200`** —— `[]`。
+
+需要 `library.read`。
 
 ## 智能链接 {#get-api-v2-1-smart-link}
 

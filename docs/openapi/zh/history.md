@@ -106,7 +106,9 @@
 
 `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/`
 
-旧版恢复接口。请求体是 URL 编码表单，带 `commit_id` 与可选的冒号分隔 `file_names`（为空表示那次提交的全部条目）。
+旧版恢复接口。请求体是 URL 编码表单，带 `commit_id` 与可选的冒号分隔 `file_names`，每项是完整路径；列表为空时不恢复任何条目（返回 `{"success": [], "failed": []}`）。
+
+**请求体**（表单）—— `{"commit_id": "…", "file_names": "/old.txt:/photos"}`。
 
 **响应 `200`**
 
@@ -134,9 +136,32 @@
 
 `GET /api/v2.1/repos/{repo_id}/trash2/search/?q=<text>&page=&per_page=&op_users=&time_from=&time_to=&suffixes=`
 
-过滤已删除条目。`q` 匹配名称与路径；`op_users` 是逗号分隔的删除者列表；`time_from`/`time_to` 是 Unix 秒；`suffixes` 按扩展名过滤。
+过滤已删除条目。`q` 匹配被删除条目的名称；`op_users` 是逗号分隔的删除者列表；`time_from`/`time_to` 是 Unix 秒；`suffixes` 按扩展名过滤。
 
-**响应 `200`** —— 同样的 `{items, total_count, can_search}` 结构。需要 `trash.read`。
+**响应 `200`** —— 同样的 `{items, total_count, can_search}` 结构。
+
+```json
+{
+  "items": [
+    {
+      "parent_dir": "/",
+      "obj_name": "old.txt",
+      "deleted_time": "2026-10-24T09:00:00+00:00",
+      "deleted_time_ts": 1760000000,
+      "commit_id": "…",
+      "is_dir": false,
+      "size": 1204,
+      "obj_id": "…",
+      "repo_id": "…",
+      "repo_name": ""
+    }
+  ],
+  "total_count": 1,
+  "can_search": true
+}
+```
+
+需要 `trash.read`。
 
 ## 从回收站恢复 {#post-api-v2-1-repos-repo-id-trash2-revert}
 
@@ -144,8 +169,10 @@
 
 恢复指定条目。请求体把提交 id 映射到完整路径：
 
+**请求体**（JSON）
+
 ```json
-{ "<commit_id>": ["/old.txt", "/photos"] }
+{ "…": ["/old.txt", "/photos"] }
 ```
 
 **响应 `200`** —— `{"success": [{"path": "/old.txt", "is_dir": false}], "failed": []}`。失败项带 `{"commit_id", "path", "error_msg"}`。需要 `trash.write`。
@@ -182,6 +209,8 @@
 `POST /api/v2.1/deleted-repos/`
 
 从回收站恢复资料库。请求体是 URL 编码表单（`repo_id=…`）或 JSON `{"repo_id": "…"}`。
+
+**请求体**（表单）—— `{"repo_id": "…"}`。
 
 **响应 `200`** —— `{"success": true}`。需要 `library.delete`。
 

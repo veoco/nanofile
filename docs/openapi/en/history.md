@@ -124,8 +124,10 @@ entries deleted within the last `n` days.
 `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/`
 
 The legacy revert endpoint. The body is a URL-encoded form with `commit_id` and
-an optional colon-separated `file_names` list (empty means every entry from that
-commit).
+an optional colon-separated `file_names` list of full paths; an empty list
+restores nothing (`{"success": [], "failed": []}`).
+
+**Body** (form) — `{"commit_id": "…", "file_names": "/old.txt:/photos"}`.
 
 **Response `200`**
 
@@ -155,11 +157,33 @@ Items have the same fields as the cursor listing. Requires `trash.read`.
 
 `GET /api/v2.1/repos/{repo_id}/trash2/search/?q=<text>&page=&per_page=&op_users=&time_from=&time_to=&suffixes=`
 
-Filters deleted entries. `q` matches the name and path; `op_users` is a
+Filters deleted entries. `q` matches the deleted entry's name; `op_users` is a
 comma-separated list of deleting users; `time_from`/`time_to` are Unix seconds;
 `suffixes` filters by extension.
 
 **Response `200`** — the same `{items, total_count, can_search}` envelope.
+
+```json
+{
+  "items": [
+    {
+      "parent_dir": "/",
+      "obj_name": "old.txt",
+      "deleted_time": "2026-10-24T09:00:00+00:00",
+      "deleted_time_ts": 1760000000,
+      "commit_id": "…",
+      "is_dir": false,
+      "size": 1204,
+      "obj_id": "…",
+      "repo_id": "…",
+      "repo_name": ""
+    }
+  ],
+  "total_count": 1,
+  "can_search": true
+}
+```
+
 Requires `trash.read`.
 
 ## Restore from the trash {#post-api-v2-1-repos-repo-id-trash2-revert}
@@ -168,8 +192,10 @@ Requires `trash.read`.
 
 Restores the named entries. The body maps a commit id to full paths:
 
+**Body** (JSON)
+
 ```json
-{ "<commit_id>": ["/old.txt", "/photos"] }
+{ "…": ["/old.txt", "/photos"] }
 ```
 
 **Response `200`** — `{"success": [{"path": "/old.txt", "is_dir": false}], "failed": []}`.
@@ -208,6 +234,8 @@ Requires `library.read`.
 
 Restores a library from the trash. The body is a URL-encoded form (`repo_id=…`)
 or JSON `{"repo_id": "…"}`.
+
+**Body** (form) — `{"repo_id": "…"}`.
 
 **Response `200`** — `{"success": true}`. Requires `library.delete`.
 

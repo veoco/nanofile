@@ -1,7 +1,7 @@
 # Sharing
 
 Source: `server/src/handler/links.rs`, `server/src/handler/share.rs`,
-`server/src/handler/upload_link.rs`, `server/src/handler/library_share.rs`,
+`server/src/handler/library_share.rs`,
 `server/src/handler/starred.rs`, `server/src/handler/activities.rs`,
 `server/src/handler/groups.rs`, `server/src/handler/smart_link.rs`,
 `server/src/service/sharing/`; tests: `server/tests/share_link_test.rs`,
@@ -26,7 +26,8 @@ Every share link the caller created, restricted to libraries an API key may see.
     "has_password": true,
     "expire_at": 1762592000,
     "s_type": "d",
-    "view_cnt": 4
+    "view_cnt": 4,
+    "description": "Team photos"
   }
 ]
 ```
@@ -38,12 +39,40 @@ Every share link the caller created, restricted to libraries an API key may see.
 
 `POST /api2/shared-links/`
 
-The legacy creation endpoint. **Body** (JSON): `repo_id`, `path`, optional
+The legacy creation endpoint. It takes JSON with `repo_id`, `path`, optional
 `password` and optional `expires_at` (Unix seconds).
 
-**Response `200`** — one item, in the same shape as a list item. Requires
-`share_link.write` and read access to the library; an encrypted library is refused. Refused when share downloads
-are disabled (`server.share_download_enabled`) or when the library is encrypted.
+**Body** (JSON) — the fields above.
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "password": "s3cret",
+  "expires_at": 1762592000
+}
+```
+
+**Response `200`** — one item, in the same shape as a list item.
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "path": "/photos",
+  "created_at": 1760000000,
+  "has_password": true,
+  "expire_at": 1762592000,
+  "s_type": "d",
+  "view_cnt": 0,
+  "description": null
+}
+```
+
+Requires `share_link.write` and read access to the library; an encrypted library
+is refused, as is the call when share downloads are disabled
+(`server.share_download_enabled`).
 
 ## List share links (v2.1) {#get-api-v2-1-share-links}
 
@@ -52,8 +81,26 @@ are disabled (`server.share_download_enabled`) or when the library is encrypted.
 Lists the caller's links. Both filters are optional; `path` is only meaningful
 together with `repo_id`, and then the caller must be able to read that library.
 
-**Response `200`** — an array of the same items as the legacy list. Requires
-`share_link.read`.
+**Response `200`** — an array of the same items as the legacy list.
+
+```json
+[
+  {
+    "token": "…",
+    "link": "https://files.example.com/d/…/",
+    "repo_id": "…",
+    "path": "/photos",
+    "created_at": 1760000000,
+    "has_password": true,
+    "expire_at": 1762592000,
+    "s_type": "d",
+    "view_cnt": 4,
+    "description": "Team photos"
+  }
+]
+```
+
+Requires `share_link.read`.
 
 ## Create a share link (v2.1) {#post-api-v2-1-share-links}
 
@@ -70,6 +117,16 @@ form).
 | `expire_days` | no | Days until expiry. |
 | `expiration_time` | no | RFC 3339 expiry, used when `expire_days` is absent. |
 | `description` | no | Free text stored with the link. |
+
+**Body** (JSON) — the fields above; a form body uses the same names.
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "expire_days": 7
+}
+```
 
 **Response `200`**
 
@@ -104,12 +161,69 @@ form).
 
 Identical to `POST /api/v2.1/share-links/`; the Android client posts here.
 
+**Body** (JSON) — the fields the single create reads.
+
+```json
+{
+  "repo_id": "…",
+  "path": "/photos",
+  "expire_days": 7
+}
+```
+
+**Response `200`**
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "repo_name": null,
+  "path": "/photos",
+  "obj_name": "photos",
+  "s_type": "d",
+  "is_dir": true,
+  "username": null,
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "expire_date": 1762592000,
+  "is_expired": false,
+  "has_password": false,
+  "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
+  "password": null,
+  "description": null
+}
+```
+
 ## Get a share link {#get-api-v2-1-share-links-token}
 
 `GET /api/v2.1/share-links/{token}/`
 
 One of the caller's links, in the detail shape: the creation shape without
 `s_type`. Requires `share_link.read`; another user's link is a `404`.
+
+**Response `200`**
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "repo_name": null,
+  "path": "/photos",
+  "obj_name": "photos",
+  "is_dir": true,
+  "username": null,
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "expire_date": 1762592000,
+  "is_expired": false,
+  "has_password": false,
+  "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
+  "password": null,
+  "description": null
+}
+```
 
 ## Update a share link {#put-api-v2-1-share-links-token}
 
@@ -118,7 +232,33 @@ One of the caller's links, in the detail shape: the creation shape without
 Updates `password`, `expire_days` and/or `description` (JSON). Sending `null`
 clears the field; omitting it leaves it alone.
 
+**Body** (JSON) — only the fields to change.
+
+```json
+{
+  "password": "s3cret",
+  "expire_days": 7,
+  "description": "Team photos"
+}
+```
+
 **Response `200`** — the link in the legacy list shape (not the creation shape).
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/d/…/",
+  "repo_id": "…",
+  "path": "/photos",
+  "created_at": 1760000000,
+  "has_password": true,
+  "expire_at": 1762592000,
+  "s_type": "d",
+  "view_cnt": 4,
+  "description": "Team photos"
+}
+```
+
 Requires `share_link.write`.
 
 ## Delete a share link (v2.1) {#delete-api-v2-1-share-links-token}
@@ -150,8 +290,37 @@ Requires `upload_link.read`.
 
 Same fields and encodings as the share-link creation.
 
-**Response `200`** — the created link with `link`, `ctime`, `obj_name` and the
-rest of the v2.1 fields. Requires `upload_link.write`.
+**Body** (JSON) — the fields the share-link creation reads.
+
+```json
+{
+  "repo_id": "…",
+  "path": "/incoming",
+  "expire_days": 7
+}
+```
+
+**Response `200`** — the created link, with `link`, `ctime`, `obj_name` and the rest of the v2.1 fields.
+
+```json
+{
+  "token": "…",
+  "link": "https://files.example.com/u/…/",
+  "repo_id": "…",
+  "path": "/incoming",
+  "ctime": 1760000000,
+  "username": null,
+  "expire_date": null,
+  "is_expired": false,
+  "has_password": false,
+  "password": null,
+  "description": null,
+  "view_cnt": 0,
+  "obj_name": "incoming"
+}
+```
+
+Requires `upload_link.write`.
 
 ## Get an upload link {#get-api-v2-1-upload-links-token}
 
@@ -159,12 +328,43 @@ rest of the v2.1 fields. Requires `upload_link.write`.
 
 One of the caller's upload links. Requires `upload_link.read`.
 
+**Response `200`**
+
+```json
+{
+  "token": "…",
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "path": "/incoming",
+  "obj_name": "incoming",
+  "view_cnt": 0,
+  "ctime": 1760000000,
+  "link": "https://files.example.com/u/…/",
+  "username": "",
+  "expire_date": null,
+  "is_expired": false,
+  "has_password": false,
+  "description": null
+}
+```
+
 ## Update an upload link {#put-api-v2-1-upload-links-token}
 
 `PUT /api/v2.1/upload-links/{token}/`
 
-Updates `password`, `expire_days` and/or `description`. **Response `200`** —
-`{"success": true}`. Requires `upload_link.write`.
+Updates `password`, `expire_days` and/or `description`.
+
+**Body** (JSON) — only the fields to change.
+
+```json
+{
+  "password": "s3cret",
+  "expire_days": 7,
+  "description": "Team photos"
+}
+```
+
+**Response `200`** — `{"success": true}`. Requires `upload_link.write`.
 
 ## Delete an upload link (v2.1) {#delete-api-v2-1-upload-links-token}
 
@@ -200,8 +400,30 @@ libraries are refused. Refused when `server.share_upload_enabled` is off.
 `GET /api/v2.1/repos/{repo_id}/upload-links/`
 
 The upload links the caller created for one library. Links created by other users
-are not returned. **Response `200`** — an array of upload-link items. Requires
-read access and `upload_link.read`.
+are not returned.
+
+**Response `200`** — an array of upload-link items.
+
+```json
+[
+  {
+    "token": "…",
+    "repo_id": "…",
+    "repo_name": "Docs",
+    "path": "/incoming",
+    "obj_name": "incoming",
+    "link": "https://files.example.com/u/…/",
+    "view_cnt": 0,
+    "ctime": 1760000000,
+    "expire_date": null,
+    "is_expired": false,
+    "has_password": false,
+    "description": null
+  }
+]
+```
+
+Requires read access and `upload_link.read`.
 
 ## List starred files {#get-api2-starredfiles}
 
@@ -254,8 +476,25 @@ Requires `star.read`.
 **Body** — JSON `{"repo_id": "…", "path": "/notes.txt"}` or a multipart body with
 the same fields. The path must exist; starring `/` stars the library.
 
-**Response `200`** — the starred item in the list shape. Requires
-`star.write` and read access to the library.
+**Response `200`** — the starred item in the list shape.
+
+```json
+{
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "repo_encrypted": false,
+  "is_dir": false,
+  "path": "/notes.txt",
+  "obj_name": "notes.txt",
+  "mtime": "2026-10-24T09:00:00+00:00",
+  "deleted": false,
+  "user_email": "user@example.com",
+  "user_name": "User",
+  "user_contact_email": "user@example.com"
+}
+```
+
+Requires `star.write` and read access to the library.
 
 ## Unstar an item {#delete-api-v2-1-starred-items}
 
@@ -358,20 +597,56 @@ body may be a form (`share_type=user&username=…&permission=r|rw`) as the deskt
 client sends it, or JSON with the same fields. `permission` defaults to `r`.
 Sharing a `private` library makes it `shared`.
 
+**Body** (form) — the fields the desktop client sends.
+
+```json
+{
+  "share_type": "user",
+  "username": "reader@example.com",
+  "permission": "rw"
+}
+```
+
 A public library cannot also list users (`400`); clear its public visibility
 first. Encrypted libraries, the owner, unknown or inactive users, and any `p`
 other than `/` are rejected. Requires `library.update` and an administrator
 owner.
 
-**Response `200`** — `{"success": [<share item>], "failed": [], "virtual_repo_id": null}`.
+The envelope carries the added share item and an empty failure list.
+
+**Response `200`**
+
+```json
+{
+  "success": [
+    {
+      "share_type": "user",
+      "user_info": {
+        "name": "reader@example.com",
+        "nickname": "Reader",
+        "contact_email": "reader@example.com",
+        "avatar_url": "https://files.example.com/avatar/render_primary/reader@example.com/72/"
+      },
+      "permission": "rw",
+      "is_admin": false
+    }
+  ],
+  "failed": [],
+  "virtual_repo_id": null
+}
+```
 
 ### Change a user's permission {#post-api2-repos-repo-id-dir-shared-items}
 
 `POST /api2/repos/{repo_id}/dir/shared_items/?p=/&share_type=user&username=<email>`
 
-Body `permission=r|rw` (form or JSON). The user must already be shared; an
-unknown share is `404`. Requires `library.update` and an administrator owner.
-**Response `200`** — `{"success": true}`.
+The body carries `permission` (`r` or `rw`, form or JSON).
+
+**Body** (JSON) — `{"permission": "rw"}`.
+
+The user must already be shared; an unknown share is `404`. Requires
+`library.update` and an administrator owner. **Response `200`** —
+`{"success": true}`.
 
 ### Remove a user share {#delete-api2-repos-repo-id-dir-shared-items}
 
@@ -406,7 +681,9 @@ An empty query returns an empty list instead of the account directory. Requires
 
 `PUT /api/repos/{repo_id}/visibility/`
 
-Body (JSON or form): `{"visibility": "private" | "shared" | "public"}`.
+The body sets `visibility` to `private`, `shared` or `public` (JSON or form).
+
+**Body** (JSON) — `{"visibility": "public"}`.
 
 `private` and `public` clear the listed users in the same operation; `shared`
 keeps them (and an empty list is allowed). Encrypted libraries can only be
@@ -424,6 +701,8 @@ Nanofile extension; the official clients have no endpoint for it.
 The desktop client's group dialog calls this before showing a share form. It
 always answers an empty array: Nanofile has no groups.
 
+**Response `200`** — `[]`.
+
 Requires `library.read`.
 
 ## List groups (v2.1) {#get-api-v2-1-groups}
@@ -432,7 +711,11 @@ Requires `library.read`.
 
 The Android client's library-list chain calls this before loading libraries; a
 `404` would reject the whole chain. Always an empty array. `with_repos` accepts
-only `0` or `1`; anything else is a `400`. Requires `library.read`.
+only `0` or `1`; anything else is a `400`.
+
+**Response `200`** — `[]`.
+
+Requires `library.read`.
 
 ## Smart link {#get-api-v2-1-smart-link}
 

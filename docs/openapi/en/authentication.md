@@ -12,8 +12,11 @@ Exchanges an account's username and password for an account token. The token is
 accepted as `Authorization: Bearer <token>` (or the legacy
 `Authorization: Token <token>`) on every API surface.
 
-**Body** — URL-encoded form by default; JSON and `multipart/form-data` are also
-accepted, chosen by `Content-Type`.
+**Body** — URL-encoded form by default; JSON and `multipart/form-data` are also accepted, chosen by `Content-Type`.
+
+```json
+{ "username": "user@example.com", "password": "password123" }
+```
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -59,8 +62,9 @@ JSON and multipart bodies (the Android client posts multipart).
 
 `GET /api2/auth/ping/`
 
-Checks that the credential works. Any valid credential is accepted; the body is
-the JSON string `"pong"`.
+Checks that the credential works. Any valid credential is accepted.
+
+**Response `200`** — `"pong"`.
 
 ## Log out the current token {#post-api2-logout-device}
 
@@ -116,13 +120,14 @@ The link always uses the configured `server.site_url`, never the request's
 
 Polls the state of an SSO link. Public, like the creation call.
 
-**Response `200`** — one of:
+**Response `200`** — the poll answer once the browser confirms the flow:
 
 ```json
-{ "status": "waiting" }
 { "status": "success", "username": "user@example.com", "apiToken": "…" }
-{ "status": "error" }
 ```
+
+Unfinished links answer `{"status": "waiting"}`; one whose 300-second completion
+window has passed answers `{"status": "error"}`.
 
 Unknown tokens answer `404`. Once the browser completes the flow, every poll
 during the following 300 seconds returns the same `success` and `apiToken`; the
@@ -136,6 +141,9 @@ A client that was wiped remotely reports itself so the server can drop the
 credentials it holds. Public by protocol, authenticated by the token being
 revoked: either `Authorization: Bearer <token>`/`Token <token>`, or the token in
 a URL-encoded `token` form field (what the desktop client sends).
+
+**Body** (form) — `{"token": "…"}`; clients that send an `Authorization` header
+instead post an empty body.
 
 **Response `200`** — `{"success": true}`.
 

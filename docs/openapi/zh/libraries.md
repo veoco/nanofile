@@ -22,6 +22,7 @@
     "permission": "rw",
     "head_commit_id": "…",
     "version": 1,
+    "repo_version": 1,
     "type": "repo",
     "virtual": false,
     "root": "…",
@@ -40,6 +41,8 @@
 
 创建归调用者所有的资料库。请求体可以是 JSON、URL 编码表单（桌面端）或 `multipart/form-data`（Android），按 `Content-Type` 选择。
 
+**请求体**（JSON）—— `{"name": "Docs", "desc": "Team documentation"}`。
+
 | 字段 | 必填 | 含义 |
 | --- | --- | --- |
 | `name` | 是 | 资料库名称。 |
@@ -51,7 +54,33 @@
 | `pwd_hash`、`pwd_hash_algo`、`pwd_hash_params` | 否 | Seafile 11+ 的密码校验三元组，`/api2/server-info/` 声明算法时发送。 |
 | `passwd` | 否 | 明文密码，由服务器自行计算上述值。 |
 
-**响应 `200`** —— 创建的资料库，形状同 `GET /api2/repos/{repo_id}/`。需要 `library.create`。同步守护进程把其他状态码都视为失败，所以这里返回 `200` 而不是 `201`。
+**响应 `200`** —— 创建的资料库，形状同 `GET /api2/repos/{repo_id}/`。
+
+```json
+{
+  "id": "…",
+  "name": "Docs",
+  "desc": "Team documentation",
+  "owner": "user@example.com",
+  "owner_name": "user",
+  "encrypted": false,
+  "size": 0,
+  "mtime": 1760000000,
+  "permission": "rw",
+  "head_commit_id": "0000000000000000000000000000000000000000",
+  "version": 1,
+  "type": "repo",
+  "virtual": false,
+  "root": null,
+  "salt": null,
+  "repo_version": 1,
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "email": "user@example.com"
+}
+```
+
+需要 `library.create`。同步守护进程把其他状态码都视为失败，所以这里返回 `200` 而不是 `201`。
 
 加密资料库由客户端创建，密码只在客户端；服务器只保存 `magic`/`random_key`（或 `pwd_hash` 三元组），永远无法解密其块。`passwd` 供让服务器代算的客户端使用。
 
@@ -60,6 +89,29 @@
 `GET /api2/repos/{repo_id}/`
 
 返回一个资料库的元数据，形状同列表项，包含 `permission` 与 `head_commit_id`。尚无提交的资料库把 `head_commit_id` 报成全零哨兵（`000…0`，与 `GET /seafhttp/repo/{repo_id}/commit/HEAD` 一致），`root` 为 `null`：官方客户端要求这里必须是 40 位对象 id，所以用哨兵表示「没有 HEAD」。
+
+**响应 `200`**
+
+```json
+{
+  "id": "…",
+  "name": "Docs",
+  "desc": "",
+  "owner": "user@example.com",
+  "owner_name": "User",
+  "encrypted": false,
+  "size": 22020651,
+  "mtime": 1760000000,
+  "permission": "rw",
+  "head_commit_id": "…",
+  "version": 1,
+  "type": "repo",
+  "virtual": false,
+  "root": "…",
+  "salt": null,
+  "repo_version": 1
+}
+```
 
 ## 修改资料库 {#post-api2-repos-repo-id}
 
@@ -74,6 +126,19 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 | `setpassword` | `password`（JSON、表单或 multipart） | 校验加密资料库密码；错误返回 `400` `Incorrect password`。 |
 | `checkpassword` | `magic`（JSON、表单或 multipart） | 校验客户端计算的 `magic`。 |
 | *省略* | `password` | 桌面端的密码表单；等价于 `setpassword`，但缺字段时响应不同。 |
+
+**请求体**（JSON）
+
+```json
+{
+  "repo_name": "Docs",
+  "description": "Team documentation",
+  "history_limit": 30,
+  "history_ttl_days": 7
+}
+```
+
+字段由 `op` 决定：`rename` 发 `repo_name`，密码操作发 `password` 或 `magic`，`update` 发元数据对象。
 
 **响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `"success"`；密码操作返回 `{"success": true}`。
 
@@ -120,7 +185,28 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 
 `GET /api/v2.1/repos/{repo_id}/`
 
-形状同列表项的单个资料库。需要 `library.read`。
+形状同列表项的单个资料库。
+
+**响应 `200`**
+
+```json
+{
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "repo_desc": "",
+  "permission": "rw",
+  "encrypted": false,
+  "type": "mine",
+  "size": 22020651,
+  "last_modified": "2026-10-24T09:00:00+00:00",
+  "mtime": 1760000000,
+  "owner_email": "user@example.com",
+  "owner_name": "User",
+  "owner_contact_email": "user@example.com"
+}
+```
+
+需要 `library.read`。
 
 ## 删除资料库（v2.1） {#delete-api-v2-1-repos-repo-id}
 
@@ -140,7 +226,7 @@ seahub 的主资料库查询。
 
 `POST /api2/default-repo/`
 
-查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。
+查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。路由本身即请求，没有请求体。
 
 **响应 `200`** —— `{"repo_id": "…"}`。需要 `library.create`。
 
@@ -197,7 +283,7 @@ seahub 的主资料库查询。
 | `from` | `web` 返回浏览器表单接口（`/upload-aj/<token>`），否则返回客户端接口（`/upload-api/<token>`）。 |
 | `replace` | `1` 表示同名文件替换而不是失败。 |
 
-**响应 `200`** —— URL 的 JSON 字符串。需要写权限与 `file.write`。与匿名上传链接不同，加密资料库也会签发该链接；上传前必须先提供库密码（`?op=setpassword` 或 v2.1 `set-password/`），否则上传返回 `440`。
+**响应 `200`** —— URL 的 JSON 字符串；`from=web` 时例如 `"https://files.example.com/upload-aj/<token>"`。需要写权限与 `file.write`。与匿名上传链接不同，加密资料库也会签发该链接；上传前必须先提供库密码（`?op=setpassword` 或 v2.1 `set-password/`），否则上传返回 `440`。
 
 链接令牌只对一个目录有效，见 [上传与下载](/zh/reference/api/transfers#post-upload-api-token)。
 
@@ -205,24 +291,36 @@ seahub 的主资料库查询。
 
 `GET /api2/repos/{repo_id}/update-link/?p=<dir>&from=web`
 
-返回更新已有文件的绝对 URL；正文是 JSON 字符串，与上传链接相同。需要写权限与 `file.write`。
+返回更新已有文件的绝对 URL；正文是 JSON 字符串，与上传链接相同。
+
+**响应 `200`** —— `"https://files.example.com/update-api/<token>"`。
+
+需要写权限与 `file.write`。
 
 ## 上传块链接 {#get-api2-repos-repo-id-upload-blks-link}
 
 `GET /api2/repos/{repo_id}/upload-blks-link/?p=<dir>`
 
-返回移动端使用的分块上传接口 URL（`/upload-blks-api/<token>`）。加密资料库拒绝。需要写权限与 `file.write`。
+返回移动端使用的分块上传接口 URL（`/upload-blks-api/<token>`）。加密资料库拒绝。
+
+**响应 `200`** —— `"https://files.example.com/upload-blks-api/<token>"`。
+
+需要写权限与 `file.write`。
 
 ### 移动端块上传握手 {#post-api2-repos-repo-id-upload-blks-link}
 
 `POST /api2/repos/{repo_id}/upload-blks-link/?p=<dir>`
 
-iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 id；响应告诉客户端服务器还缺哪些块，并给出绑定同一短命令牌的两个 URL：
+iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 id；响应告诉客户端服务器还缺哪些块，并给出绑定同一短命令牌的两个 URL。
+
+**请求体**（表单）—— `{"blklist": "…"}`。
+
+**响应 `200`**
 
 ```json
 {
-  "rawblksurl": "http://…/upload-raw-blks-api/<token>",
-  "commiturl": "http://…/upload-blks-api/<token>?commitonly=true&ret-json=true",
+  "rawblksurl": "https://files.example.com/upload-raw-blks-api/<token>",
+  "commiturl": "https://files.example.com/upload-blks-api/<token>?commitonly=true&ret-json=true",
   "blklist": ["…"]
 }
 ```
@@ -233,7 +331,11 @@ iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 i
 
 `GET /api2/repos/{repo_id}/update-blks-link/?p=<dir>`
 
-更新块上传。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。需要写权限与 `file.write`。
+更新块上传。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。
+
+**响应 `200`** —— `"https://files.example.com/update-blks-api/<token>"`。
+
+需要写权限与 `file.write`。
 
 ## 块下载链接 {#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link}
 
@@ -241,7 +343,7 @@ iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 i
 
 返回逐块下载文件时使用的绝对 URL。
 
-**响应 `200`** —— URL 的 JSON 字符串。需要读权限与 `file.write` 能力（生成的链接是传输凭据）。
+**响应 `200`** —— URL 的 JSON 字符串，例如 `"https://files.example.com/blks/<token>/<block_id>"`。需要读权限与 `file.write` 能力（生成的链接是传输凭据）。
 
 与 seahub 不同，账号超出存储配额时也能取得该链接；配额只在上传/写入路径强制。
 

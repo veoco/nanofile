@@ -55,6 +55,16 @@ Seafile's overloaded file endpoint. The body's shape selects the operation:
     commit and commits the change; the file is recreated if it was deleted. A
     file locked by another user answers `403` with `File <path> is locked`.
 
+**Body** (multipart/form-data)
+
+```json
+{
+  "file": "notes.pdf",
+  "parent_dir": "/docs",
+  "replace": "1"
+}
+```
+
 `reloaddir=true` answers with the affected directory's listing (the destination
 directory for a move) instead of `"success"`.
 
@@ -69,6 +79,8 @@ Requires write permission and `file.write`.
 
 Locks or unlocks a file for other sync clients. The request body is a
 URL-encoded form with `operation=lock` or `operation=unlock`.
+
+**Body** (form) — `{"operation": "lock"}`.
 
 **Response `200`** — `{"success": true}`. Requires write permission and
 `file.write`. A lock is exclusive: locking a path another user holds answers
@@ -95,9 +107,11 @@ Deletes a file and records it in the library's trash.
 
 `POST /api/v2.1/repos/{repo_id}/file/`
 
-Creates an empty file. The path is `{"p": "/a.txt"}` in a JSON body, or `?p=`;
-the iOS client sends `operation=create` in a form body. With
+Creates an empty file. The path is `p` in a JSON body, or the `?p=` query
+parameter; the iOS client sends `operation=create` in a form body. With
 `operation=rename` and `newname` the endpoint renames `p` instead.
+
+**Body** (JSON) — `{"p": "/a.txt"}`.
 
 **Response `200`**
 
@@ -122,7 +136,11 @@ Requires write permission and `file.write`.
 
 `DELETE /api/v2.1/repos/{repo_id}/file/?p=<path>`
 
-Same operation and response as the legacy path. Requires `file.delete`.
+Same operation and response as the legacy path.
+
+**Response `200`** — `{"success": true}`.
+
+Requires `file.delete`.
 
 ## File detail {#get-api2-repos-repo-id-file-detail}
 
@@ -160,6 +178,27 @@ Metadata for one file, including its last modifier and star state.
 Returns the image's EXIF tags as a JSON object, or `null` when it has none (a
 non-image, or a file the sandbox could not parse).
 
+**Response `200`**
+
+```json
+{
+  "DateTimeOriginal": "2026:10:20 15:04:05",
+  "ExposureTime": "1/125",
+  "FNumber": "2.8",
+  "Flash": "0",
+  "FocalLength": "23",
+  "GPSLatitude": "31° 14′ 30.4″ N",
+  "GPSLongitude": "121° 28′ 26.0″ E",
+  "ISOSpeed": "400",
+  "Make": "FUJIFILM",
+  "Model": "X100V",
+  "Orientation": "1",
+  "PixelXDimension": "6240",
+  "PixelYDimension": "4160",
+  "Software": "Digital Camera X100V Ver2.10"
+}
+```
+
 Requires `file.read`.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
@@ -183,8 +222,9 @@ bytes are ciphertext, so the attempt fails rather than revealing anything.
 Deletes several entries of one directory. The body is a URL-encoded form with
 `file_names`, a colon-separated list of names.
 
-**Response `200`** — empty body, or the directory listing when
-`reloaddir=true`. An empty name list is a no-op returning `{}`.
+**Body** (form) — `{"file_names": "one.txt:two.txt"}`.
+
+**Response `200`** — empty body, or the directory listing when `reloaddir=true`; an empty name list is a no-op returning `{}`.
 
 Requires write permission and `file.delete`.
 
@@ -192,8 +232,9 @@ Requires write permission and `file.delete`.
 
 `POST /api2/repos/{repo_id}/fileops/copy/?p=<src-dir>&reloaddir=<bool>`
 
-**Body** (URL-encoded form) — `file_names` (colon-separated), `dst_repo` (must be
-the same library) and `dst_dir`.
+**Body** (URL-encoded form) — `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`:
+`file_names` is colon-separated, `dst_repo` must be the same library and `dst_dir`
+is the destination directory.
 
 **Response `200`** — an array of the new entries:
 
@@ -210,6 +251,14 @@ Requires `file.write`.
 
 Same request and response as copy, but moves. Moving inside one library is one
 commit. Requires `file.write`.
+
+**Body** (form) — `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`.
+
+**Response `200`** — an array of the new entries, the same shape as copy:
+
+```json
+[{ "repo_id": "…", "parent_dir": "/target", "obj_name": "one.txt" }]
+```
 
 ## Batch move (synchronous, v2.1) {#post-api-v2-1-repos-sync-batch-move-item}
 
@@ -234,12 +283,29 @@ commit. Requires `file.write`.
 
 `POST /api/v2.1/repos/sync-batch-copy-item/`
 
-Same body and limits as batch move. **Response `200`** — `{"success": true}`.
-Requires `file.write`.
+Same body and limits as batch move.
+
+**Body** (JSON)
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
+
+**Response `200`** — `{"success": true}`. Requires `file.write`.
 
 ## Batch delete {#post-api-v2-1-repos-batch-delete-item}
 
 `POST /api/v2.1/repos/batch-delete-item/`
+
+**Body** (JSON) — `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`.
+
+**Response `200`** — `{"success": true}`.
 
 `DELETE /api/v2.1/repos/batch-delete-item/`
 
@@ -260,6 +326,18 @@ Same body as the synchronous copy. Starts a background task. `src_repo_id`
 must equal `dst_repo_id`: cross-library copy returns `400`, because the task
 runs inside one library.
 
+**Body** (JSON)
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
+
 **Response `200`** — `{"task_id": "…"}`. Poll it with
 [`query-copy-move-progress`](#get-api-v2-1-query-copy-move-progress). Requires
 `file.write`.
@@ -271,6 +349,18 @@ runs inside one library.
 Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:
 cross-library move returns `400`, because the task runs inside one library.
 
+**Body** (JSON)
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
+
 **Response `200`** — `{"task_id": "…"}`.
 Requires `file.write`.
 
@@ -280,8 +370,21 @@ Requires `file.write`.
 
 The desktop client's combined entry point.
 
-**Body** (JSON) — the batch body plus `"operation": "copy"` (default) or
-`"move"`. `src_repo_id` must equal `dst_repo_id`: cross-library operations
+**Body** (JSON)
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b",
+  "operation": "move"
+}
+```
+
+The body is the batch body plus `"operation": "copy"` (default) or `"move"`.
+`src_repo_id` must equal `dst_repo_id`: cross-library operations
 return `400`.
 
 **Response `200`** — `{"task_id": "…"}`. Requires `file.write`.

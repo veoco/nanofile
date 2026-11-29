@@ -57,6 +57,15 @@
 
 **请求体**（JSON）
 
+```json
+{
+  "name": "ci",
+  "capabilities": ["file.read", "file.write"],
+  "repo_permissions": [{ "repo_id": "…", "permission": "rw" }],
+  "expires_in_days": 30
+}
+```
+
 | 字段 | 类型 | 必填 | 含义 |
 | --- | --- | --- | --- |
 | `name` | string | 否 | 显示名，最长 255 字符。 |
@@ -67,13 +76,26 @@
 | `expires_at` | integer | 三选一 | 绝对过期时间，Unix 秒。 |
 | `never` | bool | 三选一 | 永不过期。 |
 
-必须且只能给一个有效期字段。有效期不能超过 `auth.api_key_max_ttl_days`（0 表示不设上限）。库范围也必须合法：`all_repos: false` 的密钥至少要有一项 `repo_permissions`，`all_repos: true` 则不能带任何项。最小合法受限请求体：
+必须且只能给一个有效期字段。有效期不能超过 `auth.api_key_max_ttl_days`（0 表示不设上限）。库范围也必须合法：`all_repos: false` 的密钥至少要有一项 `repo_permissions`，`all_repos: true` 则不能带任何项。
+
+**响应 `200`** —— 密钥视图外加一个 `key` 字段。
 
 ```json
-{"name":"ci","capabilities":["library.read"],"all_repos":false,"repo_permissions":[{"repo_id":"<uuid>","permission":"r"}],"never":true}
+{
+  "id": 1,
+  "name": "ci",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read", "file.write"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "rw" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": null,
+  "key": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+}
 ```
 
-**响应 `200`** —— 密钥视图外加一个 `key` 字段。明文只返回**一次**，服务端只存哈希。
+明文只返回**一次**，服务端只存哈希。
 
 创建成功会给所有者发一封尽力而为的通知邮件。
 
@@ -85,6 +107,22 @@
 
 返回一个密钥的视图（与列表项相同）。未知 id 或别人的密钥返回 `404`。
 
+**响应 `200`**
+
+```json
+{
+  "id": 1,
+  "name": "backup script",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["library.read", "file.read"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "r" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": null
+}
+```
+
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 
 ## 更新 API 密钥 {#put-api2-api-keys-id}
@@ -93,7 +131,31 @@
 
 接受 `name`、`capabilities`、`all_repos`、`repo_permissions`、`expires_in_days`、`expires_at`、`never` 的任意子集，但最终状态必须合法。`all_repos: true` 把密钥改为全库，不能带绑定（只给 `all_repos: true` 会清掉已存的绑定）；`all_repos: false` 要求非空的 `repo_permissions`，所以把全库密钥改回受限范围却不给绑定会返回 `400`。省略的字段保持不变；三个有效期字段都省略时保留当前过期时间；出现时必须只有一个。
 
+**请求体**（JSON）
+
+```json
+{
+  "name": "renamed",
+  "capabilities": ["file.read"],
+  "expires_in_days": 7
+}
+```
+
 **响应 `200`** —— 更新后的视图。
+
+```json
+{
+  "id": 1,
+  "name": "renamed",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "r" }],
+  "created_at": 1760000000,
+  "expires_at": 1760604800,
+  "last_used_at": null
+}
+```
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 

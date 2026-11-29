@@ -36,6 +36,20 @@
 
 **响应 `200`** —— 与 `GET /api2/account/info/` 相同。
 
+```json
+{
+  "email": "user@example.com",
+  "name": "New name",
+  "nickname": "New name",
+  "id": 2,
+  "usage": 22020651,
+  "total": 30000000,
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "contact_email": "user@example.com",
+  "space_usage": "73.40217%"
+}
+```
+
 需要 `account.write`；带该能力的密钥可以调用。
 
 ## 获取头像 {#get-api2-avatars-user-email-resized-size}
@@ -56,9 +70,15 @@
 
 `POST /api/v2.1/user-avatar/`
 
-为当前账号上传新头像。
+为当前账号上传新头像。请求体是 `multipart/form-data`，文件字段名 `avatar`（也接受 `file`）。最大 1 MiB。原图按自己的扩展名保存（`.png`、`.jpg`、`.jpeg` 或 `.gif`）；所有缩略图统一渲染为 PNG。需要 `account.write`。
 
-**请求体** —— `multipart/form-data`，文件字段名 `avatar`（也接受 `file`）。最大 1 MiB。原图按自己的扩展名保存（`.png`、`.jpg`、`.jpeg` 或 `.gif`）；所有缩略图统一渲染为 PNG。需要 `account.write`。
+**请求体**（multipart/form-data）
+
+```json
+{
+  "avatar": "avatar.png"
+}
+```
 
 **响应 `200`**
 
@@ -71,6 +91,8 @@
 `GET /api/v2.1/admin/users/?page=&per_page=&is_active=&role=&source=&order_by=&direction=`
 
 仅管理员。以 seahub 的信封返回账号：
+
+**响应 `200`**
 
 ```json
 {
@@ -120,7 +142,37 @@
 | `quota_total` | 否 | 兆字节；`0` 表示不限，省略则用服务器默认值。 |
 | `role` | 否 | 只接受 `""` 或 `default`；Nanofile 没有自定义角色。 |
 
+**请求体**（JSON）—— 字段同上；表单体使用同样的字段名。
+
+```json
+{
+  "email": "new.user@example.com",
+  "password": "password123",
+  "name": "New User",
+  "quota_total": 100
+}
+```
+
 **响应 `200`** —— 创建出的账号，形状同列表项。
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/new.user@example.com/80/",
+  "email": "new.user@example.com",
+  "name": "New User",
+  "contact_email": "new.user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": true,
+  "quota_usage": 0,
+  "quota_total": 104857600,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "",
+  "last_access_time": "",
+  "social_auth": []
+}
+```
 
 邮箱非法、账号已存在（`User <email> already exists.`）或密码不合策略时返回 `400`。需要 `admin.user.write`。
 
@@ -134,7 +186,28 @@
 
 仅管理员。路径段是账号的**邮箱**：seahub 的 URL 正则在这里匹配邮箱，虽然参考文档把参数写作 `{user_id}`。
 
-**响应 `200`** —— 一个列表项（含 `last_login`、`last_access_time` 与 `social_auth`）。账号不存在返回 `404`（`User <email> not found.`）。需要 `admin.user.read`。
+**响应 `200`** —— 一个列表项（含 `last_login`、`last_access_time` 与 `social_auth`）。
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "email": "user@example.com",
+  "name": "user",
+  "contact_email": "user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": true,
+  "quota_usage": 22020651,
+  "quota_total": 30000000,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "2026-10-24T09:00:00+00:00",
+  "last_access_time": "2026-10-24T09:00:00+00:00",
+  "social_auth": []
+}
+```
+
+账号不存在返回 `404`（`User <email> not found.`）。需要 `admin.user.read`。
 
 ## 更新用户信息 {#put-api-v2-1-admin-users-user-id}
 
@@ -151,7 +224,37 @@
 | `password` | 新密码，须符合配置的策略。 |
 | `role` | 只接受 `""` 或 `default`。 |
 
+**请求体**（JSON）—— 上表字段的任意子集；表单体使用同样的字段名。
+
+```json
+{
+  "is_active": false,
+  "quota_total": 100,
+  "name": "Renamed"
+}
+```
+
 **响应 `200`** —— 更新后的列表项，另带 `"update_status_tip": ""`（本服务不发通知邮件）。需要 `admin.user.write`。
+
+```json
+{
+  "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/80/",
+  "email": "user@example.com",
+  "name": "Renamed",
+  "contact_email": "user@example.com",
+  "login_id": "",
+  "is_staff": false,
+  "is_active": false,
+  "quota_usage": 22020651,
+  "quota_total": 104857600,
+  "role": "default",
+  "create_time": "2026-10-24T09:00:00+00:00",
+  "last_login": "2026-10-24T09:00:00+00:00",
+  "last_access_time": "2026-10-24T09:00:00+00:00",
+  "social_auth": [],
+  "update_status_tip": ""
+}
+```
 
 `login_id`、`contact_email`、`institution` 与 Pro 的限速字段在本服务没有存储，会被忽略；没有 `keep_sharing` 开关（停用会保留分享，与 seahub 默认模式一致）。
 

@@ -38,13 +38,16 @@
 
 创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。
 
+**请求体**（JSON）—— `{"p": "/new/folder"}` 创建目录；重命名发送
+`{"operation": "rename", "p": "/photos", "newname": "archive"}`。
+
 | 字段 | 必填 | 含义 |
 | --- | --- | --- |
 | `p` | 是 | 新目录的绝对路径（也可作为查询参数 `p`）。 |
 | `operation` | 否 | `rename` 把 `p` 就地改名为 `newname`。 |
 | `newname` | rename 时 | 新基名。 |
 
-**响应** —— 创建返回 `201`，带指向新目录的 `Location` 头与 JSON 字符串 `"success"`。带 `reloaddir=true` 时改为返回父目录的列表（iOS 客户端期望的裸数组），带同样的 `oid`/`dir_perm` 头。重命名返回 `200` 与 `"success"`。
+**响应 `201`** —— 创建返回指向新目录的 `Location` 头与 JSON 字符串 `"success"`。带 `reloaddir=true` 时改为返回父目录的列表（iOS 客户端期望的裸数组），带同样的 `oid`/`dir_perm` 头。重命名返回 `200` 与 `"success"`。
 
 改名到同目录里已存在的名字返回 `409`，不做任何修改。
 
@@ -54,7 +57,9 @@
 
 `DELETE /api2/repos/{repo_id}/dir/?p=<path>`
 
-删除目录及其全部内容，并记入资料库回收站。带 `reloaddir=true` 时返回父目录列表；否则返回 `{"success": true}`。
+删除目录及其全部内容，并记入资料库回收站。带 `reloaddir=true` 时返回父目录列表。
+
+**响应 `200`** —— `{"success": true}`。
 
 需要写权限与 `file.delete`。
 
@@ -113,7 +118,11 @@
 
 `DELETE /api/v2.1/repos/{repo_id}/dir/?p=<path>`
 
-与旧路径同一操作与响应，包括 `reloaddir=true`。需要 `file.delete`。
+与旧路径同一操作与响应，包括 `reloaddir=true`。
+
+**响应 `200`** —— `{"success": true}`，或带 `reloaddir=true` 时的父目录列表。
+
+需要 `file.delete`。
 
 ## 目录详情 {#get-api-v2-1-repos-repo-id-dir-detail}
 

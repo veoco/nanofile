@@ -72,6 +72,25 @@
 
 **响应 `200`** —— `{"tags": [<tag>]}`。需要 `tag.write`。
 
+```json
+{
+  "tags": [
+    {
+      "_id": "1",
+      "_tag_name": "Important",
+      "_tag_color": "#ff0000",
+      "_tag_source": "manual",
+      "_tag_key": null,
+      "_tag_file_links": [],
+      "_creator": "",
+      "_last_modifier": "",
+      "_ctime": "2026-10-24T09:00:00+00:00",
+      "_mtime": "2026-10-24T09:00:00+00:00"
+    }
+  ]
+}
+```
+
 ## 更新标签 {#put-api-v2-1-repos-repo-id-metadata-tags}
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/tags/`
@@ -100,7 +119,7 @@
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/`
 
-开启标签功能。**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
+开启标签功能（路由本身即请求，没有请求体）。**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
 
 ## 停用标签 {#delete-api-v2-1-repos-repo-id-metadata-tags-status}
 
@@ -247,8 +266,6 @@
 ## 按名称搜索资料库中的文件 {#get-api-v2-1-search-file}
 
 `GET /api/v2.1/search-file/?repo_id=<id>&q=<text>`
-
-`GET /api/v2.1/search-file`
 
 单个资料库内的文件名搜索，形状是移动端解析的。
 

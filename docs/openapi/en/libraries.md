@@ -29,6 +29,7 @@ libraries.
     "permission": "rw",
     "head_commit_id": "…",
     "version": 1,
+    "repo_version": 1,
     "type": "repo",
     "virtual": false,
     "root": "…",
@@ -58,6 +59,8 @@ library's visibility.
 Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms
 (desktop client) or `multipart/form-data` (Android), chosen by `Content-Type`.
 
+**Body** (JSON) — `{"name": "Docs", "desc": "Team documentation"}`.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `name` | yes | Library name. |
@@ -69,8 +72,33 @@ Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms
 | `pwd_hash`, `pwd_hash_algo`, `pwd_hash_params` | no | The Seafile 11+ password verifier triple, sent when `/api2/server-info/` advertised an algorithm. |
 | `passwd` | no | A plaintext password the server hashes itself. |
 
-**Response `200`** — the created library in the `GET /api2/repos/{repo_id}/`
-shape. Requires `library.create`. The sync daemon treats any other status as a
+**Response `200`** — the created library in the `GET /api2/repos/{repo_id}/` shape.
+
+```json
+{
+  "id": "…",
+  "name": "Docs",
+  "desc": "Team documentation",
+  "owner": "user@example.com",
+  "owner_name": "user",
+  "encrypted": false,
+  "size": 0,
+  "mtime": 1760000000,
+  "permission": "rw",
+  "head_commit_id": "0000000000000000000000000000000000000000",
+  "version": 1,
+  "type": "repo",
+  "virtual": false,
+  "root": null,
+  "salt": null,
+  "repo_version": 1,
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "email": "user@example.com"
+}
+```
+
+Requires `library.create`. The sync daemon treats any other status as a
 failure, so creation answers `200`, not `201`.
 
 An encrypted library is created by a client, which alone holds the password; the
@@ -88,6 +116,29 @@ all-zero sentinel (`000…0`, the same value `GET /seafhttp/repo/{repo_id}/commi
 answers) and `root: null`; official clients require a 40-character object id
 there, so the sentinel stands in for "no HEAD".
 
+**Response `200`**
+
+```json
+{
+  "id": "…",
+  "name": "Docs",
+  "desc": "",
+  "owner": "user@example.com",
+  "owner_name": "User",
+  "encrypted": false,
+  "size": 22020651,
+  "mtime": 1760000000,
+  "permission": "rw",
+  "head_commit_id": "…",
+  "version": 1,
+  "type": "repo",
+  "virtual": false,
+  "root": "…",
+  "salt": null,
+  "repo_version": 1
+}
+```
+
 ## Modify a library {#post-api2-repos-repo-id}
 
 `POST /api2/repos/{repo_id}/?op=…`
@@ -101,6 +152,20 @@ Seafile overloads this path; the query's `op` selects the operation:
 | `setpassword` | `password` (JSON, form or multipart) | Verify an encrypted library's password; wrong password is `400` `Incorrect password`. |
 | `checkpassword` | `magic` (JSON, form or multipart) | Check a client-computed `magic`. |
 | *omitted* | `password` | The desktop client's password form; same as `setpassword`, but the response differs for a missing field. |
+
+**Body** (JSON)
+
+```json
+{
+  "repo_name": "Docs",
+  "description": "Team documentation",
+  "history_limit": 30,
+  "history_ttl_days": 7
+}
+```
+
+The fields depend on `op`: `rename` sends `repo_name`, the password operations
+send `password` or `magic`, and `update` sends the metadata object.
 
 **Response `200`** — `"success"` (a JSON string) for `rename`/`update`; the
 password operations return `{"success": true}`.
@@ -157,7 +222,28 @@ Requires `library.read`.
 
 `GET /api/v2.1/repos/{repo_id}/`
 
-One library, in the same shape as a list item. Requires `library.read`.
+One library, in the same shape as a list item.
+
+**Response `200`**
+
+```json
+{
+  "repo_id": "…",
+  "repo_name": "Docs",
+  "repo_desc": "",
+  "permission": "rw",
+  "encrypted": false,
+  "type": "mine",
+  "size": 22020651,
+  "last_modified": "2026-10-24T09:00:00+00:00",
+  "mtime": 1760000000,
+  "owner_email": "user@example.com",
+  "owner_name": "User",
+  "owner_contact_email": "user@example.com"
+}
+```
+
+Requires `library.read`.
 
 ## Delete a library (v2.1) {#delete-api-v2-1-repos-repo-id}
 
@@ -180,7 +266,7 @@ Requires `library.read`.
 `POST /api2/default-repo/`
 
 Finds the user's default library, creating one named "My Library" when the user
-owns none.
+owns none. The route itself is the request; there is no body.
 
 **Response `200`** — `{"repo_id": "…"}`. Requires `library.create`.
 
@@ -247,10 +333,12 @@ Returns an absolute URL the caller posts files to.
 | `from` | `web` returns the browser form endpoint (`/upload-aj/<token>`); otherwise the client endpoint (`/upload-api/<token>`). |
 | `replace` | `1` asks the uploader to replace an existing file instead of failing. |
 
-**Response `200`** — the URL as a JSON string. Requires write permission and
-`file.write`. Unlike the anonymous upload links, this one is also minted for an
-encrypted library; the uploader must supply the library password first
-(`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload answers
+**Response `200`** — the URL as a JSON string, e.g.
+`"https://files.example.com/upload-aj/<token>"` for `from=web`. Requires write
+permission and `file.write`. Unlike the anonymous upload links, this one is also
+minted for an encrypted library; the uploader must supply the library password
+first (`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload
+answers
 `440`.
 
 The link's token is valid for one directory; see
@@ -261,15 +349,22 @@ The link's token is valid for one directory; see
 `GET /api2/repos/{repo_id}/update-link/?p=<dir>&from=web`
 
 Returns an absolute URL for updating existing files; the body is a JSON string,
-as for the upload link. Requires write permission and `file.write`.
+as for the upload link.
+
+**Response `200`** — `"https://files.example.com/update-api/<token>"`.
+
+Requires write permission and `file.write`.
 
 ## Upload blocks link {#get-api2-repos-repo-id-upload-blks-link}
 
 `GET /api2/repos/{repo_id}/upload-blks-link/?p=<dir>`
 
 Returns the URL for the chunked block upload endpoints used by the mobile
-clients (`/upload-blks-api/<token>`). Encrypted libraries refuse it. Requires
-write permission and `file.write`.
+clients (`/upload-blks-api/<token>`). Encrypted libraries refuse it.
+
+**Response `200`** — `"https://files.example.com/upload-blks-api/<token>"`.
+
+Requires write permission and `file.write`.
 
 ### Mobile block handshake {#post-api2-repos-repo-id-upload-blks-link}
 
@@ -277,12 +372,16 @@ write permission and `file.write`.
 
 The iOS large-file flow. The body is a form with `blklist`, a comma-separated
 list of the client's block ids; the answer tells it which blocks this server
-still needs and gives it the two URLs bound to one short-lived token:
+still needs and gives it the two URLs bound to one short-lived token.
+
+**Body** (form) — `{"blklist": "…"}`.
+
+**Response `200`**
 
 ```json
 {
-  "rawblksurl": "http://…/upload-raw-blks-api/<token>",
-  "commiturl": "http://…/upload-blks-api/<token>?commitonly=true&ret-json=true",
+  "rawblksurl": "https://files.example.com/upload-raw-blks-api/<token>",
+  "commiturl": "https://files.example.com/upload-blks-api/<token>?commitonly=true&ret-json=true",
   "blklist": ["…"]
 }
 ```
@@ -296,8 +395,11 @@ with `400`.
 
 The update counterpart of the upload-blocks link, for updating an existing file
 block by block. Returns a URL on `/update-blks-api/<token>`, whose commit body
-names the target with `target_file`. Requires write permission and
-`file.write`.
+names the target with `target_file`.
+
+**Response `200`** — `"https://files.example.com/update-blks-api/<token>"`.
+
+Requires write permission and `file.write`.
 
 ## Block download link {#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link}
 
@@ -306,8 +408,9 @@ names the target with `target_file`. Requires write permission and
 Returns an absolute URL that serves one block of a file, used by mobile clients
 that download blocks individually.
 
-**Response `200`** — the URL as a JSON string. Requires read permission and the
-`file.write` capability (the minted link is a transfer credential).
+**Response `200`** — the URL as a JSON string, e.g.
+`"https://files.example.com/blks/<token>/<block_id>"`. Requires read permission
+and the `file.write` capability (the minted link is a transfer credential).
 
 Unlike seahub, the link is issued even when the account is over its storage
 quota; quota is enforced on the write paths only.

@@ -131,7 +131,9 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 
 接口写在 `docs/openapi/<locale>/*.md`：每个接口一个 `##` 小节，含 marker、散文、示例与 Seafile 说明。一个小节可以记录一个接口，也可以记录同一路由的多个 method。文件名就是 tag（`files`、`sharing` 等）；它在 `docs/scripts/openapi/config.mjs` 里的描述会渲染在该 tag 分组的顶部。
 
-- 生成器（`docs/scripts/openapi/lib.mjs`）把小节的整段散文作为接口的 `description`——marker、响应示例与只有标签的 `**Response …**` 行会被去掉，因为接口页自己会渲染响应；查询参数取自 marker，成功状态与示例取自小节，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
+- 生成器（`docs/scripts/openapi/lib.mjs`）把小节的整段散文作为接口的 `description`——marker、响应示例与只有标签的 `**Response …**` 行会被去掉，因为接口页自己会渲染响应；查询参数取自 marker，成功状态与请求/响应示例取自小节，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
+- 每个接口都用 JSON 示例记录 wire 形状：成功响应写在 `**响应 \`NNN\`**` 下，请求体写在 `**请求体**` 下并标明媒体类型（`（JSON）`、`（表单）`、`（multipart/form-data）`）。生成器从示例反推接口的 JSON Schema（对象字段、标量类型、数组元素），接口页同时渲染示例与 schema，Playground 用请求示例作为初始 body。二进制接口（文件字节、缩略图、版本、块）改声明 `application/octet-stream`，`BODYLESS_OPERATIONS` 里的路由不记录请求体，`EMPTY_RESPONSE_OPERATIONS` 里的路由只返回状态码、不记录响应内容。
+- 这些示例是文档唯一的类型信息：服务端用 `serde_json` 值拼出 Seafile 的动态 JSON，没有可生成的 schema 元数据。因此示例必须是有效 JSON 且准确——从 handler 与测试里取。中英两份 payload 必须完全一致，`check` 会比较它们；生成器会把示例块与其标签从描述里去掉，不要写两遍。
 - `npm run --prefix docs openapi` 重写 `docs/public/openapi.json` 与 `docs/public/openapi.zh.json`；已提交文件过期时 `npm run --prefix docs check` 失败。
 - operation 集合由两道守卫锁定：`openapi_spec_test` 把文档与 `capability::route_inventory()` 比较，`docs_api_reference` 把源目录与同一张表比较。新增接口时，能力表与源小节必须在同一个改动里。
 - `docs/openapi/` 不作为页面渲染。一个接口只在源里描述一次：过去重复散文的专题页已删除，它们的 URL 在 `docs/public/` 下有静态重定向。

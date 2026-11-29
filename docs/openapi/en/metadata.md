@@ -79,8 +79,26 @@ Requires `tag.read`.
 **Body** (JSON) — `{"tags_data": [{"_tag_name": "Important", "_tag_color": "#ff0000"}]}`.
 Names are de-duplicated; an empty name is skipped; colours are validated.
 
-**Response `200`** — `{"tags": [<tag>]}` with the created tags. Requires
-`tag.write`.
+**Response `200`** — `{"tags": [<tag>]}` with the created tags. Requires `tag.write`.
+
+```json
+{
+  "tags": [
+    {
+      "_id": "1",
+      "_tag_name": "Important",
+      "_tag_color": "#ff0000",
+      "_tag_source": "manual",
+      "_tag_key": null,
+      "_tag_file_links": [],
+      "_creator": "",
+      "_last_modifier": "",
+      "_ctime": "2026-10-24T09:00:00+00:00",
+      "_mtime": "2026-10-24T09:00:00+00:00"
+    }
+  ]
+}
+```
 
 ## Update tags {#put-api-v2-1-repos-repo-id-metadata-tags}
 
@@ -111,8 +129,8 @@ operations.
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/`
 
-Turns the tag feature on. **Response `200`** — `{"success": true}`. Requires
-`tag.write`.
+Turns the tag feature on (the route itself is the request; there is no body).
+**Response `200`** — `{"success": true}`. Requires `tag.write`.
 
 ## Disable tags {#delete-api-v2-1-repos-repo-id-metadata-tags-status}
 
@@ -277,8 +295,6 @@ matches only).
 ## Search files by name in a library {#get-api-v2-1-search-file}
 
 `GET /api/v2.1/search-file/?repo_id=<id>&q=<text>`
-
-`GET /api/v2.1/search-file`
 
 Filename-only search inside one library, in the shape the mobile clients parse.
 

@@ -54,16 +54,19 @@ a directory.
 Creates a directory, or renames one when `operation=rename`. The body may be
 JSON, URL-encoded form or multipart.
 
+**Body** (JSON) — `{"p": "/new/folder"}` creates the directory; renaming sends
+`{"operation": "rename", "p": "/photos", "newname": "archive"}`.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `p` | yes | The new directory's absolute path (may also be the `p` query parameter). |
 | `operation` | no | `rename` renames `p` to `newname` in place. |
 | `newname` | for rename | The new basename. |
 
-**Response `201`** for creation, with a `Location` header pointing at the new
-directory and the JSON string `"success"`. With `reloaddir=true` the response is
-instead the parent directory's listing (the bare array the iOS client expects),
-with the same `oid`/`dir_perm` headers. Rename answers `"success"` with `200`.
+**Response `201`** — the JSON string `"success"` and a `Location` header
+pointing at the new directory. With `reloaddir=true` the response is instead the
+parent directory's listing (the bare array the iOS client expects), with the
+same `oid`/`dir_perm` headers. Rename answers `"success"` with `200`.
 
 Renaming onto a name that already exists in the same directory answers `409` and
 changes nothing.
@@ -75,8 +78,9 @@ Requires write permission and `file.write`.
 `DELETE /api2/repos/{repo_id}/dir/?p=<path>`
 
 Deletes the directory and everything under it, recording the deletion in the
-library's trash. With `reloaddir=true` the response is the parent's listing;
-otherwise `{"success": true}`.
+library's trash. With `reloaddir=true` the response is the parent's listing.
+
+**Response `200`** — `{"success": true}`.
 
 Requires write permission and `file.delete`.
 
@@ -145,6 +149,10 @@ query parameter alone is not read.
 `DELETE /api/v2.1/repos/{repo_id}/dir/?p=<path>`
 
 Same operation and response as the legacy path, including `reloaddir=true`.
+
+**Response `200`** — `{"success": true}`, or the parent's listing with
+`reloaddir=true`.
+
 Requires `file.delete`.
 
 ## Directory detail {#get-api-v2-1-repos-repo-id-dir-detail}

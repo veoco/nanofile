@@ -65,6 +65,15 @@ display.
 
 **Body** (JSON)
 
+```json
+{
+  "name": "ci",
+  "capabilities": ["file.read", "file.write"],
+  "repo_permissions": [{ "repo_id": "…", "permission": "rw" }],
+  "expires_in_days": 30
+}
+```
+
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `name` | string | no | Display name, at most 255 characters. |
@@ -78,14 +87,26 @@ display.
 Exactly one lifetime field is required. A key may not be created with a lifetime
 beyond `auth.api_key_max_ttl_days`. The library scope must be valid too: a key
 with `all_repos: false` needs at least one `repo_permissions` entry, while
-`all_repos: true` must not carry any. A minimal library-scoped body:
+`all_repos: true` must not carry any.
+
+**Response `200`** — the key view with an extra `key` field.
 
 ```json
-{"name":"ci","capabilities":["library.read"],"all_repos":false,"repo_permissions":[{"repo_id":"<uuid>","permission":"r"}],"never":true}
+{
+  "id": 1,
+  "name": "ci",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read", "file.write"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "rw" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": null,
+  "key": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+}
 ```
 
-**Response `200`** — the key view with an extra `key` field. That plaintext value
-is returned **once**; only a hash is stored.
+That plaintext value is returned **once**; only a hash is stored.
 
 Saving sends a best-effort notification email to the owner.
 
@@ -97,6 +118,22 @@ Saving sends a best-effort notification email to the owner.
 
 Returns one key's view (same shape as a list item). Unknown ids and other users'
 keys answer `404`.
+
+**Response `200`**
+
+```json
+{
+  "id": 1,
+  "name": "backup script",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["library.read", "file.read"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "r" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": null
+}
+```
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 
@@ -114,7 +151,31 @@ without sending bindings answers `400`. Omitted fields are left alone; omitting
 every lifetime field keeps the current expiry. A lifetime field, when present,
 must be the only one.
 
+**Body** (JSON)
+
+```json
+{
+  "name": "renamed",
+  "capabilities": ["file.read"],
+  "expires_in_days": 7
+}
+```
+
 **Response `200`** — the updated view.
+
+```json
+{
+  "id": 1,
+  "name": "renamed",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "r" }],
+  "created_at": 1760000000,
+  "expires_at": 1760604800,
+  "last_used_at": null
+}
+```
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 

@@ -40,6 +40,16 @@ Seafile 重载的文件接口。请求体形状决定操作：
   - `operation=move` + `dst_repo` + `dst_dir` —— 把 `?p=` 移到另一个目录（仅同一资料库）。
   - `operation=revert` + `commit_id` —— 把 `?p=` 恢复为该提交里的版本并提交这次变更；文件已删除时会重建。文件被其他账号锁定时返回 `403` 与 `File <path> is locked`。
 
+**请求体**（multipart/form-data）
+
+```json
+{
+  "file": "notes.pdf",
+  "parent_dir": "/docs",
+  "replace": "1"
+}
+```
+
 `reloaddir=true` 时返回受影响目录的列表（移动时是目标目录），而不是 `"success"`。
 
 **响应 `200`** —— `{"success": true}` 或 `"success"`，或 `reloaddir=true` 时的裸列表。
@@ -51,6 +61,8 @@ Seafile 重载的文件接口。请求体形状决定操作：
 `PUT /api2/repos/{repo_id}/file/?p=<path>`
 
 为其他同步客户端加锁或解锁。请求体是 URL 编码表单，`operation=lock` 或 `operation=unlock`。
+
+**请求体**（表单）—— `{"operation": "lock"}`。
 
 **响应 `200`** —— `{"success": true}`。需要写权限与 `file.write`。锁是排他的：对他人持有的路径加锁返回 `403` 与纯文本 `File <path> is locked`，解锁他人持有的锁同样返回 `403`。没有锁记录时解锁成功：文件本来就未锁定。同步提交按树 diff 检查锁，创建、编辑、删除、重命名或移动他人持有的路径时以同样的 `403` 纯文本拒绝；不涉及该路径的提交不受影响。REST 与 WebDAV 删除也检查锁，返回 `423` 与 `{"error_msg": "File <path> is locked"}`。上传与覆盖不查锁，后写者胜。锁对应的文件已从资料库消失时会被清除，因此不会阻塞之后同路径的新文件。
 
@@ -66,7 +78,9 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api/v2.1/repos/{repo_id}/file/`
 
-创建空文件。路径来自 JSON 请求体的 `{"p": "/a.txt"}` 或 `?p=`；iOS 客户端在表单体里发 `operation=create`。带 `operation=rename` 与 `newname` 时改为重命名 `p`。
+创建空文件。路径来自 JSON 请求体的 `p`，或 `?p=` 查询参数；iOS 客户端在表单体里发 `operation=create`。带 `operation=rename` 与 `newname` 时改为重命名 `p`。
+
+**请求体**（JSON）—— `{"p": "/a.txt"}`。
 
 **响应 `200`**
 
@@ -91,7 +105,11 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `DELETE /api/v2.1/repos/{repo_id}/file/?p=<path>`
 
-与旧路径同一操作与响应。需要 `file.delete`。
+与旧路径同一操作与响应。
+
+**响应 `200`** —— `{"success": true}`。
+
+需要 `file.delete`。
 
 ## 文件详情 {#get-api2-repos-repo-id-file-detail}
 
@@ -128,6 +146,27 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 返回图片的 EXIF 标签对象，没有时返回 `null`（非图片，或沙盒无法解析）。
 
+**响应 `200`**
+
+```json
+{
+  "DateTimeOriginal": "2026:10:20 15:04:05",
+  "ExposureTime": "1/125",
+  "FNumber": "2.8",
+  "Flash": "0",
+  "FocalLength": "23",
+  "GPSLatitude": "31° 14′ 30.4″ N",
+  "GPSLongitude": "121° 28′ 26.0″ E",
+  "ISOSpeed": "400",
+  "Make": "FUJIFILM",
+  "Model": "X100V",
+  "Orientation": "1",
+  "PixelXDimension": "6240",
+  "PixelYDimension": "4160",
+  "Software": "Digital Camera X100V Ver2.10"
+}
+```
+
 需要 `file.read`。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
@@ -146,6 +185,8 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 删除一个目录里的多个条目。请求体是 URL 编码表单，`file_names` 是冒号分隔的名称列表。
 
+**请求体**（表单）—— `{"file_names": "one.txt:two.txt"}`。
+
 **响应 `200`** —— 空正文；`reloaddir=true` 时返回目录列表。空名称列表是无操作，返回 `{}`。
 
 需要写权限与 `file.delete`。
@@ -154,7 +195,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api2/repos/{repo_id}/fileops/copy/?p=<src-dir>&reloaddir=<bool>`
 
-**请求体**（URL 编码表单）—— `file_names`（冒号分隔）、`dst_repo`（必须同一资料库）、`dst_dir`。
+**请求体**（URL 编码表单）—— `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`：`file_names` 为冒号分隔的名称，`dst_repo` 必须同一资料库，`dst_dir` 是目标目录。
 
 **响应 `200`** —— 新条目数组：
 
@@ -169,6 +210,14 @@ Seafile 重载的文件接口。请求体形状决定操作：
 `POST /api2/repos/{repo_id}/fileops/move/?p=<src-dir>&reloaddir=<bool>`
 
 请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。
+
+**请求体**（表单）—— `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`。
+
+**响应 `200`** —— 新条目数组，形状同复制：
+
+```json
+[{ "repo_id": "…", "parent_dir": "/target", "obj_name": "one.txt" }]
+```
 
 ## 批量移动（同步，v2.1） {#post-api-v2-1-repos-sync-batch-move-item}
 
@@ -192,11 +241,29 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api/v2.1/repos/sync-batch-copy-item/`
 
-请求体与限制同批量移动。**响应 `200`** —— `{"success": true}`。需要 `file.write`。
+请求体与限制同批量移动。
+
+**请求体**（JSON）
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
+
+**响应 `200`** —— `{"success": true}`。需要 `file.write`。
 
 ## 批量删除 {#post-api-v2-1-repos-batch-delete-item}
 
 `POST /api/v2.1/repos/batch-delete-item/`
+
+**请求体**（JSON）—— `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`。
+
+**响应 `200`** —— `{"success": true}`。
 
 `DELETE /api/v2.1/repos/batch-delete-item/`
 
@@ -214,6 +281,18 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。
 
+**请求体**（JSON）
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
+
 **响应 `200`** —— `{"task_id": "…"}`。用 [`query-copy-move-progress`](#get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。
 
 ## 批量移动（异步，v2.1） {#post-api-v2-1-repos-async-batch-move-item}
@@ -221,6 +300,18 @@ Seafile 重载的文件接口。请求体形状决定操作：
 `POST /api/v2.1/repos/async-batch-move-item/`
 
 请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。
+
+**请求体**（JSON）
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b"
+}
+```
 
 **响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。
 
@@ -230,7 +321,20 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 桌面端的合并入口。
 
-**请求体**（JSON）—— 批量请求体加 `"operation": "copy"`（默认）或 `"move"`。`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。
+**请求体**（JSON）
+
+```json
+{
+  "src_repo_id": "…",
+  "src_parent_dir": "/a",
+  "src_dirents": ["one.txt", "two"],
+  "dst_repo_id": "…",
+  "dst_parent_dir": "/b",
+  "operation": "move"
+}
+```
+
+请求体是批量请求体加 `"operation": "copy"`（默认）或 `"move"`。`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。
 
 **响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。
 
