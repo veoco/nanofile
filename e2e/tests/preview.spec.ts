@@ -165,7 +165,6 @@ test("the drawer hosts no inline player", async ({ page }) => {
     await clickRow(page, name);
     await expandDetails(page);
 
-    await expect(page.locator(".js-rp-media")).toHaveCount(0);
     await expect(page.locator(".js-rp-content video, .js-rp-content audio")).toHaveCount(0);
   }
 
@@ -299,7 +298,6 @@ test("the preview renders in the file manager's own column", async ({ page }) =>
   await expect(page.locator(".crumbs")).toHaveCount(1);
   await expect(page.locator(".crumbs .cur")).toHaveText("photo.png");
   await expect(page.locator(".crumbs .cur")).toHaveAttribute("title", "photo.png");
-  await expect(page.locator(".nf-preview")).toHaveCount(0);
   await expect(page.locator(".card")).toHaveCount(0);
   await expect(page.locator("nav.flex.mb-4")).toHaveCount(0);
 

@@ -14,7 +14,7 @@ export var PREVIEW_FAILURE = {
 
 // The failure node: the reason, then `fb.download_instead` when there is a URL. Built with DOM
 // APIs so the `?dl=1` URL stays inert.
-export function previewFailureNode(kind, downloadUrl) {
+function previewFailureNode(kind, downloadUrl) {
   var wrap = document.createElement("div");
   wrap.className = "nf-preview-fallback";
 

@@ -62,7 +62,6 @@ import { formatFileSize } from "./format.js";
         date.textContent = '';
         date.title = '';
         date.dataset.ts = String(item.last_modified);
-        date.dataset.tsTitle = String(item.last_modified);
 
         return li;
     }

@@ -49,7 +49,7 @@
 {% call modal::modal("rename-overlay", labelledby="rename-dialog-title") %}
         <h3 id="rename-dialog-title" class="text-[15px] font-semibold text-ink mb-1">{{ t.tr("common.rename") }}</h3>
         <p class="text-[13px] text-ink-2 mb-4">{{ t.tr("fb.rename_enter_new_name") }}</p>
-        <form id="rename-dialog-form" action="/libraries/{{ repo_id }}/files/rename/" method="POST">
+        <form id="rename-dialog-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="current_dir" value="{{ current_path }}">
             <input type="hidden" name="repo_name" value="{{ repo_name }}">
@@ -217,7 +217,7 @@
         </div>
         <p class="js-history-path text-[13px] text-ink-2 mb-3 break-all"></p>
         <div class="js-history-list max-h-80 overflow-y-auto border border-line rounded-box p-1.5 space-y-0.5 mb-4">
-            <div class="js-history-loading text-[13px] text-ink-3 text-center py-4">{{ t.tr("fb.loading") }}</div>
+            <div class="text-[13px] text-ink-3 text-center py-4">{{ t.tr("fb.loading") }}</div>
         </div>
         <div class="flex justify-end gap-2">
             <button type="button" class="js-history-close btn btn-secondary">

@@ -14,7 +14,7 @@ const POLL_INTERVAL_MS = 750;
 const POLL_TIMEOUT_MS = 90_000;
 
 /** Must match `server::restart::GENERATION_HEADER`. */
-export const GENERATION_HEADER = "x-nanofile-generation";
+const GENERATION_HEADER = "x-nanofile-generation";
 
 /**
  * One readiness probe. Returns the generation the answering server reports alongside `ok`; any
@@ -124,7 +124,7 @@ export function startRestartWatch(deps) {
  * Ask before restarting. The button has a form of its own in the page header — restarting is not a
  * save — and the confirmation runs on the click; only a confirmed restart submits that form.
  */
-export function initRestartConfirm(doc) {
+function initRestartConfirm(doc) {
   const document_ = doc || document;
   document_.addEventListener("click", function (event) {
     const button = event.target.closest("[data-restart-button]");

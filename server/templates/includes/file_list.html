@@ -7,18 +7,6 @@
     <p class="mt-1 text-[12px] text-ink-3">{{ t.tr("fb.empty_folder_hint") }}</p>
 </div>
 {% else %}
-<!-- Skeleton loading (shown during AJAX refresh) -->
-<div class="js-skeleton hidden">
-    {% for i in 0..5 %}
-    <div class="flex items-center gap-3 h-9 px-4 border-b border-line">
-        <div class="h-6 w-6 rounded-[4px] bg-raised animate-pulse"></div>
-        <div class="flex-1">
-            <div class="h-3.5 w-1/2 bg-raised rounded animate-pulse"></div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
-
 <!-- Toolbar: view switcher + sort + tag filter + selection.
      Sticky inside the list scroller so it stays put while rows scroll; it also
      lives inside `.file-list-container` so an AJAX refresh still re-renders the
@@ -63,7 +51,7 @@
     </button>
     </span>
     {% if !folder_tags.is_empty() || current_tag.is_some() %}
-    <span class="js-tag-filter flex items-center gap-1">
+    <span class="flex items-center gap-1">
         <span class="vsep"></span>
         {% for tag in folder_tags %}
         <button type="button"
@@ -280,7 +268,7 @@
 <!-- Gallery View (hidden by default) — a photo/video contact sheet. Audio is
      excluded server-side (ui/files.rs `is_gallery_media_dirent`): a sound file
      has no picture to show and is still reachable in the list and grid. -->
-<div class="js-gallery-view nf-gal hidden"
+<div class="js-gallery-view hidden"
      data-page="{{ page }}"
      data-total="{{ gallery_total }}"
      data-has-more="{% if gallery_has_more %}true{% else %}false{% endif %}">

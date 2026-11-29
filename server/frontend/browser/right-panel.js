@@ -566,7 +566,7 @@ export function openMultiSelectPanel(selectedItems) {
 
 // A thumbnail that fails to load (audio without cover art, ffmpeg unavailable) falls back to
 // the extension badge.
-export function thumbFailed(img) {
+function thumbFailed(img) {
   img.style.display = "none";
 // Ignore errors from thumbnails outside the active preview, or the badge would reveal itself
 // for the previously selected file.
@@ -634,7 +634,7 @@ function resetQuickPreview() {
   });
 }
 
-export function hideQuickPreview() {
+function hideQuickPreview() {
   var overlay = document.getElementById("quick-preview-overlay");
   if (!overlay) return;
   resetQuickPreview();

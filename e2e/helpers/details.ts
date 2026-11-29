@@ -17,7 +17,7 @@ export async function expandDetails(page: Page): Promise<void> {
 
 export const details = (page: Page) => page.locator(".js-rp-content");
 
-export const rowMenuButton = (page: Page, name: string) =>
+const rowMenuButton = (page: Page, name: string) =>
   page.locator(
     `.js-file-list-view:not(.hidden) .js-entry-row[data-name="${name}"] .nf-more`,
   );
@@ -49,14 +49,10 @@ export const fileRow = (page: Page, name: string) =>
   );
 
 /** Click the row's icon area rather than the file-name link (selection vs open). */
-export const fileRowIcon = (page: Page, name: string) =>
+const fileRowIcon = (page: Page, name: string) =>
   page.locator(
     `.js-file-list-view:not(.hidden) .js-entry-row[data-name="${name}"] > div:first-child`,
   );
-
-export async function selectRow(page: Page, name: string): Promise<void> {
-  await fileRowIcon(page, name).click();
-}
 
 export async function dblclickRow(page: Page, name: string): Promise<void> {
   await fileRowIcon(page, name).dblclick();

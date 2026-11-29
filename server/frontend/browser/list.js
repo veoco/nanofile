@@ -3,29 +3,10 @@
 import { getSort, getTagFilter, getVisibleView, getVisibleViewContainer } from "./state.js";
 import { buildListUrl } from "./urls.js";
 
-var skeleton = document.querySelector(".js-skeleton");
-var fileListContainer = document.querySelector(".file-list-container");
-
 // The scrolling region is the file-list viewport, not <main>: the breadcrumb
 // and the action toolbar are pinned chrome above it.
 function listScroller() {
   return document.getElementById("nf-list-scroll");
-}
-
-export function showFileSkeleton() {
-  if (skeleton) skeleton.classList.remove("hidden");
-  if (fileListContainer) {
-    var list = fileListContainer.querySelector(".js-file-list-view");
-    if (list) list.classList.add("hidden");
-  }
-}
-
-export function hideFileSkeleton() {
-  if (skeleton) skeleton.classList.add("hidden");
-  if (fileListContainer) {
-    var list = fileListContainer.querySelector(".js-file-list-view");
-    if (list) list.classList.remove("hidden");
-  }
 }
 
 // Monotonic token for partial refreshes. Two refreshes can be in flight at once (delete a file,
@@ -73,7 +54,7 @@ export async function refreshFileList() {
   }
 }
 
-export function syncPaginationBar() {
+function syncPaginationBar() {
   var container = getVisibleViewContainer();
   if (!container) return;
   var bar = document.querySelector(".js-load-more-bar");
@@ -88,7 +69,7 @@ export function syncPaginationBar() {
   }
 }
 
-export async function loadMoreEntries() {
+async function loadMoreEntries() {
 // A partial refresh replaces the list; do not load page 2 into the old DOM.
   if (window._viewRefreshing) return;
   var container = getVisibleViewContainer();
@@ -213,7 +194,7 @@ function onFileListScroll() {
 
 // Reusable — also called after DOM refresh so the observer reconnects
 var fileListObserver = null;
-export function initInfiniteScroll() {
+function initInfiniteScroll() {
   if (fileListObserver) { fileListObserver.disconnect(); fileListObserver = null; }
   var loadMoreBar = document.querySelector(".js-load-more-bar");
   if (loadMoreBar && "IntersectionObserver" in window) {

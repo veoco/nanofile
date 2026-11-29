@@ -175,7 +175,7 @@
 </svg>
 {% endmacro %}
 
-{% macro icon_sort_arrows(class="js-sort-arrow h-3 w-3 inline align-middle", up_active=false, down_active=false) %}
+{% macro icon_sort_arrows(class="h-3 w-3 inline align-middle", up_active=false, down_active=false) %}
 <svg class="{{ class }}" viewBox="0 0 10 16">
     <path class="js-sort-arrow-up" fill="{% if up_active %}var(--color-accent){% else %}var(--color-ink-3){% endif %}" d="M5 2l4 4H1z"/>
     <path class="js-sort-arrow-down" fill="{% if down_active %}var(--color-accent){% else %}var(--color-ink-3){% endif %}" d="M1 9l4 4 4-4z"/>
@@ -267,18 +267,6 @@
 {% macro icon_dots(class="h-4 w-4") %}
 <svg class="{{ class }}" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>
-</svg>
-{% endmacro %}
-
-{% macro icon_chevron_down(class="h-4 w-4") %}
-<svg class="{{ class }}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 9l6 6 6-6"/>
-</svg>
-{% endmacro %}
-
-{% macro icon_check(class="h-4 w-4") %}
-<svg class="{{ class }}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/>
 </svg>
 {% endmacro %}
 

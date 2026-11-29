@@ -2,7 +2,7 @@ import { type Page } from "@playwright/test";
 import { seedRepo } from "./api";
 
 /** Open a library's file browser and wait for its first row. */
-export async function openRepo(page: Page, repoId: string): Promise<void> {
+async function openRepo(page: Page, repoId: string): Promise<void> {
   await page.goto(`/libraries/${repoId}/files`);
   await page.waitForSelector(".js-entry-row");
 }

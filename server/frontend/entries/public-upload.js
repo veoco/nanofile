@@ -129,11 +129,11 @@
     }
 
     function statusOf(f) {
-        if (f.state === 'uploading') return { cls: 'text-ink-3', text: Math.round(f.progress || 0) + '%' };
-        if (f.state === 'completed') return { cls: 'done text-ok', text: MSG.done };
-        if (f.state === 'error') return { cls: 'error text-err', text: MSG.failed };
-        if (f.state === 'cancelled') return { cls: 'text-ink-3', text: MSG.cancelled };
-        return { cls: 'pending text-ink-3', text: MSG.queued };
+        if (f.state === 'uploading') return { state: 'uploading', tone: 'text-ink-3', text: Math.round(f.progress || 0) + '%' };
+        if (f.state === 'completed') return { state: 'done', tone: 'text-ok', text: MSG.done };
+        if (f.state === 'error') return { state: 'error', tone: 'text-err', text: MSG.failed };
+        if (f.state === 'cancelled') return { state: 'cancelled', tone: 'text-ink-3', text: MSG.cancelled };
+        return { state: 'pending', tone: 'text-ink-3', text: MSG.queued };
     }
 
     function renderFileList() {
@@ -148,13 +148,13 @@
                   '<div class="h-full bg-accent transition-[width] duration-200" style="width:' + (f.progress || 0) + '%"></div>' +
                   '</div>'
                 : '';
-            html += '<div class="file-item relative flex items-center gap-3 px-3.5 py-2 min-h-12 border-b border-line">' +
+            html += '<div class="relative flex items-center gap-3 px-3.5 py-2 min-h-12 border-b border-line">' +
                 '<div class="nf-prow-ic">' + escapeHtml(extOf(f.name)) + '</div>' +
                 '<div class="nf-prow-main">' +
                 '<div class="nf-prow-name"><span class="base" title="' + escapeAttr(f.name) + '">' + escapeHtml(f.name) + '</span></div>' +
                 '</div>' +
                 '<div class="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-ink-3">' + formatSize(f.size) + '</div>' +
-                '<div class="status ' + st.cls + ' w-16 shrink-0 text-right text-[12px] tabular-nums">' + escapeHtml(st.text) + '</div>' +
+                '<div class="' + st.tone + ' w-16 shrink-0 text-right text-[12px] tabular-nums" data-status="' + escapeAttr(st.state) + '">' + escapeHtml(st.text) + '</div>' +
                 bar +
                 '</div>';
         });

@@ -110,7 +110,7 @@
                        class="input">
             </div>
             <div class="flex justify-end gap-2 mt-4">
-                <button type="button" class="js-create-cancel btn btn-line"
+                <button type="button" class="btn btn-line"
                         data-action="close-create">
                     {{ t.tr("common.cancel") }}
                 </button>
@@ -141,7 +141,7 @@
                        class="input">
             </div>
             <div class="flex justify-end gap-2 mt-4">
-                <button type="button" class="js-edit-cancel btn btn-line"
+                <button type="button" class="btn btn-line"
                         data-action="close-edit">
                     {{ t.tr("common.cancel") }}
                 </button>
@@ -161,7 +161,7 @@
         <form id="delete-form" method="POST" class="mt-4">
             <input type="hidden" name="csrf_token" value="{{ csrf_token.as_deref().unwrap_or("") }}">
             <div class="flex justify-end gap-2">
-                <button type="button" class="js-delete-cancel btn btn-line"
+                <button type="button" class="btn btn-line"
                         data-action="close-delete">
                     {{ t.tr("common.cancel") }}
                 </button>

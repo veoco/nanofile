@@ -109,11 +109,8 @@
             data-mtime="{{ r.mtime }}"
             data-history-limit="{{ r.history_limit }}"
             data-history-ttl-days="{{ r.history_ttl_days }}"
-            data-owner-email="{{ r.owner_email }}"
-            data-owner-name="{{ r.owner_name }}"
             data-is-owner="{% if r.is_owner %}1{% else %}0{% endif %}"
-            data-visibility="{{ r.visibility }}"
-            data-permission="{{ r.permission }}">
+            data-visibility="{{ r.visibility }}">
             {# The folder stays the library glyph; the state emblem in its corner
                says why the row is here (shared with users, or open to every
                account) without spending another column. The badge below repeats
@@ -177,7 +174,7 @@
 {% call modal::modal("create-overlay", labelledby="create-dialog-title", backdrop_close="hideCreateDialog") %}
         <h3 id="create-dialog-title" class="text-[15px] font-semibold text-ink mb-1">{{ t.tr("repo.new_library") }}</h3>
         <p class="text-[13px] text-ink-2 mb-4">{{ t.tr("repo.new_library_desc") }}</p>
-        <form action="/libraries/create/" method="POST" data-form="create">
+        <form data-form="create">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input id="create-input" type="text" name="name" placeholder="{{ t.tr("repo.name") }}"
                    class="input"

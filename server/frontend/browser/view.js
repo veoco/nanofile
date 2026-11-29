@@ -5,9 +5,7 @@ import { refreshFileList } from "./list.js";
 import { getSort, getTagFilter, getVisibleView } from "./state.js";
 import { applySortIndicators, nextSortOrder, nextTagFilter } from "./view-logic.js";
 
-export { getSort, getTagFilter, getVisibleView };
-
-export function setMode(m) {
+function setMode(m) {
   var listView = document.querySelector(".js-file-list-view");
   var gridView = document.querySelector(".js-file-grid-view");
   var galleryView = document.querySelector(".js-gallery-view");
@@ -65,7 +63,7 @@ function applySortUI(field, order) {
   }
 }
 
-export function initSortUI() {
+function initSortUI() {
   var sortBar = document.querySelector(".js-sort-bar");
   if (!sortBar) return;
   applySortUI(sortBar.dataset.sortField || "name", sortBar.dataset.sortOrder || "asc");

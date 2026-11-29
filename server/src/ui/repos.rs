@@ -45,14 +45,11 @@ pub struct RepoInfo {
     pub history_limit: i32,
     pub history_ttl_days: i32,
     /// Real owner of the library (may be another account for shared/public).
-    pub owner_email: String,
     pub owner_name: String,
     /// The caller owns the library, so the row can offer edit/delete/share.
     pub is_owner: bool,
     /// `private` / `shared` / `public`; drives the badge and the share dialog.
     pub visibility: String,
-    /// `rw` or `r` for this caller.
-    pub permission: String,
 }
 
 /// GET /libraries/ — list user's repos.
@@ -81,11 +78,9 @@ pub async fn list_repos(
             encrypted: r.encrypted != 0,
             history_limit: r.history_limit,
             history_ttl_days: r.history_ttl_days,
-            owner_email: row.owner_email,
             owner_name: row.owner_name,
             is_owner,
             visibility: row.visibility,
-            permission: row.permission,
         });
     }
 

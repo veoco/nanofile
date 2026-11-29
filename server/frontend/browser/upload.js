@@ -37,10 +37,10 @@ window.addEventListener('beforeunload', function (e) {
     }
 });
 
-export function triggerUpload() {
+function triggerUpload() {
     document.getElementById('file-upload-input').click();
 }
-export function onFileSelected(input) {
+function onFileSelected(input) {
     if (input.files && input.files.length > 0) {
         if (input.hasAttribute('webkitdirectory')) {
             uploadFilesFromFolderInput(input.files);
@@ -55,16 +55,16 @@ export function onFileSelected(input) {
     }
 }
 
-export function triggerFolderUpload() {
+function triggerFolderUpload() {
     document.getElementById('folder-upload-input').click();
 }
-export function onFolderSelected(input) {
+function onFolderSelected(input) {
     if (input.files && input.files.length > 0) {
         uploadFilesFromFolderInput(input.files);
         input.value = '';
     }
 }
-export function uploadFilesFromFolderInput(files) {
+function uploadFilesFromFolderInput(files) {
     var items = [];
     for (var i = 0; i < files.length; i++) {
         var file = files[i];
@@ -78,14 +78,14 @@ export function uploadFilesFromFolderInput(files) {
     addToQueue(items);
 }
 
-export function onDragOver(e) { e.preventDefault(); }
-export function onDragEnter(e) {
+function onDragOver(e) { e.preventDefault(); }
+function onDragEnter(e) {
     e.preventDefault();
     dragCounter++;
     var overlay = document.querySelector('[data-drop-zone] > .drop-overlay');
     if (overlay && dragCounter === 1) overlay.classList.remove('hidden');
 }
-export function onDragLeave(e) {
+function onDragLeave(e) {
     e.preventDefault();
     dragCounter--;
     if (dragCounter <= 0) {
@@ -94,7 +94,7 @@ export function onDragLeave(e) {
         if (overlay) overlay.classList.add('hidden');
     }
 }
-export function onDrop(e) {
+function onDrop(e) {
     e.preventDefault();
     dragCounter = 0;
     var overlay = document.querySelector('[data-drop-zone] > .drop-overlay');
@@ -112,7 +112,7 @@ export function onDrop(e) {
     }
 }
 
-export async function collectAndUploadEntries(entries) {
+async function collectAndUploadEntries(entries) {
     var items = [];
     for (var i = 0; i < entries.length; i++) {
         var collected = await traverseEntry(entries[i], '');
@@ -121,7 +121,7 @@ export async function collectAndUploadEntries(entries) {
     if (items.length > 0) addToQueue(items);
 }
 
-export async function traverseEntry(entry, parentPath) {
+async function traverseEntry(entry, parentPath) {
     var results = [];
     if (!entry) return results;
     if (entry.isFile) {
@@ -145,7 +145,7 @@ export async function traverseEntry(entry, parentPath) {
     return results;
 }
 
-export function addToQueue(items) {
+function addToQueue(items) {
     if (items.length === 0) return;
 
     bitrateLoaded = 0;
@@ -196,7 +196,7 @@ function failQueuedUploads(error) {
     updateProgressDialog();
 }
 
-export async function fetchUploadToken(repoId) {
+async function fetchUploadToken(repoId) {
     var csrfToken = getCookie('sfcsrftoken');
     var headers = {};
     if (csrfToken) headers['X-CSRFToken'] = csrfToken;
@@ -211,7 +211,7 @@ export async function fetchUploadToken(repoId) {
     uploadTokenUrl = await resp.json();
 }
 
-export function processQueue() {
+function processQueue() {
     for (var i = 0; i < uploadQueue.length; i++) {
         var item = uploadQueue[i];
         if (item.state === 'pending') {
@@ -231,7 +231,7 @@ export function processQueue() {
     updateProgressDialog();
 }
 
-export function uploadItem(item) {
+function uploadItem(item) {
     if (maxUploadSizeMb > 0 && item.file.size > maxUploadSizeMb * 1024 * 1024) {
         item.state = 'error';
         item.error = __t('fb.file_too_large', { size: maxUploadSizeMb });
@@ -250,7 +250,7 @@ export function uploadItem(item) {
     }
 }
 
-export function uploadFileDirect(item, url) {
+function uploadFileDirect(item, url) {
     item.state = 'uploading';
     updateProgressDialog();
 
@@ -311,7 +311,7 @@ export function uploadFileDirect(item, url) {
 }
 
 
-export function getUploadedBytes(parentDir, fileName) {
+function getUploadedBytes(parentDir, fileName) {
     var repoId = uploadCtx.repoId;
     var url = '/api/v2.1/repos/' + repoId + '/file-uploaded-bytes/'
         + '?parent_dir=' + encodeURIComponent(parentDir)
@@ -323,7 +323,7 @@ export function getUploadedBytes(parentDir, fileName) {
     });
 }
 
-export function uploadFileInChunks(item, url) {
+function uploadFileInChunks(item, url) {
     item.state = 'uploading';
     updateProgressDialog();
     uploadFileInChunks.tempUrl = url; // hack to avoid passing url through the chain
@@ -343,7 +343,7 @@ export function uploadFileInChunks(item, url) {
     });
 }
 
-export function sendNextChunk(item, chunkIndex, totalChunks, retryCount) {
+function sendNextChunk(item, chunkIndex, totalChunks, retryCount) {
     retryCount = retryCount || 0;
     var file = item.file;
     var start = chunkIndex * CHUNK_SIZE;
@@ -411,7 +411,7 @@ export function sendNextChunk(item, chunkIndex, totalChunks, retryCount) {
     xhr.send(formData);
 }
 
-export function handleChunkError(item, chunkIndex, totalChunks, retryCount) {
+function handleChunkError(item, chunkIndex, totalChunks, retryCount) {
     if (retryCount < MAX_CHUNK_RETRIES) {
         var delay = 1000 * (retryCount + 1);
         setTimeout(function () {
@@ -426,7 +426,7 @@ export function handleChunkError(item, chunkIndex, totalChunks, retryCount) {
     }
 }
 
-export function updateBitrate(loaded) {
+function updateBitrate(loaded) {
     var now = new Date().getTime();
     if (bitrateTimestamp) {
         var timeDiff = now - bitrateTimestamp;
@@ -443,7 +443,7 @@ export function updateBitrate(loaded) {
 }
 
 
-export function cancelUploadItem(id) {
+function cancelUploadItem(id) {
     var item = uploadQueue.find(function (item) { return item.id === id; });
     if (!item || item.state === 'completed' || item.state === 'cancelled') return;
     if (item.state === 'uploading' && item.xhr) {
@@ -457,7 +457,7 @@ export function cancelUploadItem(id) {
     processQueue();
 }
 
-export function pauseUploadItem(id) {
+function pauseUploadItem(id) {
     var item = uploadQueue.find(function (item) { return item.id === id; });
     if (!item || item.state !== 'uploading') return;
     if (item.xhr) item.xhr.abort();
@@ -468,7 +468,7 @@ export function pauseUploadItem(id) {
     processQueue();
 }
 
-export function resumeUploadItem(id) {
+function resumeUploadItem(id) {
     var item = uploadQueue.find(function (item) { return item.id === id; });
     if (!item || item.state !== 'paused') return;
     item.state = 'pending';
@@ -478,7 +478,7 @@ export function resumeUploadItem(id) {
     processQueue();
 }
 
-export function retryUploadItem(id) {
+function retryUploadItem(id) {
     var item = uploadQueue.find(function (item) { return item.id === id; });
     if (!item || (item.state !== 'error' && item.state !== 'cancelled')) return;
     item.state = 'pending';
@@ -490,7 +490,7 @@ export function retryUploadItem(id) {
 }
 
 
-export function pauseAllUploads() {
+function pauseAllUploads() {
     isUploadPaused = true;
     uploadQueue.forEach(function (item) {
         if (item.state === 'uploading') {
@@ -502,7 +502,7 @@ export function pauseAllUploads() {
     updateProgressDialog();
 }
 
-export function resumeAllUploads() {
+function resumeAllUploads() {
     isUploadPaused = false;
     uploadQueue.forEach(function (item) {
         if (item.state === 'paused') {
@@ -513,7 +513,7 @@ export function resumeAllUploads() {
     processQueue();
 }
 
-export function cancelAllPending() {
+function cancelAllPending() {
     uploadQueue.forEach(function (item) {
         if (item.state === 'uploading') {
             if (item.xhr) item.xhr.abort();
@@ -527,7 +527,7 @@ export function cancelAllPending() {
     processQueue();
 }
 
-export function retryAllFailed() {
+function retryAllFailed() {
     uploadQueue.forEach(function (item) {
         if (item.state === 'error' || item.state === 'cancelled') {
             item.state = 'pending';
@@ -541,14 +541,14 @@ export function retryAllFailed() {
 }
 
 
-export function showProgressDialog() {
+function showProgressDialog() {
     isUploadDialogOpen = true;
     var dialog = document.getElementById('upload-dialog');
     dialog.classList.remove('hidden');
     updateProgressDialog();
 }
 
-export function closeProgressDialog() {
+function closeProgressDialog() {
     var hasActive = uploadQueue.some(function (item) {
         return item.state === 'uploading' || item.state === 'pending' || item.state === 'paused';
     });
@@ -563,7 +563,7 @@ export function closeProgressDialog() {
     uploadIdCounter = 0;
 }
 
-export function toggleMinimize() {
+function toggleMinimize() {
     isDialogMinimized = !isDialogMinimized;
     var dialog = document.getElementById('upload-dialog');
     dialog.classList.toggle('upload-dialog--minimized', isDialogMinimized);
@@ -663,7 +663,7 @@ function uploadRowHtml(item) {
 // transition, reset the body's scroll position, and — worst — replaced the pause/cancel buttons
 // between mousedown and mouseup, so the click landed on a detached node and was swallowed. Only a
 // change in what is *shown* (a file's state, or the action set) rebuilds anything now.
-export function updateProgressDialog() {
+function updateProgressDialog() {
     var dialog = document.getElementById('upload-dialog');
     if (!dialog) return;
 
@@ -754,15 +754,15 @@ export function updateProgressDialog() {
     }
 }
 
-export function showNewFolderDialog() {
+function showNewFolderDialog() {
     document.getElementById('new-folder-overlay').classList.remove('hidden');
     document.getElementById('new-folder-input').focus();
 }
-export function hideNewFolderDialog() {
+function hideNewFolderDialog() {
     document.getElementById('new-folder-overlay').classList.add('hidden');
     document.getElementById('new-folder-input').value = '';
 }
-export function submitNewFolder(form) {
+function submitNewFolder(form) {
     var name = document.getElementById('new-folder-input').value.trim();
     if (!name) return false;
     var currentDir = form.querySelector('[name="current_dir"]').value;

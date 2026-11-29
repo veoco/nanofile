@@ -150,11 +150,11 @@ function copyFieldValue(id) {
   copyText(input.value);
 }
 
-export function copyUploadLinkUrl() {
+function copyUploadLinkUrl() {
   copyFieldValue('ul-link-url');
 }
 
-export function copyShareLinkUrl() {
+function copyShareLinkUrl() {
   copyFieldValue('share-link-url');
 }
 

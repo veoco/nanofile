@@ -1,4 +1,4 @@
-// toast — toast notifications + global loading bar.
+// toast — toast notifications.
 import { escapeHtml } from "./utils.js";
 import { __t } from "./i18n.js";
 
@@ -12,7 +12,7 @@ function initToast() {
   document.body.appendChild(toastContainer);
 }
 
-export function showToast(message, type, duration) {
+function showToast(message, type, duration) {
   type = type || "success";
   duration = duration || 4000;
   if (!toastContainer) initToast();
@@ -69,11 +69,3 @@ export const Toast = {
   warn: function (m) { showToast(m, "warn"); },
   info: function (m) { showToast(m, "info"); },
 };
-
-var loadingBar = document.getElementById("loading-bar");
-export function showLoading() {
-  if (loadingBar) loadingBar.classList.remove("hidden");
-}
-export function hideLoading() {
-  if (loadingBar) loadingBar.classList.add("hidden");
-}

@@ -33,7 +33,7 @@ test("upload link uploads a file into the source directory", async ({ page }) =>
     mimeType: "text/plain",
     buffer: Buffer.from("hello from the public upload page\n"),
   });
-  await expect(page.locator(".file-item .status.done").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#file-list [data-status="done"]').first()).toBeVisible({ timeout: 15_000 });
 
   await expect
     .poll(async () => (await listSubdir()).includes(filename), { timeout: 15_000 })
