@@ -105,22 +105,88 @@ pub async fn async_batch_move_item(
     Ok(Json(serde_json::json!({"task_id": task_id.as_str()})))
 }
 
-/// `POST /api/v2.1/copy-move-task/` — the client's combined entry point.
-#[derive(Deserialize)]
-pub struct CopyMoveTaskRequest {
-    pub src_repo_id: String,
-    pub src_parent_dir: String,
-    pub src_dirents: Vec<String>,
-    pub dst_repo_id: String,
-    pub dst_parent_dir: String,
-    pub operation: Option<String>,
+/// The normalized body of `POST /api/v2.1/copy-move-task/`.
+struct CopyMoveRequest {
+    src_repo_id: String,
+    src_parent_dir: String,
+    dst_repo_id: String,
+    dst_parent_dir: String,
+    dirents: Vec<String>,
+    operation: String,
+}
+
+/// Accept both request shapes `/api/v2.1/copy-move-task/` has to serve:
+///
+/// * JSON with `src_dirents: [...]` — seahub's own frontend and this project's web
+///   UI use the batch endpoints, but the rich clients also send this list shape;
+/// * `application/x-www-form-urlencoded` with the upstream single-item fields
+///   `src_dirent_name`, `dirent_type` and `operation` — what the official desktop
+///   client's `AsyncCopyAndMoveOneItemRequest` posts (`requests.cpp`). The previous
+///   `Json<...>` extractor answered that request with `415`, so desktop single-item
+///   copy/move never worked against this server.
+fn copy_move_from_value(value: serde_json::Value) -> Result<CopyMoveRequest, AppError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| AppError::BadRequest("request body must be an object".into()))?;
+    let string = |key: &str| object.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    let required =
+        |key: &str| string(key).ok_or_else(|| AppError::BadRequest(format!("{key} required")));
+
+    let src_repo_id = required("src_repo_id")?;
+    let src_parent_dir = required("src_parent_dir")?;
+    let dst_repo_id = required("dst_repo_id")?;
+    let dst_parent_dir = required("dst_parent_dir")?;
+
+    // The upstream single-item shape names one dirent; the JSON shape names a list.
+    let mut dirents: Vec<String> = match object.get("src_dirents") {
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()
+            .ok_or_else(|| AppError::BadRequest("src_dirents must contain only strings".into()))?,
+        Some(serde_json::Value::String(single)) => vec![single.clone()],
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "src_dirents must be an array of names".into(),
+            ));
+        }
+        None => vec![string("src_dirent_name").ok_or_else(|| {
+            AppError::BadRequest("src_dirents or src_dirent_name required".into())
+        })?],
+    };
+    crate::handler::sanitize_dirent_list(&mut dirents)?;
+    if dirents.is_empty() {
+        return Err(AppError::BadRequest("no dirents specified".into()));
+    }
+
+    // Upstream validates the type; this server detects file/dir itself, so a
+    // provided value is checked for validity and otherwise ignored.
+    if let Some(kind) = string("dirent_type") {
+        let kind = kind.trim().to_ascii_lowercase();
+        if kind != "file" && kind != "dir" {
+            return Err(AppError::BadRequest(
+                "dirent_type can only be 'file' or 'dir'".into(),
+            ));
+        }
+    }
+
+    Ok(CopyMoveRequest {
+        src_repo_id,
+        src_parent_dir,
+        dst_repo_id,
+        dst_parent_dir,
+        dirents,
+        operation: string("operation").unwrap_or_else(|| "copy".to_string()),
+    })
 }
 
 pub async fn copy_move_task(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
-    Json(body): Json<CopyMoveTaskRequest>,
+    crate::handler::json_or_form::JsonOrForm(body): crate::handler::json_or_form::JsonOrForm,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let body = copy_move_from_value(body)?;
+
     // Like the two batch endpoints: the submitted task has one repo id, so a
     // cross-library request must be rejected instead of running in the source.
     ensure_same_batch_repo(&body.src_repo_id, &body.dst_repo_id, "copy or move")?;
@@ -130,7 +196,7 @@ pub async fn copy_move_task(
     let src_dir = normalize_batch_dir(&body.src_parent_dir, "source path")?;
     let dst_dir = normalize_batch_dir(&body.dst_parent_dir, "destination path")?;
 
-    let operation = body.operation.as_deref().unwrap_or("copy");
+    let operation = body.operation.as_str();
     let key = match operation {
         "copy" => JobKey::Copy,
         "move" => JobKey::Move,
@@ -139,16 +205,12 @@ pub async fn copy_move_task(
         }
     };
 
-    let first = body
-        .src_dirents
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "?".into());
+    let first = body.dirents.first().cloned().unwrap_or_else(|| "?".into());
     let description = format!(
         "{} \"{first}\"",
         if key == JobKey::Copy { "Copy" } else { "Move" }
     );
-    let total = body.src_dirents.len().max(1) as u64;
+    let total = body.dirents.len().max(1) as u64;
 
     let task_id = state
         .tasks
@@ -159,7 +221,7 @@ pub async fn copy_move_task(
                 "repo_id": body.src_repo_id,
                 "src_dir": src_dir,
                 "dst_dir": dst_dir,
-                "file_names": body.src_dirents,
+                "file_names": body.dirents,
                 "email": auth.email,
             }),
             description,

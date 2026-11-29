@@ -994,3 +994,109 @@ async fn test_v21_headless_library_listing_uses_empty_dir_id() {
     assert_eq!(body["user_perm"], "rw");
     assert_eq!(body["dirent_list"].as_array().unwrap().len(), 0);
 }
+
+/// Poll the copy/move progress endpoint until the task reports done.
+async fn poll_copy_move_task(f: &TestFixture, task_id: &str) {
+    for _ in 0..50 {
+        let resp = f
+            .client
+            .query_copy_move_progress(&f.api_token, task_id)
+            .await;
+        let body: serde_json::Value = resp.json().await.unwrap();
+        if body["done"].as_bool().unwrap_or(false) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("copy/move task {task_id} did not finish");
+}
+
+/// The official desktop client posts the upstream single-item shape
+/// (`src_dirent_name` + `dirent_type`, form-encoded) to `/api/v2.1/copy-move-task/`.
+/// The endpoint used to require a JSON `src_dirents` list and answered the client
+/// with 415, so desktop copy/move never worked.
+#[tokio::test]
+async fn copy_move_task_accepts_the_desktop_form_shape() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "single.txt", b"data")
+        .await;
+    assert!(resp.status().is_success());
+
+    let resp = reqwest::Client::new()
+        .post(format!("{}/api/v2.1/copy-move-task/", f.server.base_url))
+        .bearer_auth(&f.api_token)
+        .form(&[
+            ("src_repo_id", f.repo_id.as_str()),
+            ("src_parent_dir", "/"),
+            ("src_dirent_name", "single.txt"),
+            ("dst_repo_id", f.repo_id.as_str()),
+            ("dst_parent_dir", "/"),
+            ("operation", "copy"),
+            ("dirent_type", "file"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    assert_eq!(status, 200, "desktop form body rejected: {text}");
+    let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let task_id = body["task_id"].as_str().expect("task id");
+    poll_copy_move_task(&f, task_id).await;
+}
+
+/// The JSON list shape keeps working (seahub's frontend and this project's UI send
+/// lists to the batch endpoints; the rich clients also use it here).
+#[tokio::test]
+async fn copy_move_task_accepts_the_json_list_shape() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "listed.txt", b"data")
+        .await;
+    assert!(resp.status().is_success());
+
+    let resp = reqwest::Client::new()
+        .post(format!("{}/api/v2.1/copy-move-task/", f.server.base_url))
+        .bearer_auth(&f.api_token)
+        .json(&serde_json::json!({
+            "src_repo_id": f.repo_id,
+            "src_parent_dir": "/",
+            "src_dirents": ["listed.txt"],
+            "dst_repo_id": f.repo_id,
+            "dst_parent_dir": "/",
+            "operation": "copy"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    poll_copy_move_task(&f, body["task_id"].as_str().expect("task id")).await;
+}
+
+/// The single-item endpoint must be held to the same dirent budget as its two
+/// batch siblings: without it, one request could queue hundreds of thousands of
+/// linear tree scans.
+#[tokio::test]
+async fn copy_move_task_rejects_too_many_dirents() {
+    let f = TestFixture::new().await;
+    let names: Vec<String> = (0..1001).map(|i| format!("f{i}.txt")).collect();
+    let resp = reqwest::Client::new()
+        .post(format!("{}/api/v2.1/copy-move-task/", f.server.base_url))
+        .bearer_auth(&f.api_token)
+        .json(&serde_json::json!({
+            "src_repo_id": f.repo_id,
+            "src_parent_dir": "/",
+            "src_dirents": names,
+            "dst_repo_id": f.repo_id,
+            "dst_parent_dir": "/",
+            "operation": "copy"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+}

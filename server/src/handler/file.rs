@@ -70,6 +70,10 @@ pub async fn download_file(
     headers: HeaderMap,
     Query(query): Query<FileQuery>,
 ) -> Result<Response, AppError> {
+    // Mints a download (and, for `downloadblks`, a block-download) capability on a
+    // GET; a cookie session needs the same CSRF guard as the other minting GETs.
+    crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
+
     let repo_id = &access.repo_id;
 
     // seahub's `FileView.get` treats `p` as required; defaulting to the root

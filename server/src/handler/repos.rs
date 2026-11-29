@@ -291,8 +291,12 @@ pub async fn delete_repo(
 pub async fn download_info(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(repo_id): Path<String>,
 ) -> Result<Json<DownloadInfoResponse>, AppError> {
+    // Mints a long-lived sync token on a GET; see `repo_tokens`.
+    crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
+
     let peer = auth.device.as_ref().map(|device| device.peer());
     let info = service::RepoService::download_info(
         &state.repos,
@@ -319,6 +323,9 @@ pub async fn get_upload_link(
     Path(repo_id): Path<String>,
     Query(query): Query<LinkQuery>,
 ) -> Result<Json<String>, AppError> {
+    // Mints an upload capability on a GET; see `repo_tokens` in this module.
+    crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
+
     let parent_dir = query.p.as_deref().unwrap_or("/");
 
     // Use the same Host-aware base as download links: with `site_url` left at
@@ -349,6 +356,9 @@ pub async fn get_update_link(
     Path(repo_id): Path<String>,
     Query(query): Query<LinkQuery>,
 ) -> Result<Json<String>, AppError> {
+    // Mints an update capability on a GET; see `repo_tokens` in this module.
+    crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
+
     let parent_dir = query.p.as_deref().unwrap_or("/");
 
     let base_url = state.download_base(&headers);

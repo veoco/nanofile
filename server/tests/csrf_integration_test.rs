@@ -234,6 +234,66 @@ async fn test_api_cookie_no_csrf_header() {
     );
 }
 
+/// GET endpoints that mint capability URLs are state changes served on `GET`;
+/// a cookie session must present the CSRF header, while bearer clients (the
+/// official apps) are unaffected. This is the rule the sibling minting GETs
+/// already followed; these four used to be the exception.
+#[tokio::test]
+async fn test_minting_get_endpoints_require_csrf_for_cookie_sessions() {
+    let server = TestServer::start().await;
+    create_test_user(server.db.as_ref(), "test@example.com", "password").await;
+    let api_token = get_api_token(&server).await;
+    let repo_id = create_repo_api(&server.base_url, &api_token, "mint-links").await;
+
+    let ui_client = ui_login(&server).await;
+    let upload_link = format!("{}/api2/repos/{}/upload-link/", server.base_url, repo_id);
+    let download_info = format!("{}/api2/repos/{}/download-info/", server.base_url, repo_id);
+
+    for url in [&upload_link, &download_info] {
+        let resp = ui_client.get(url).send().await.unwrap();
+        assert_eq!(
+            resp.status(),
+            403,
+            "a cookie session must not mint credentials on GET without X-CSRFToken: {url}"
+        );
+    }
+
+    let page = ui_client
+        .get(format!("{}/libraries/{}/files", server.base_url, repo_id))
+        .send()
+        .await
+        .unwrap();
+    let html = page.text().await.unwrap_or_default();
+    let csrf_token = html
+        .split(r#"name="csrf_token" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("page renders a CSRF token");
+    for url in [&upload_link, &download_info] {
+        let resp = ui_client
+            .get(url)
+            .header("X-CSRFToken", csrf_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "cookie + CSRF header must work: {url}");
+    }
+
+    for url in [&upload_link, &download_info] {
+        let resp = reqwest::Client::new()
+            .get(url)
+            .bearer_auth(&api_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            200,
+            "a bearer client needs no CSRF header: {url}"
+        );
+    }
+}
+
 /// No authentication at all is rejected.
 #[tokio::test]
 async fn test_api_no_auth() {
