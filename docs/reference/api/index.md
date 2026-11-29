@@ -89,7 +89,9 @@ the token-versus-key rules are on
 
 Public operations are
 `POST /api2/auth-token/`, `GET /api2/ping/`, `GET /api2/server-info/`, both
-`/api2/client-sso-link/` endpoints and `POST /api2/device-wiped/`. Everything
+`/api2/client-sso-link/` endpoints, `POST /api2/device-wiped/`,
+`GET /api/v2.1/upload-links/{token}/upload/` and
+`GET /api/transfers/blks/{token}/{file_id}/{block_id}`. Everything
 else answers `401` without a credential.
 
 A read-only library membership (`r`) satisfies read operations only; writes

@@ -212,7 +212,7 @@ The path is seahub's public `avatar_render_primary` view — the one its
 `primary_avatar` template tag points `<img>` at. Seahub answers that view with a
 redirect to `/media/avatars/…`; this server has no `/media` prefix and serves
 the bytes directly instead, so a browser gets the image either way. The
-`/avatars/user/{email}/resized/{size}/` spelling released up to 0.1.23 answers a
+`/avatars/user/{email}/resized/{size}/` spelling released up to 0.1.24 answers a
 permanent redirect.
 
 ## Seafile differences {#seafile-differences}
