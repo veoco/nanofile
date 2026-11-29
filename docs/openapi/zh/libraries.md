@@ -142,7 +142,7 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 
 **响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `"success"`；密码操作返回 `{"success": true}`。
 
-所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的所有操作都要求 `library.update`；`library.password` 只对 v2.1 的 `set-password/` 生效。密钥还需要该库的写权限。
+所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的 `rename`/`update` 需要 `library.update`，密码操作还需要 `library.password`；v2.1 的 `set-password/` 只要求 `library.password`。API 密钥还需要该库的写权限；账号令牌与浏览器会话不受能力限制，行为与 Seafile 一致。
 
 ## 删除资料库 {#delete-api2-repos-repo-id}
 
@@ -220,7 +220,7 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 
 seahub 的主资料库查询。
 
-**响应 `200`** —— `{"exists": true, "repo_id": "…"}` 或 `{"exists": false}`。需要 `library.read`。
+**响应 `200`** —— `{"exists": true, "repo_id": "…"}` 或 `{"exists": false}`。需要 `library.read`。受限密钥只能看到其绑定范围内的默认库。
 
 ## 创建默认资料库 {#post-api2-default-repo}
 
@@ -228,13 +228,13 @@ seahub 的主资料库查询。
 
 查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。路由本身即请求，没有请求体。
 
-**响应 `200`** —— `{"repo_id": "…"}`。需要 `library.create`。
+**响应 `200`** —— `{"repo_id": "…"}`。需要 `library.create`。受限密钥的默认库不在其绑定范围内时返回 `403`，而不是交出一个无法访问的库。
 
 ## 签发同步令牌 {#get-api2-repo-tokens}
 
 `GET /api2/repo-tokens/?repos=<id>,<id>`
 
-为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。
+为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。账号令牌与 seahub 一样按读权限签发；API 密钥还要求该资料库不是只读绑定（`r`），否则会被省略。
 
 **响应 `200`**
 
@@ -269,7 +269,7 @@ seahub 的主资料库查询。
 }
 ```
 
-加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力。
+加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌是写级凭据，只读密钥应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。
 
 ## 上传链接 {#get-api2-repos-repo-id-upload-link}
 

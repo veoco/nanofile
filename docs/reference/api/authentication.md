@@ -89,7 +89,10 @@ An API key is Nanofile's own credential for scripts and third-party tools: a set
 of independently grantable capabilities plus a library scope. None of this is
 part of Seafile's API and the official clients do not use it. A key is sent as
 `Authorization: Bearer <key>`, like an account token, and it is limited to the
-operations its capabilities cover and to the libraries in its scope.
+operations its capabilities cover and to the libraries in its scope. These limits
+apply to API keys only: account tokens and browser sessions satisfy every
+capability, so Seafile clients keep the upstream behavior of repo-tokens,
+download-info, set-password and default-repo.
 
 ### Capabilities {#capabilities}
 
@@ -164,8 +167,12 @@ Seafile-compatible device list and `DELETE /api2/devices/` unlinks a device
 A library sync token is bound to one library and accepted only by `/seafhttp/`.
 The official clients obtain it from the library's download-info operation; an API
 key carrying `sync.read`/`sync.write` can call the sync protocol instead, within
-the same library scope. Clients that need long-lived sync access without an
-account password should use a key rather than mint a per-library token.
+the same library scope. Account tokens follow seahub's read-permission rule for
+token issuance; an API key bound read-only (`r`) does not receive a token from
+repo-tokens or download-info, because the token itself is a write-level
+credential. It can present the key itself as `Seafile-Repo-Token` for read-only
+sync. Clients that need long-lived sync access without an account password should
+use a key rather than mint a per-library token.
 
 ## Where the operations are
 

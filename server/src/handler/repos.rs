@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::AppState;
+use crate::domain::capability::Capability;
 use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::auth::AuthUser;
 use crate::service::repo::password::PasswordService;
@@ -306,6 +307,11 @@ pub async fn set_repo_password_bare(
     Path(repo_id): Path<String>,
     req: axum::http::Request<Body>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    // This path multiplexes rename/update/delete-style operations, so the route
+    // table can only require `library.update`; the password branches add the
+    // finer capability here.
+    auth.require_capability(Capability::LibraryPassword)?;
+
     let (_parts, body) = req.into_parts();
     let bytes = read_body_limited(body, MAX_SMALL_BODY_BYTES).await?;
 
@@ -326,6 +332,8 @@ pub async fn set_repo_password_v2(
     Path(repo_id): Path<String>,
     req: axum::http::Request<Body>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    auth.require_capability(Capability::LibraryPassword)?;
+
     let (_parts, body) = req.into_parts();
     let bytes = read_body_limited(body, MAX_SMALL_BODY_BYTES).await?;
 
@@ -405,6 +413,8 @@ pub async fn check_repo_password_v2(
     Path(repo_id): Path<String>,
     req: axum::http::Request<Body>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    auth.require_capability(Capability::LibraryPassword)?;
+
     // Check user has access to this repo (matching seahub's check_folder_permission).
     crate::service::permission::check_repo_read_permission(
         state.repos.member.as_ref(),
@@ -571,13 +581,14 @@ pub async fn repo_tokens(
     let repos_param = params
         .get("repos")
         .ok_or_else(|| AppError::BadRequest("repos parameter required".into()))?;
-    // A key bound to specific libraries may only mint tokens for those; other ids
-    // are dropped rather than rejected, matching the service's visibility rules.
-    let scope = auth.repo_scope();
+    // A key bound to specific libraries may only mint tokens for those, and a
+    // read-only binding must not mint a token that the sync protocol would treat
+    // as write access. Other ids are dropped rather than rejected, matching the
+    // service's visibility rules.
     let repo_ids: Vec<&str> = repos_param
         .split(',')
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && scope.allows(s))
+        .filter(|s| !s.is_empty() && auth.ensure_repo_allowed(s, true).is_ok())
         .collect();
 
     let peer = auth.device.as_ref().map(|device| device.peer());
@@ -652,7 +663,10 @@ pub async fn create_default_repo(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let default_id = service::RepoService::default_repo_id(&state.repos, auth.user_id).await?;
     let id = match default_id {
-        Some(id) => id,
+        Some(id) if auth.ensure_repo_allowed(&id, false).is_ok() => id,
+        // A bound key must not be handed a library id outside its scope. The GET
+        // form answers `exists: false`; this route creates state, so it refuses.
+        Some(_) => return Err(AppError::Forbidden),
         None => {
             let peer = auth.device.as_ref().map(|device| device.peer());
             let repo_info = service::RepoService::create_repo(

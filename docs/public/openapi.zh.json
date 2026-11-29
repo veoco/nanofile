@@ -11852,7 +11852,7 @@
     "/api2/default-repo/": {
       "get": {
         "summary": "获取默认资料库",
-        "description": "seahub 的主资料库查询。\n\n**响应 `200`** —— `{\"exists\": true, \"repo_id\": \"…\"}` 或 `{\"exists\": false}`。需要 `library.read`。",
+        "description": "seahub 的主资料库查询。\n\n**响应 `200`** —— `{\"exists\": true, \"repo_id\": \"…\"}` 或 `{\"exists\": false}`。需要 `library.read`。受限密钥只能看到其绑定范围内的默认库。",
         "operationId": "get-api2-default-repo",
         "tags": [
           "资料库"
@@ -11910,7 +11910,7 @@
       },
       "post": {
         "summary": "创建默认资料库",
-        "description": "查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。路由本身即请求，没有请求体。\n\n**响应 `200`** —— `{\"repo_id\": \"…\"}`。需要 `library.create`。",
+        "description": "查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。路由本身即请求，没有请求体。\n\n**响应 `200`** —— `{\"repo_id\": \"…\"}`。需要 `library.create`。受限密钥的默认库不在其绑定范围内时返回 `403`，而不是交出一个无法访问的库。",
         "operationId": "post-api2-default-repo",
         "tags": [
           "资料库"
@@ -12481,7 +12481,7 @@
     "/api2/repo-tokens/": {
       "get": {
         "summary": "签发同步令牌",
-        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。\n\n映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。\n\n**Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。",
+        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。账号令牌与 seahub 一样按读权限签发；API 密钥还要求该资料库不是只读绑定（`r`），否则会被省略。\n\n映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。\n\n**Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。",
         "operationId": "get-api2-repo-tokens",
         "tags": [
           "资料库"
@@ -13033,7 +13033,7 @@
       },
       "post": {
         "summary": "修改资料库",
-        "description": "Seafile 重载了这个路径，查询参数 `op` 选择操作：\n\n| `op` | 请求体 | 含义 |\n| --- | --- | --- |\n| `rename` | `repo_name`（JSON、表单或 multipart） | 重命名；仅所有者。 |\n| `update` | JSON `{repo_name?, description?, history_limit?, history_ttl_days?}` | 更新元数据；仅所有者。 |\n| `setpassword` | `password`（JSON、表单或 multipart） | 校验加密资料库密码；错误返回 `400` `Incorrect password`。 |\n| `checkpassword` | `magic`（JSON、表单或 multipart） | 校验客户端计算的 `magic`。 |\n| *省略* | `password` | 桌面端的密码表单；等价于 `setpassword`，但缺字段时响应不同。 |\n\n字段由 `op` 决定：`rename` 发 `repo_name`，密码操作发 `password` 或 `magic`，`update` 发元数据对象。\n\n**响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `\"success\"`；密码操作返回 `{\"success\": true}`。\n\n所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的所有操作都要求 `library.update`；`library.password` 只对 v2.1 的 `set-password/` 生效。密钥还需要该库的写权限。",
+        "description": "Seafile 重载了这个路径，查询参数 `op` 选择操作：\n\n| `op` | 请求体 | 含义 |\n| --- | --- | --- |\n| `rename` | `repo_name`（JSON、表单或 multipart） | 重命名；仅所有者。 |\n| `update` | JSON `{repo_name?, description?, history_limit?, history_ttl_days?}` | 更新元数据；仅所有者。 |\n| `setpassword` | `password`（JSON、表单或 multipart） | 校验加密资料库密码；错误返回 `400` `Incorrect password`。 |\n| `checkpassword` | `magic`（JSON、表单或 multipart） | 校验客户端计算的 `magic`。 |\n| *省略* | `password` | 桌面端的密码表单；等价于 `setpassword`，但缺字段时响应不同。 |\n\n字段由 `op` 决定：`rename` 发 `repo_name`，密码操作发 `password` 或 `magic`，`update` 发元数据对象。\n\n**响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `\"success\"`；密码操作返回 `{\"success\": true}`。\n\n所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的 `rename`/`update` 需要 `library.update`，密码操作还需要 `library.password`；v2.1 的 `set-password/` 只要求 `library.password`。API 密钥还需要该库的写权限；账号令牌与浏览器会话不受能力限制，行为与 Seafile 一致。",
         "operationId": "post-api2-repos-repo-id",
         "tags": [
           "资料库"
@@ -14176,7 +14176,7 @@
     "/api2/repos/{repo_id}/download-info/": {
       "get": {
         "summary": "下载信息",
-        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力。",
+        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌是写级凭据，只读密钥应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。",
         "operationId": "get-api2-repos-repo-id-download-info",
         "tags": [
           "资料库"

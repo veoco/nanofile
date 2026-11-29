@@ -996,10 +996,12 @@ const ROUTES: &[RouteEntry] = &[
         "/api/v2.1/upload-links/{token}/",
         RouteAccess::Capability(Capability::UploadLinkWrite),
     ),
+    // Token-authenticated: the link token is the credential, and the handler
+    // never extracts `AuthUser`, so no capability applies.
     (
         "GET",
         "/api/v2.1/upload-links/{token}/upload/",
-        RouteAccess::Capability(Capability::UploadLinkWrite),
+        RouteAccess::Public,
     ),
     (
         "GET",

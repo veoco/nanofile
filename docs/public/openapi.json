@@ -11852,7 +11852,7 @@
     "/api2/default-repo/": {
       "get": {
         "summary": "Get the default library",
-        "description": "Seahub's primary-library lookup.\n\n**Response `200`** — `{\"exists\": true, \"repo_id\": \"…\"}` or `{\"exists\": false}`.\nRequires `library.read`.",
+        "description": "Seahub's primary-library lookup.\n\n**Response `200`** — `{\"exists\": true, \"repo_id\": \"…\"}` or `{\"exists\": false}`.\nRequires `library.read`. A bound key only sees a default library inside its scope.",
         "operationId": "get-api2-default-repo",
         "tags": [
           "Libraries"
@@ -11910,7 +11910,7 @@
       },
       "post": {
         "summary": "Create the default library",
-        "description": "Finds the user's default library, creating one named \"My Library\" when the user\nowns none. The route itself is the request; there is no body.\n\n**Response `200`** — `{\"repo_id\": \"…\"}`. Requires `library.create`.",
+        "description": "Finds the user's default library, creating one named \"My Library\" when the user\nowns none. The route itself is the request; there is no body.\n\n**Response `200`** — `{\"repo_id\": \"…\"}`. Requires `library.create`. A bound key\nwhose default library is outside its scope gets `403` instead of an inaccessible\nlibrary id.",
         "operationId": "post-api2-default-repo",
         "tags": [
           "Libraries"
@@ -12481,7 +12481,7 @@
     "/api2/repo-tokens/": {
       "get": {
         "summary": "Mint sync tokens",
-        "description": "Returns one repository sync token per requested library the caller can read.\nTokens the caller cannot mint are omitted rather than failing the batch.\n\nThe map is `repo_id → token`. Tokens are accepted only by `/seafhttp/`\n(`Seafile-Repo-Token`), expire after `auth.sync_token_ttl_days`, and die with\ntheir library. Requires the `sync.token` capability, which implies `sync.write`\nand `sync.read`. Because minting is a state change served on `GET`, a browser\nsession must send `X-CSRFToken`; bearer credentials need nothing extra.\n\n**Seafile** — this is seahub's legacy `/api2/repo-tokens/`; the official API\nreference documents the newer `/api/v2.1/repos/{repo_id}/repo-api-tokens/`\nsurface instead, which Nanofile does not implement. Use an API key when you need\na long-lived, scoped HTTP credential.",
+        "description": "Returns one repository sync token per requested library the caller can read.\nTokens the caller cannot mint are omitted rather than failing the batch. Account\ntokens follow seahub's read-permission rule; an API key additionally requires the\nlibrary not to be a read-only (`r`) binding, so such a library is omitted.\n\nThe map is `repo_id → token`. Tokens are accepted only by `/seafhttp/`\n(`Seafile-Repo-Token`), expire after `auth.sync_token_ttl_days`, and die with\ntheir library. Requires the `sync.token` capability, which implies `sync.write`\nand `sync.read`. Because minting is a state change served on `GET`, a browser\nsession must send `X-CSRFToken`; bearer credentials need nothing extra.\n\n**Seafile** — this is seahub's legacy `/api2/repo-tokens/`; the official API\nreference documents the newer `/api/v2.1/repos/{repo_id}/repo-api-tokens/`\nsurface instead, which Nanofile does not implement. Use an API key when you need\na long-lived, scoped HTTP credential.",
         "operationId": "get-api2-repo-tokens",
         "tags": [
           "Libraries"
@@ -13033,7 +13033,7 @@
       },
       "post": {
         "summary": "Modify a library",
-        "description": "Seafile overloads this path; the query's `op` selects the operation:\n\n| `op` | Body | Meaning |\n| --- | --- | --- |\n| `rename` | `repo_name` (JSON, form or multipart) | Rename; owner only. |\n| `update` | JSON `{repo_name?, description?, history_limit?, history_ttl_days?}` | Update metadata; owner only. |\n| `setpassword` | `password` (JSON, form or multipart) | Verify an encrypted library's password; wrong password is `400` `Incorrect password`. |\n| `checkpassword` | `magic` (JSON, form or multipart) | Check a client-computed `magic`. |\n| *omitted* | `password` | The desktop client's password form; same as `setpassword`, but the response differs for a missing field. |\n\nThe fields depend on `op`: `rename` sends `repo_name`, the password operations\nsend `password` or `magic`, and `update` sends the metadata object.\n\n**Response `200`** — `\"success\"` (a JSON string) for `rename`/`update`; the\npassword operations return `{\"success\": true}`.\n\nWrong-password checks share one per-(user, library) limiter; repeated failures\nanswer `429`. Every operation on this legacy path requires `library.update`;\n`library.password` only applies to the v2.1 `set-password/` endpoint. A key also\nneeds write permission on the library.",
+        "description": "Seafile overloads this path; the query's `op` selects the operation:\n\n| `op` | Body | Meaning |\n| --- | --- | --- |\n| `rename` | `repo_name` (JSON, form or multipart) | Rename; owner only. |\n| `update` | JSON `{repo_name?, description?, history_limit?, history_ttl_days?}` | Update metadata; owner only. |\n| `setpassword` | `password` (JSON, form or multipart) | Verify an encrypted library's password; wrong password is `400` `Incorrect password`. |\n| `checkpassword` | `magic` (JSON, form or multipart) | Check a client-computed `magic`. |\n| *omitted* | `password` | The desktop client's password form; same as `setpassword`, but the response differs for a missing field. |\n\nThe fields depend on `op`: `rename` sends `repo_name`, the password operations\nsend `password` or `magic`, and `update` sends the metadata object.\n\n**Response `200`** — `\"success\"` (a JSON string) for `rename`/`update`; the\npassword operations return `{\"success\": true}`.\n\nWrong-password checks share one per-(user, library) limiter; repeated failures\nanswer `429`. On this legacy path `rename`/`update` require `library.update`, and\nthe password operations also require `library.password`; v2.1's `set-password/`\nneeds `library.password` alone. An API key also needs write permission on the\nlibrary. Account tokens and browser sessions satisfy every capability, so their\nbehavior matches Seafile.",
         "operationId": "post-api2-repos-repo-id",
         "tags": [
           "Libraries"
@@ -14176,7 +14176,7 @@
     "/api2/repos/{repo_id}/download-info/": {
       "get": {
         "summary": "Download info",
-        "description": "The sync client's handshake: it returns the server-side library metadata plus a\nfresh sync token.\n\nFor an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`\nappear as applicable. Requires read permission and the `sync.token` capability.",
+        "description": "The sync client's handshake: it returns the server-side library metadata plus a\nfresh sync token.\n\nFor an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`\nappear as applicable. Requires read permission and the `sync.token` capability;\nan API key also needs the library not to be a read-only binding. The token is a\nwrite-level credential, so a read-only key should present the key itself as\n`Seafile-Repo-Token` for the sync protocol.",
         "operationId": "get-api2-repos-repo-id-download-info",
         "tags": [
           "Libraries"

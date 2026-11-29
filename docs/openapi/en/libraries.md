@@ -171,9 +171,11 @@ send `password` or `magic`, and `update` sends the metadata object.
 password operations return `{"success": true}`.
 
 Wrong-password checks share one per-(user, library) limiter; repeated failures
-answer `429`. Every operation on this legacy path requires `library.update`;
-`library.password` only applies to the v2.1 `set-password/` endpoint. A key also
-needs write permission on the library.
+answer `429`. On this legacy path `rename`/`update` require `library.update`, and
+the password operations also require `library.password`; v2.1's `set-password/`
+needs `library.password` alone. An API key also needs write permission on the
+library. Account tokens and browser sessions satisfy every capability, so their
+behavior matches Seafile.
 
 ## Delete a library {#delete-api2-repos-repo-id}
 
@@ -259,7 +261,7 @@ Same operation as the legacy path. **Response `200`** — `"success"`. Requires
 Seahub's primary-library lookup.
 
 **Response `200`** — `{"exists": true, "repo_id": "…"}` or `{"exists": false}`.
-Requires `library.read`.
+Requires `library.read`. A bound key only sees a default library inside its scope.
 
 ## Create the default library {#post-api2-default-repo}
 
@@ -268,14 +270,18 @@ Requires `library.read`.
 Finds the user's default library, creating one named "My Library" when the user
 owns none. The route itself is the request; there is no body.
 
-**Response `200`** — `{"repo_id": "…"}`. Requires `library.create`.
+**Response `200`** — `{"repo_id": "…"}`. Requires `library.create`. A bound key
+whose default library is outside its scope gets `403` instead of an inaccessible
+library id.
 
 ## Mint sync tokens {#get-api2-repo-tokens}
 
 `GET /api2/repo-tokens/?repos=<id>,<id>`
 
 Returns one repository sync token per requested library the caller can read.
-Tokens the caller cannot mint are omitted rather than failing the batch.
+Tokens the caller cannot mint are omitted rather than failing the batch. Account
+tokens follow seahub's read-permission rule; an API key additionally requires the
+library not to be a read-only (`r`) binding, so such a library is omitted.
 
 **Response `200`**
 
@@ -319,7 +325,10 @@ fresh sync token.
 ```
 
 For an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`
-appear as applicable. Requires read permission and the `sync.token` capability.
+appear as applicable. Requires read permission and the `sync.token` capability;
+an API key also needs the library not to be a read-only binding. The token is a
+write-level credential, so a read-only key should present the key itself as
+`Seafile-Repo-Token` for the sync protocol.
 
 ## Upload link {#get-api2-repos-repo-id-upload-link}
 

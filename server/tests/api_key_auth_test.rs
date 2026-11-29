@@ -1091,3 +1091,301 @@ async fn webdav_rejects_an_expired_key() {
         "a WebDAV 401 must carry the Basic challenge"
     );
 }
+
+/// A read-only binding must not mint a repository sync token: the token is a
+/// full credential whose writes are checked against membership, not the key's
+/// ceiling.
+#[tokio::test]
+async fn a_read_only_binding_cannot_mint_a_write_capable_sync_token() {
+    let f = TestFixture::new().await;
+    let read_key = create_key(
+        &f,
+        &key_body(
+            &["library.read", "file.read", "sync.token"],
+            false,
+            &[(&f.repo_id, "r")],
+        ),
+    )
+    .await;
+
+    let resp = f.client.download_info(&read_key, &f.repo_id).await;
+    assert_eq!(
+        resp.status(),
+        403,
+        "download-info already requires write scope"
+    );
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repo-tokens/?repos={}", f.repo_id),
+            Some(&read_key),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let tokens: Value = resp.json().await.unwrap();
+    assert!(
+        tokens.get(f.repo_id.as_str()).is_none(),
+        "a read-only binding minted a token: {tokens}"
+    );
+
+    // A write binding keeps the existing behavior: the token is usable.
+    let rw_key = create_key(
+        &f,
+        &key_body(
+            &["library.read", "file.read", "sync.token"],
+            false,
+            &[(&f.repo_id, "rw")],
+        ),
+    )
+    .await;
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repo-tokens/?repos={}", f.repo_id),
+            Some(&rw_key),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let tokens: Value = resp.json().await.unwrap();
+    let token = tokens
+        .get(f.repo_id.as_str())
+        .and_then(Value::as_str)
+        .expect("a write binding gets a token")
+        .to_string();
+    common::sync_commit(
+        &f.client,
+        &token,
+        &f.repo_id,
+        &[("rw-token.txt", b"rw\n".as_slice(), 0o100644)],
+        &[],
+        None,
+    )
+    .await;
+}
+
+/// The legacy `POST /api2/repos/{id}/` path multiplexes rename/update and the
+/// password operations, so the route table can only require `library.update`.
+/// The password branches must still require `library.password`.
+#[tokio::test]
+async fn legacy_password_ops_require_library_password() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .create_encrypted_repo_with_password(&f.api_token, "enc", "secret-pw")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let enc = resp.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let v21 = format!("/api/v2.1/repos/{enc}/set-password/");
+    let legacy = format!("/api2/repos/{enc}/?op=setpassword");
+
+    let update_only = create_key(
+        &f,
+        &key_body(&["library.read", "library.update"], false, &[(&enc, "rw")]),
+    )
+    .await;
+    let resp = f
+        .client
+        .post_json(&v21, Some(&update_only), &json!({"password": "secret-pw"}))
+        .await;
+    assert_eq!(resp.status(), 403, "v2.1 needs library.password");
+    let resp = f
+        .client
+        .post_form(&legacy, Some(&update_only), &[("password", "secret-pw")])
+        .await;
+    assert_eq!(resp.status(), 403, "legacy needs library.password");
+
+    let password_only = create_key(
+        &f,
+        &key_body(
+            &["library.read", "library.password"],
+            false,
+            &[(&enc, "rw")],
+        ),
+    )
+    .await;
+    let resp = f
+        .client
+        .post_json(
+            &v21,
+            Some(&password_only),
+            &json!({"password": "secret-pw"}),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "v2.1 accepts library.password alone");
+    let resp = f
+        .client
+        .post_form(&legacy, Some(&password_only), &[("password", "secret-pw")])
+        .await;
+    assert_eq!(
+        resp.status(),
+        403,
+        "the legacy route also requires library.update"
+    );
+
+    let both = create_key(
+        &f,
+        &key_body(
+            &["library.read", "library.update", "library.password"],
+            false,
+            &[(&enc, "rw")],
+        ),
+    )
+    .await;
+    let resp = f
+        .client
+        .post_form(&legacy, Some(&both), &[("password", "secret-pw")])
+        .await;
+    assert_eq!(resp.status(), 200);
+}
+
+/// POST default-repo creates state; a bound key must not be handed a library
+/// outside its scope (the GET form answers `exists: false` instead).
+#[tokio::test]
+async fn a_bound_key_cannot_use_an_out_of_scope_default_library() {
+    let f = TestFixture::new().await;
+    let other = second_repo(&f).await;
+    let key = create_key(
+        &f,
+        &key_body(
+            &["library.read", "library.create"],
+            false,
+            &[(&other, "rw")],
+        ),
+    )
+    .await;
+
+    let resp = f.client.get("/api2/default-repo/", Some(&key)).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["exists"], false, "{body}");
+
+    let resp = f
+        .client
+        .post_json("/api2/default-repo/", Some(&key), &json!({}))
+        .await;
+    assert_eq!(resp.status(), 403);
+}
+
+/// Seafile clients authenticate with account tokens, where the sync token is
+/// scoped by membership, not by an API-key ceiling. These paths must keep the
+/// upstream behavior.
+#[tokio::test]
+async fn account_tokens_keep_seafile_sync_and_password_parity() {
+    let f = TestFixture::new().await;
+    let reader = "reader@example.com";
+    let reader_id = common::create_test_user(&f.server.db, reader, "password123").await;
+    common::add_repo_member(&f.server.db, &f.repo_id, reader_id, "r").await;
+
+    let login = f.client.login(reader, "password123").await;
+    assert_eq!(login.status(), 200);
+    let account_token = login.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A read-only member still gets a token, and the token writes are still
+    // denied by membership.
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repo-tokens/?repos={}", f.repo_id),
+            Some(&account_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let tokens: Value = resp.json().await.unwrap();
+    let sync_token = tokens
+        .get(f.repo_id.as_str())
+        .and_then(Value::as_str)
+        .expect("an account token gets a repo token for a readable library")
+        .to_string();
+    assert_eq!(
+        f.client
+            .get_head_commit(&sync_token, &f.repo_id)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        f.client
+            .put_block(&sync_token, &f.repo_id, &"a".repeat(40), vec![1])
+            .await
+            .status(),
+        403,
+        "a read-only member cannot upload through a repo token"
+    );
+
+    // A read-only member can still unlock an encrypted library, as in seahub.
+    let resp = f
+        .client
+        .create_encrypted_repo_with_password(&f.api_token, "enc", "secret-pw")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let enc = resp.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    common::add_repo_member(&f.server.db, &enc, reader_id, "r").await;
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{enc}/?op=setpassword"),
+            Some(&account_token),
+            &[("password", "secret-pw")],
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = f
+        .client
+        .post_json(
+            &format!("/api/v2.1/repos/{enc}/set-password/"),
+            Some(&account_token),
+            &json!({"password": "secret-pw"}),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    // The default library is still returned for an account token.
+    let resp = f
+        .client
+        .post_json("/api2/default-repo/", Some(&f.api_token), &json!({}))
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.json::<Value>().await.unwrap()["repo_id"],
+        f.repo_id.as_str()
+    );
+}
+
+/// A read-only API key can still sync reads by presenting the key itself as the
+/// repository token; the ceiling is checked per request.
+#[tokio::test]
+async fn a_read_only_key_syncs_reads_through_the_key_itself() {
+    let f = TestFixture::new().await;
+    let key = create_key(
+        &f,
+        &key_body(
+            &["library.read", "file.read", "sync.read"],
+            false,
+            &[(&f.repo_id, "r")],
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        f.client.get_head_commit(&key, &f.repo_id).await.status(),
+        200
+    );
+    assert_eq!(
+        f.client
+            .put_block(&key, &f.repo_id, &"b".repeat(40), vec![2])
+            .await
+            .status(),
+        403
+    );
+}

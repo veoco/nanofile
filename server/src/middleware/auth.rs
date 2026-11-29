@@ -6,7 +6,7 @@ use axum::{
 };
 
 use crate::AppState;
-use crate::domain::capability::{RouteAccess, required_access};
+use crate::domain::capability::{Capability, RouteAccess, required_access};
 use crate::domain::credential::Credential;
 use crate::domain::device::DeviceIdentity;
 use crate::domain::permission::RepoScope;
@@ -38,6 +38,21 @@ impl AuthUser {
     /// as some endpoints carry the library in a query parameter or JSON body.
     pub fn ensure_repo_allowed(&self, repo_id: &str, need_write: bool) -> Result<(), AppError> {
         if self.credential.allows_repo(repo_id, need_write) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    /// Require a capability on a route whose operation is chosen at runtime, so
+    /// the route table cannot name the capability itself (for example the
+    /// `op` selector on `POST /api2/repos/{repo_id}/`). A session satisfies
+    /// every capability; this only narrows API keys.
+    pub fn require_capability(&self, capability: Capability) -> Result<(), AppError> {
+        if self
+            .credential
+            .allows_route(RouteAccess::Capability(capability))
+        {
             Ok(())
         } else {
             Err(AppError::Forbidden)
