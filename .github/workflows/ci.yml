@@ -522,11 +522,12 @@ jobs:
         # as a confusing failure inside the audit itself.
         run: cargo-audit --version
       # Fails on vulnerabilities only; unmaintained/unsound crates are reported
-      # as warnings. Four are expected: `zvariant`, `zvariant_derive` and
-      # `zbus_names` (zbus 5, which `ksni` and `notify-rust` pin) and
-      # `basic-toml` (askama's derive). None has a fixed release to move to yet;
-      # a vulnerability in any crate still fails the step, except the one entry
-      # `.cargo/audit.toml` names together with the fix it is waiting for.
+      # as warnings. Five are expected: `zvariant`, `zvariant_derive` and
+      # `zbus_names` (zbus 5, which `ksni` and `notify-rust` pin), `basic-toml`
+      # (askama's derive) and `chrono` (RUSTSEC-2026-0543). None has a fixed
+      # release to move to yet; a vulnerability in any crate still fails the
+      # step, except the one entry `.cargo/audit.toml` names together with the
+      # fix it is waiting for.
       - name: Check for known vulnerabilities
         run: cargo audit
 

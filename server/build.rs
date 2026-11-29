@@ -266,8 +266,8 @@ fn build_tray_icons() {
 #[cfg(not(feature = "tray"))]
 fn build_tray_icons() {}
 
-/// Rasterizes an SVG into a `size × size` pixmap, fitting it centered. A non-browser rasterizer
-/// skips the favicon's `prefers-color-scheme` block, so callers pass a recolored variant.
+/// Rasterizes an SVG into a `size × size` pixmap, fitting it centered.
+///
 /// A non-browser rasterizer skips the favicon's `prefers-color-scheme` block, so
 /// callers pass a [`icon_gen::recolor`]-ed variant whose literal fills already
 /// carry the colours they want.

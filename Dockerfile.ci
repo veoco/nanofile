@@ -1,4 +1,5 @@
-# Dev Docker image — packages pre-built binary from CI matrix.
+# CI-built Docker image — packages a pre-built binary from the build matrix.
+# Shared by the nightly (edge tags) and release (version tags) workflows.
 # Expects binaries named `nanofile-linux-amd64`, `nanofile-linux-arm64`, etc.
 # in the build context. TARGETARCH is set automatically by buildx.
 FROM scratch

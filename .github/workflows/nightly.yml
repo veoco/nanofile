@@ -59,53 +59,45 @@ jobs:
             target: x86_64-unknown-linux-gnu
             ext: ""
             asset_suffix: linux-amd64
-            tw_name: linux-x64
             cross: false
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             ext: ""
             asset_suffix: linux-amd64-musl
-            tw_name: linux-x64
             cross: true
           # Linux ARM64 / AArch64
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
             ext: ""
             asset_suffix: linux-arm64
-            tw_name: linux-x64
             cross: true
           - os: ubuntu-latest
             target: aarch64-unknown-linux-musl
             ext: ""
             asset_suffix: linux-arm64-musl
-            tw_name: linux-x64
             cross: true
           # Linux LoongArch64
           - os: ubuntu-latest
             target: loongarch64-unknown-linux-gnu
             ext: ""
             asset_suffix: linux-loong64
-            tw_name: linux-x64
             cross: true
           - os: ubuntu-latest
             target: loongarch64-unknown-linux-musl
             ext: ""
             asset_suffix: linux-loong64-musl
-            tw_name: linux-x64
             cross: true
           # macOS
           - os: macos-latest
             target: aarch64-apple-darwin
             ext: ""
             asset_suffix: macos-arm64
-            tw_name: macos-arm64
             cross: false
           # Windows
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: ".exe"
             asset_suffix: windows-amd64
-            tw_name: windows-x64.exe
             cross: false
           # ── Tray builds (--features tray) ────────────────────────────────
           # Tray variants ship for the native runner platforms only; the
@@ -114,21 +106,18 @@ jobs:
             target: x86_64-unknown-linux-gnu
             ext: ""
             asset_suffix: linux-amd64-tray
-            tw_name: linux-x64
             cross: false
             features: tray
           - os: macos-latest
             target: aarch64-apple-darwin
             ext: ""
             asset_suffix: macos-arm64-tray
-            tw_name: macos-arm64
             cross: false
             features: tray
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             ext: ".exe"
             asset_suffix: windows-amd64-tray
-            tw_name: windows-x64.exe
             cross: false
             features: tray
 
@@ -144,10 +133,10 @@ jobs:
         run: |
           curl -sL --retry 3 --retry-delay 2 https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz \
             -o /tmp/zig.tar.xz
-          # zig 0.16.0 is the current release and is what the pinned
-          # cargo-zigbuild (0.24.1, installed below) supports. Note that zig
-          # 0.15+ raises the baseline of the binaries it emits to glibc 2.31 /
-          # Linux 5.10 (0.14 emitted glibc 2.28 / Linux 4.19); add a suffix such
+          # zig 0.16.0 is the release the pinned cargo-zigbuild (0.24.1,
+          # installed below) supports. Note that zig 0.15+ raises the baseline
+          # of the binaries it emits to glibc 2.31 / Linux 5.10 (0.14 emitted
+          # glibc 2.28 / Linux 4.19); add a suffix such
           # as `--target aarch64-unknown-linux-gnu.2.28` if older hosts must keep
           # working.
           # Pin the archive to its published SHA-256 so a compromised CDN or a
@@ -192,8 +181,8 @@ jobs:
           retention-days: 7
 
       # The release profile is what ships (LTO, stripped, `debug_assert!` off),
-      # and this is the only job that runs the sandbox of an artifact rather than
-      # of a test binary. The media profile is not probed: this runner has no
+      # and this workflow runs the sandbox of an artifact rather than of a test
+      # binary. The media profile is not probed: this runner has no
       # ffmpeg, and a probe without a helper would measure nothing.
       - name: Smoke-test the artifact's own sandbox
         if: ${{ !matrix.cross }}
