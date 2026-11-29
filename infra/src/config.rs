@@ -26,6 +26,10 @@ pub const USER_CONFIG_DIR_NAME: &str = ".nanofile";
 pub const NON_CONFIG_ENV_VARS: &[&str] = &[
     // Toggles `.env` loading only.
     "NANOFILE_DOTENV",
+    // Set during first run only: allows the setup page on a non-loopback peer.
+    // It supplies no configuration, so it must not turn "unconfigured" into
+    // "configured" and skip the setup page entirely.
+    "NANOFILE_SETUP_REMOTE",
     // Read by the sandbox test helpers, never by a serving process.
     "NANOFILE_TEST_FFMPEG_PATH",
     // A compile-time stamp exported by `build.rs`, not a setting.

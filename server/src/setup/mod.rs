@@ -16,12 +16,12 @@ pub mod plan;
 pub use plan::{SetupDefaults, SetupError, SetupForm, SetupPlan};
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use askama::Template;
 use axum::Router;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{ConnectInfo, Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -41,6 +41,66 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// How long a completed setup waits for the page to flush before the listener closes.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether the operator explicitly allowed the setup page on a non-loopback peer.
+///
+/// The page carries an administrator password over plain HTTP (the process has no
+/// TLS of its own), and the token in its URL is printed to the console/log. A
+/// remote network path therefore exposes both, so the default is loopback-only;
+/// a genuinely remote first run must either tunnel the port over SSH or opt in
+/// with `NANOFILE_SETUP_REMOTE=1`.
+static REMOTE_SETUP_ALLOWED: LazyLock<bool> = LazyLock::new(|| {
+    std::env::var("NANOFILE_SETUP_REMOTE").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+});
+
+/// Whether a peer may reach the setup page.
+///
+/// Missing connect info fails closed: a setup listener that cannot name the peer is
+/// treated as remote. Kept pure so the rule is testable without a socket.
+pub fn peer_may_configure(peer: Option<std::net::SocketAddr>, remote_allowed: bool) -> bool {
+    remote_allowed || peer.is_some_and(|addr| addr.ip().is_loopback())
+}
+
+/// Refuse the setup page on a non-loopback peer unless the operator opted in.
+///
+/// `/health` is merged outside this guard: a container healthcheck must keep
+/// answering while the page waits for a person.
+async fn remote_access_guard(
+    State(state): State<Arc<SetupState>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+    if peer_may_configure(peer, *REMOTE_SETUP_ALLOWED) {
+        return next.run(request).await;
+    }
+    let t = I18n::from_headers(request.headers(), &state.defaults.language);
+    let port = state
+        .defaults
+        .held_address
+        .as_deref()
+        .and_then(|held| held.rsplit_once(':'))
+        .map(|(_, port)| port.trim())
+        .filter(|port| !port.is_empty())
+        .unwrap_or("8082");
+    let detail = format!("ssh -L {port}:127.0.0.1:{port} <user>@<server>");
+    let mut response = notice(
+        t,
+        "setup.remote_blocked_title",
+        "setup.remote_blocked_body",
+        &detail,
+    );
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    response
+}
 
 #[derive(Debug, Clone)]
 pub struct SetupResult {
@@ -177,6 +237,23 @@ pub async fn run(
     // The URL is a one-time credential, so only the console and the log file see it.
     tracing::info!(%url, config = %config_path.display(), "first-run setup: open this page to create the administrator");
     println!("[nanofile] first-run setup: {url}");
+    let bound_to_loopback = bound_addr.ip().is_loopback();
+    if !bound_to_loopback && !*REMOTE_SETUP_ALLOWED {
+        // Say why the printed URL differs from the configured address: the page is
+        // only reachable from this machine unless the operator opts in or tunnels.
+        let hint = format!("ssh -L {port}:127.0.0.1:{port} <user>@<server>");
+        tracing::warn!(
+            %url,
+            "first-run setup is restricted to this machine: use `{}` to reach the page \
+             from a remote browser, or set NANOFILE_SETUP_REMOTE=1 to allow remote setup \
+             for the 30-minute window",
+            hint
+        );
+        println!(
+            "[nanofile] the setup page is only reachable from this machine; from a remote \
+             browser use: {hint}  (or set NANOFILE_SETUP_REMOTE=1 to allow remote setup)"
+        );
+    }
     open_browser(&url);
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
@@ -236,13 +313,20 @@ pub async fn run(
 
 /// The setup page as a router; public so the integration tests can drive it without a browser.
 pub fn setup_router(state: Arc<SetupState>) -> Router {
-    Router::new()
-        // A healthcheck must not declare the process dead while it waits for a person.
-        .route("/health", get(|| async { StatusCode::NO_CONTENT }))
+    // The guarded group is layered before `/health` is merged in, so a container
+    // healthcheck keeps working while the page waits for a person.
+    let guarded = Router::new()
         .route("/", get(notice_page))
         .route("/setup/{token}", get(form_page).post(submit))
         .route("/setup/{token}/", get(form_page).post(submit))
         .route("/static/{*path}", get(crate::static_assets::serve_static))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            remote_access_guard,
+        ));
+    Router::new()
+        .route("/health", get(|| async { StatusCode::NO_CONTENT }))
+        .merge(guarded)
         .layer(axum::middleware::from_fn(security_headers))
         .with_state(state)
 }
@@ -255,14 +339,13 @@ async fn security_headers(req: axum::extract::Request, next: axum::middleware::N
 }
 
 /// The page for anybody who reached the port without the token.
+///
+/// The detail line deliberately carries no path: an anonymous visitor must not
+/// learn where the configuration file lives (or that this machine is mid-setup
+/// beyond the page itself).
 async fn notice_page(State(state): State<Arc<SetupState>>, headers: HeaderMap) -> Response {
     let t = I18n::from_headers(&headers, &state.defaults.language);
-    notice(
-        t,
-        "setup.in_progress_title",
-        "setup.in_progress_body",
-        &state.config_path.display().to_string(),
-    )
+    notice(t, "setup.in_progress_title", "setup.in_progress_body", "")
 }
 
 async fn form_page(
@@ -598,6 +681,34 @@ async fn terminate_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a loopback peer may reach the page unless the operator opted in, and a
+    /// peer we cannot name is treated as remote.
+    #[test]
+    fn the_setup_page_is_loopback_only_unless_opted_out() {
+        let peer = |ip: &str| {
+            Some(std::net::SocketAddr::new(
+                ip.parse::<std::net::IpAddr>().unwrap(),
+                4321,
+            ))
+        };
+        for ip in ["127.0.0.1", "127.9.8.7", "::1"] {
+            assert!(peer_may_configure(peer(ip), false), "{ip} is this machine");
+            assert!(peer_may_configure(peer(ip), true));
+        }
+        for ip in ["192.0.2.10", "10.0.0.5", "2001:db8::1"] {
+            assert!(
+                !peer_may_configure(peer(ip), false),
+                "{ip} must not complete setup without the explicit opt-in"
+            );
+            assert!(
+                peer_may_configure(peer(ip), true),
+                "NANOFILE_SETUP_REMOTE=1 restores remote setup"
+            );
+        }
+        assert!(!peer_may_configure(None, false));
+        assert!(peer_may_configure(None, true));
+    }
 
     #[test]
     fn the_token_is_the_only_key_and_compared_exactly() {

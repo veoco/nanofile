@@ -177,6 +177,10 @@ async fn the_page_is_gated_by_the_token_and_never_leaks_it() {
         !body.contains(TOKEN),
         "the root page must not hand out the setup token"
     );
+    assert!(
+        !body.contains(&harness.config_path.display().to_string()),
+        "the root page must not tell an anonymous visitor where the configuration lives"
+    );
 
     let wrong = harness
         .client
