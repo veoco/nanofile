@@ -264,7 +264,7 @@ impl CredentialService {
             .list_for_user(user_id)
             .await?
             .into_iter()
-            .filter(|token| scope.allows(&token.repo_id))
+            .filter(|token| scope.allows_read(&token.repo_id))
             .collect();
         let trusts = self.repos.s2fa_token.list_for_user(user_id).await?;
         let key_count = self.repos.api_key.find_by_user(user_id).await?.len();
@@ -391,7 +391,7 @@ impl CredentialService {
                     .into_iter()
                     .find(|token| token.id == id)
                     .ok_or_else(|| AppError::NotFound("no such credential".into()))?;
-                if !scope.allows(&token.repo_id) {
+                if !scope.allows_read(&token.repo_id) {
                     return Err(AppError::NotFound("no such credential".into()));
                 }
                 self.repos

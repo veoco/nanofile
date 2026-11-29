@@ -31,7 +31,7 @@ pub(crate) async fn resolve_owned_share_link(
         .find_by_token(token)
         .await?
         .ok_or_else(|| AppError::NotFound("Share link not found".into()))?;
-    if link.creator_id != user_id || !scope.allows(&link.repo_id) {
+    if link.creator_id != user_id || !scope.allows_read(&link.repo_id) {
         return Err(AppError::NotFound("Share link not found".into()));
     }
     Ok(link)
@@ -49,7 +49,7 @@ pub(crate) async fn resolve_owned_upload_link(
         .find_by_token(token)
         .await?
         .ok_or_else(|| AppError::NotFound("Upload link not found".into()))?;
-    if link.creator_id != user_id || !scope.allows(&link.repo_id) {
+    if link.creator_id != user_id || !scope.allows_read(&link.repo_id) {
         return Err(AppError::NotFound("Upload link not found".into()));
     }
     Ok(link)
@@ -73,7 +73,7 @@ pub(crate) async fn owned_share_link_for_delete(
     if link.creator_id != user_id {
         return Err(AppError::Forbidden);
     }
-    if !scope.allows(&link.repo_id) {
+    if !scope.allows_read(&link.repo_id) {
         return Err(AppError::NotFound("Share link not found".into()));
     }
     Ok(Some(link))
@@ -92,7 +92,7 @@ pub(crate) async fn owned_upload_link_for_delete(
     if link.creator_id != user_id {
         return Err(AppError::Forbidden);
     }
-    if !scope.allows(&link.repo_id) {
+    if !scope.allows_read(&link.repo_id) {
         return Err(AppError::NotFound("Upload link not found".into()));
     }
     Ok(Some(link))

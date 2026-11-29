@@ -6,7 +6,7 @@
 //! The web pages in `ui` still read the same rows through the same functions.
 
 use sea_orm::DatabaseConnection;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::domain::permission::RepoScope;
 use crate::fs::core::trash as core;
@@ -168,7 +168,6 @@ pub(crate) async fn purge_deleted_repos_of_owner(
     block_store: &DynBlockStorage,
     user_id: i32,
     scope: &RepoScope,
-    writable: &HashSet<String>,
 ) -> Result<u64, AppError> {
-    core::purge_deleted_repos_of_owner(db, repos, block_store, user_id, scope, writable).await
+    core::purge_deleted_repos_of_owner(db, repos, block_store, user_id, scope).await
 }

@@ -305,23 +305,12 @@ pub async fn purge_deleted_repos(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    // The service can only see the library ids; resolve which of them this
-    // credential may write to before handing over the set.
-    let writable: std::collections::HashSet<String> =
-        trash_service::list_deleted_repos(&state.repos, auth.user_id, &auth.repo_scope())
-            .await?
-            .into_iter()
-            .filter(|row| auth.ensure_repo_allowed(&row.repo_id, true).is_ok())
-            .map(|row| row.repo_id)
-            .collect();
-
     let purged = trash_service::purge_deleted_repos_of_owner(
         state.db.as_ref(),
         &state.repos,
         &state.block_store,
         auth.user_id,
         &auth.repo_scope(),
-        &writable,
     )
     .await?;
 

@@ -84,9 +84,11 @@ impl Credential {
         match self {
             // A bound key narrows every listing its owner makes through it, so no
             // "list everything" page can leak libraries it was not given.
-            Credential::Key(authority) if !authority.all_repos => {
-                RepoScope::only(authority.bound_repo_ids().map(str::to_string))
-            }
+            Credential::Key(authority) if !authority.all_repos => RepoScope::from_bindings(
+                authority
+                    .repo_bindings()
+                    .map(|(repo_id, ceiling)| (repo_id.to_string(), ceiling)),
+            ),
             Credential::Session | Credential::Key(_) | Credential::SyncToken => RepoScope::all(),
         }
     }
@@ -187,9 +189,11 @@ mod tests {
     fn only_a_bound_key_narrows_the_listing_scope() {
         let bound = Credential::Key(authority("library.read", false, &[("a", "r"), ("b", "rw")]));
         let scope = bound.repo_scope();
-        assert!(scope.allows("a"));
-        assert!(scope.allows("b"));
-        assert!(!scope.allows("c"));
+        assert!(scope.allows_read("a"));
+        assert!(scope.allows_read("b"));
+        assert!(!scope.allows_read("c"));
+        assert!(!scope.allows_write("a"), "a read binding is not writable");
+        assert!(scope.allows_write("b"));
         assert!(!scope.is_unrestricted());
 
         assert!(
@@ -199,6 +203,16 @@ mod tests {
         );
         assert!(Credential::Session.repo_scope().is_unrestricted());
         assert!(Credential::SyncToken.repo_scope().is_unrestricted());
+        assert!(
+            Credential::Session.repo_scope().allows_write("anything"),
+            "a session has no per-library ceiling"
+        );
+        assert!(
+            Credential::Key(authority("library.read", true, &[]))
+                .repo_scope()
+                .allows_write("anything"),
+            "an all-repos key has no per-library ceiling"
+        );
     }
 
     #[test]

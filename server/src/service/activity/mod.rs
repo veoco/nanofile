@@ -201,7 +201,7 @@ impl ActivityService {
         }
         // A key bound to specific libraries must not learn about the others
         // through the activity feed.
-        repo_ids.retain(|id| repo_scope.allows(id));
+        repo_ids.retain(|id| repo_scope.allows_read(id));
 
         // An email that matches no user yields an empty page.
         let op_user_id = match op_user {

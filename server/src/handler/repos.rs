@@ -105,7 +105,7 @@ pub async fn list_repos(
         service::RepoService::list_repos(&state.repos, auth.user_id, &auth.email).await?;
     // A key bound to specific libraries must not enumerate the others.
     let scope = auth.repo_scope();
-    repos.retain(|repo| scope.allows(&repo.id));
+    repos.retain(|repo| scope.allows_read(&repo.id));
     Ok(Json(repos))
 }
 
@@ -585,10 +585,11 @@ pub async fn repo_tokens(
     // read-only binding must not mint a token that the sync protocol would treat
     // as write access. Other ids are dropped rather than rejected, matching the
     // service's visibility rules.
+    let scope = auth.repo_scope();
     let repo_ids: Vec<&str> = repos_param
         .split(',')
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && auth.ensure_repo_allowed(s, true).is_ok())
+        .filter(|s| !s.is_empty() && scope.allows_write(s))
         .collect();
 
     let peer = auth.device.as_ref().map(|device| device.peer());
@@ -612,7 +613,9 @@ pub async fn list_repos_v21(
     let mut response =
         service::RepoService::list_repos_v21(&state.repos, auth.user_id, &auth.email).await?;
     let scope = auth.repo_scope();
-    response.repos.retain(|repo| scope.allows(&repo.repo_id));
+    response
+        .repos
+        .retain(|repo| scope.allows_read(&repo.repo_id));
     Ok(Json(response))
 }
 
@@ -649,7 +652,7 @@ pub async fn get_default_repo(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let default_id = service::RepoService::default_repo_id(&state.repos, auth.user_id).await?;
     let scope = auth.repo_scope();
-    match default_id.filter(|id| scope.allows(id)) {
+    match default_id.filter(|id| scope.allows_read(id)) {
         Some(id) => Ok(Json(serde_json::json!({"exists": true, "repo_id": id}))),
         None => Ok(Json(serde_json::json!({"exists": false}))),
     }

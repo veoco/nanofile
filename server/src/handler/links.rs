@@ -92,7 +92,7 @@ fn resolve_expire_days(req: &CreateLinkRequest) -> Result<Option<i64>, AppError>
 /// which answers `NotFound`; returning `Forbidden` there would confirm that the
 /// token exists, so this only narrows a scope that already allows the library.
 fn ensure_link_write_ceiling(auth: &AuthUser, repo_id: &str) -> Result<(), AppError> {
-    if auth.repo_scope().allows(repo_id) {
+    if auth.repo_scope().allows_read(repo_id) {
         auth.ensure_repo_allowed(repo_id, true)?;
     }
     Ok(())
@@ -133,7 +133,7 @@ pub async fn list_share_links_v21(
     let infos = if let (Some(repo_id), Some(path)) = (&query.repo_id, &query.path) {
         // Filtering by a repo requires membership of that repo, and — for a
         // key — that the repo is inside its library scope.
-        if !scope.allows(repo_id) {
+        if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
         crate::service::permission::check_repo_read_permission(
@@ -148,7 +148,7 @@ pub async fn list_share_links_v21(
         let mut links = share::list_share_links(&state.repos, base_url, auth.user_id).await?;
         // A share token is a capability URL, so listing one for a library
         // outside the key's scope would hand the key that library.
-        links.retain(|link| scope.allows(&link.repo_id));
+        links.retain(|link| scope.allows_read(&link.repo_id));
         links
     };
     let items: Vec<serde_json::Value> = infos.iter().map(share::share_link_json).collect();
@@ -287,7 +287,7 @@ pub async fn list_upload_links_v21(
     let items = if let (Some(repo_id), Some(path)) = (&query.repo_id, &query.path) {
         // Filtering by a repo requires membership of that repo, and — for a
         // key — that the repo is inside its library scope.
-        if !scope.allows(repo_id) {
+        if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
         crate::service::permission::check_repo_read_permission(
@@ -302,7 +302,7 @@ pub async fn list_upload_links_v21(
         items.retain(|item| {
             item.get("repo_id")
                 .and_then(|value| value.as_str())
-                .is_some_and(|repo_id| scope.allows(repo_id))
+                .is_some_and(|repo_id| scope.allows_read(repo_id))
         });
         items
     };
@@ -345,13 +345,9 @@ pub async fn clean_invalid_upload_links_v21(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let scope = auth.repo_scope();
-    // Cleaning is a write on the links' libraries, so a read-ceiling key must
-    // not delete them — the service skips links the closure refuses.
-    let count =
-        link::clean_invalid_upload_links_v21(&state.repos, auth.user_id, &scope, |repo_id| {
-            auth.ensure_repo_allowed(repo_id, true).is_ok()
-        })
-        .await?;
+    // Cleaning is a write on the links' libraries, so the service applies the
+    // scope's write ceiling and skips read-only bindings.
+    let count = link::clean_invalid_upload_links_v21(&state.repos, auth.user_id, &scope).await?;
     Ok(Json(serde_json::json!({"success": true, "deleted": count})))
 }
 

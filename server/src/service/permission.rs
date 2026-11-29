@@ -36,7 +36,7 @@ pub async fn accessible_repo_ids(
     {
         ids.insert(public.id);
     }
-    Ok(scope.intersect(ids))
+    Ok(scope.filter_read(ids))
 }
 
 /// Write permission check that also returns the library owner's id.

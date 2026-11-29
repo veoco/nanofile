@@ -196,7 +196,7 @@ pub(crate) async fn create_share_link_impl(
     creator_id: i32,
     scope: &RepoScope,
 ) -> Result<ShareLinkInfo, AppError> {
-    if !scope.allows(repo_id) {
+    if !scope.allows_write(repo_id) {
         return Err(AppError::Forbidden);
     }
 

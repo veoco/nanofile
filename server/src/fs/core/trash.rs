@@ -794,7 +794,7 @@ pub async fn list_deleted_repos(
     scope: &RepoScope,
 ) -> Result<Vec<deleted_repo::Model>, AppError> {
     let mut rows = repos.deleted_repo.find_by_owner(user_id).await?;
-    rows.retain(|row| scope.allows(&row.repo_id));
+    rows.retain(|row| scope.allows_read(&row.repo_id));
     Ok(rows)
 }
 
@@ -996,14 +996,13 @@ pub async fn purge_deleted_repos_of_owner(
     block_store: &DynBlockStorage,
     user_id: i32,
     scope: &RepoScope,
-    writable: &std::collections::HashSet<String>,
 ) -> Result<u64, AppError> {
     let trashed = repos.deleted_repo.find_by_owner(user_id).await?;
     let mut purged = 0u64;
     for row in &trashed {
         // A key bound to one library must not empty another library's trash,
         // and a read-ceiling key must not permanently delete anything.
-        if !scope.allows(&row.repo_id) || !writable.contains(&row.repo_id) {
+        if !scope.allows_write(&row.repo_id) {
             continue;
         }
         purge_deleted_repo(db, repos, block_store, &row.repo_id, user_id).await?;

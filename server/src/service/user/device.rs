@@ -44,7 +44,7 @@ impl DeviceService {
         // the out-of-scope rows in place for their owner to manage.
         let mut deleted_sync = 0u64;
         for token in self.repos.sync_token.list_for_user(user_id).await? {
-            if token.peer_id.as_deref() == Some(device_id) && scope.allows(&token.repo_id) {
+            if token.peer_id.as_deref() == Some(device_id) && scope.allows_read(&token.repo_id) {
                 deleted_sync += self
                     .repos
                     .sync_token

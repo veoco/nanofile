@@ -10,6 +10,8 @@ use base::error::AppError;
 use crate::domain::capability::{Capability, CapabilitySet};
 use infra::entity::{api_key, api_key_repo};
 
+pub use crate::domain::permission::RepoCeiling;
+
 /// One library a key is bound to, with its read/write ceiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApiKeyBinding {
@@ -23,36 +25,6 @@ pub struct ApiKeyBinding {
 pub struct ApiKeyLookup {
     pub key: api_key::Model,
     pub bindings: Vec<api_key_repo::Model>,
-}
-
-/// Read/write ceiling a key carries for one library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RepoCeiling {
-    Read,
-    Write,
-}
-
-impl RepoCeiling {
-    /// Parse a persisted permission. Anything that is not exactly `"r"` is
-    /// treated as `"rw"`, matching how the legacy WebDAV keys were stored.
-    pub fn from_permission(permission: &str) -> Self {
-        if permission == "r" {
-            RepoCeiling::Read
-        } else {
-            RepoCeiling::Write
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            RepoCeiling::Read => "r",
-            RepoCeiling::Write => "rw",
-        }
-    }
-
-    pub fn allows_write(self) -> bool {
-        self == RepoCeiling::Write
-    }
 }
 
 /// The authorization a presented API key carries, resolved once per request.
@@ -124,6 +96,13 @@ impl KeyAuthority {
     /// The repo ids this key is explicitly bound to (empty for `all_repos`).
     pub fn bound_repo_ids(&self) -> impl Iterator<Item = &str> {
         self.repos.keys().map(String::as_str)
+    }
+
+    /// The bindings with their ceilings, for building a repository scope.
+    pub fn repo_bindings(&self) -> impl Iterator<Item = (&str, RepoCeiling)> + '_ {
+        self.repos
+            .iter()
+            .map(|(repo_id, ceiling)| (repo_id.as_str(), *ceiling))
     }
 }
 

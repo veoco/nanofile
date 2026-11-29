@@ -32,7 +32,7 @@ pub async fn list_share_links(
     // A share token is a capability URL: never hand one out for a library
     // outside the key's scope.
     let scope = auth.repo_scope();
-    infos.retain(|link| scope.allows(&link.repo_id));
+    infos.retain(|link| scope.allows_read(&link.repo_id));
     Ok(Json(infos))
 }
 

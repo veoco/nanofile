@@ -136,7 +136,7 @@ impl SyncService {
 
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
-            if !repo_scope.allows(&row.repo.id) {
+            if !repo_scope.allows_read(&row.repo.id) {
                 continue;
             }
             let r = row.repo;
