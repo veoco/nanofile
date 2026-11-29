@@ -11015,12 +11015,6 @@
               }
             }
           },
-          "401": {
-            "description": "缺少凭据或凭据无效。",
-            "content": {
-              "application/json": {}
-            }
-          },
           "403": {
             "description": "凭据缺少该接口所需的能力或资料库权限。",
             "content": {
@@ -11034,12 +11028,8 @@
             }
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-nanofile-access": "capability",
+        "security": [],
+        "x-nanofile-access": "public",
         "x-nanofile-try-it": true
       }
     },

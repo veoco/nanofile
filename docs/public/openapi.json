@@ -11015,12 +11015,6 @@
               }
             }
           },
-          "401": {
-            "description": "Missing or invalid credentials.",
-            "content": {
-              "application/json": {}
-            }
-          },
           "403": {
             "description": "The credential lacks the capability or library permission this call needs.",
             "content": {
@@ -11034,12 +11028,8 @@
             }
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-nanofile-access": "capability",
+        "security": [],
+        "x-nanofile-access": "public",
         "x-nanofile-try-it": true
       }
     },

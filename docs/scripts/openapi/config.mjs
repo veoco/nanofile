@@ -37,6 +37,7 @@ export const PUBLIC_OPERATIONS = [
   'POST /api2/device-wiped/',
   'POST /api2/client-sso-link/',
   'GET /api2/client-sso-link/{token}/',
+  'GET /api/v2.1/upload-links/{token}/upload/',
   'GET /api/transfers/blks/{token}/{file_id}/{block_id}',
 ]
 
