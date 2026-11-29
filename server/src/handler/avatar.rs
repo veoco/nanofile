@@ -136,6 +136,7 @@ pub fn render_primary_routes() -> Router<Arc<AppState>> {
 ///
 /// It answers a permanent redirect, not a 404: the URLs are embedded in
 /// responses and pages, so a browser holding one keeps rendering the image.
+/// Review for removal after the 0.1.26 release.
 pub fn legacy_image_routes() -> Router<Arc<AppState>> {
     Router::new().route(
         "/avatars/user/{email}/resized/{size}/",

@@ -108,7 +108,8 @@ pub fn web_api_routes() -> Router<Arc<AppState>> {
 /// The one surviving Nanofile-only transfer route, mounted under
 /// `/api/transfers/`: the pre-move self-contained block URL. The token download
 /// moved to the fileserver's `/files/{token}/{filename}`, and the session
-/// upload/update forms and progress shims are gone.
+/// upload/update forms and progress shims are gone. Review for removal after the
+/// 0.1.26 release; the links it serves from 0.1.24 lived for one hour.
 pub fn nanofile_transfer_routes() -> Router<Arc<AppState>> {
     Router::new()
         // The self-contained block URL this server used to mint (file id in the

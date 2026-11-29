@@ -137,6 +137,7 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
         .route("/settings/security/", get(settings::security_page))
         // The credential inventory. `/settings/devices/` is the path this page
         // used to live at; it redirects so old links and bookmarks still land.
+        // Review for removal after the 0.1.26 release.
         .route("/settings/credentials/", get(settings::credentials_page))
         .route(
             "/settings/credentials/revoke/",
@@ -170,8 +171,8 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
             "/settings/profile/language/",
             axum::routing::post(settings::update_language),
         )
-        // Legacy profile-form paths, kept as aliases so existing tests and
-        // bookmarked pages keep working.
+        // Legacy profile-form paths, kept as aliases so bookmarked or cached
+        // pages keep working. Review for removal after the 0.1.26 release.
         .route(
             "/settings/display-name/",
             axum::routing::post(settings::update_display_name),
