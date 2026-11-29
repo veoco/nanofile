@@ -248,12 +248,15 @@ fn every_page_has_a_single_title() {
     // The Chinese comparison page once had its intro paragraphs written as `#`
     // headings, so the top of the page read as three long titles. Body text
     // stays body text: one level-one heading, at the top, per page. Lines in
-    // fenced code blocks are ignored so a `#` comment cannot trip this.
+    // fenced code blocks are ignored so a `#` comment cannot trip this, and a
+    // leading YAML frontmatter block (a page that needs `aside:` or a
+    // `description:`) is not part of the body.
     let root = repo_root();
     for locale in ["", "zh"] {
         for (name, text) in pages(&api_dir(&root, locale)) {
-            let title = text
-                .lines()
+            let body: Vec<&str> = page_body(&text).collect();
+            let title = body
+                .iter()
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or_else(|| panic!("{locale}/{name}.md is empty"));
             assert!(
@@ -262,13 +265,13 @@ fn every_page_has_a_single_title() {
             );
             let mut fenced = false;
             let mut extra = Vec::new();
-            for line in text.lines() {
+            for line in &body {
                 if line.trim_start().starts_with("```") {
                     fenced = !fenced;
                     continue;
                 }
-                if !fenced && line != title && line.starts_with("# ") {
-                    extra.push(line);
+                if !fenced && *line != *title && line.starts_with("# ") {
+                    extra.push(line.to_string());
                 }
             }
             assert!(
@@ -277,4 +280,20 @@ fn every_page_has_a_single_title() {
             );
         }
     }
+}
+
+/// The page body: everything after a leading YAML frontmatter block.
+fn page_body(text: &str) -> impl Iterator<Item = &str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let body_start = if lines.first().is_some_and(|line| line.trim() == "---") {
+        lines
+            .iter()
+            .skip(1)
+            .position(|line| line.trim() == "---")
+            .map(|end| end + 2)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    lines.into_iter().skip(body_start)
 }

@@ -63,6 +63,8 @@ jobs:
         run: npm ci
       - name: Test the API reference
         run: cargo test -p server --test api docs_api_reference
+      - name: Test the OpenAPI document
+        run: cargo test -p server --test api openapi_spec
 
   build:
     name: Build
