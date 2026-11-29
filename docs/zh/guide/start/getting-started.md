@@ -98,7 +98,7 @@ printf '%s\n' 'secret123' | docker exec -i nanofile /nanofile adduser --email ad
 
 之后每次启动都读这个文件；删掉它即可重新初始化。
 
-页面监听配置里的监听地址（默认 `0.0.0.0:8082`，即所有网卡），且不带 TLS。控制台打印的地址是 `http://127.0.0.1:<port>/setup/<token>`。在远程主机上部署时，不要把这个端口直接暴露出去：用防火墙限制端口，或用 SSH 隧道访问；对外服务前再按 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy)配好 `site_url` 与反向代理。
+页面**只接受本机（loopback）连接**，即使监听地址绑定在所有网卡上：初始化页面会携带管理员密码且没有 TLS，因此远程访问需要显式开启。控制台打印的地址是 `http://127.0.0.1:<port>/setup/<token>`。在远程主机上部署时，先通过 SSH 转发端口（例如 `ssh -L 8082:127.0.0.1:8082 user@host`）再在本机打开该地址，或以 `NANOFILE_SETUP_REMOTE=1` 启动一次，在 30 分钟窗口内允许远程初始化。对外服务前再按 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy)配好 `site_url` 与反向代理。
 
 **Docker：** 上面的命令已经设置了 `NANOFILE_*`，因此没有设置页。用 Docker 一节的 `docker exec … adduser` 创建管理员，然后打开 `http://localhost:8082`。
 

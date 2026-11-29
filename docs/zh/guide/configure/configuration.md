@@ -47,6 +47,7 @@ description: 配置文件、环境变量与设置页如何分层。
 | `storage.block_encryption_mode` | `off`、`on` 或 `lazy`。只能写在文件里。开启需要一次性转换已有块；`on` 在完成标记缺失时会先进入迁移读窗口并在后台把转换做完。见[静态加密块存储](/zh/guide/admin/security#at-rest-block-encryption)。 |
 | `storage.block_flush` | `os`（默认）交给操作系统后台刷盘，与 Seafile 一致。`always` 每块 fsync，上传要等设备级刷盘，并发客户端可能被拖住数分钟。只能写在文件里。 |
 | `server.cors_allowed_origins` | 允许从浏览器调用 REST API 的来源，例如单独部署、内嵌[交互式参考](/zh/reference/api/interactive)的文档站。为空时只允许 `server.site_url` 的来源。每项必须是 `scheme://host[:port]`。 |
+| `server.encrypted_library_pwd_hash_algo` / `_params` | Seafile 11+ 加密资料库的密码校验算法（`pbkdf2_sha256` 或 `argon2id`）与成本。该成本在每次解锁时都要重放，因此受服务端策略上限约束：PBKDF2 最多 1,000,000 次，Argon2id `t,m,p` 限于 `4,262144,8`。官方客户端默认值（1000 次、`2,102400,8`）远低于此。配置超过上限会在启动时失败；客户端创建的资料库超过上限会在创建时被拒绝。 |
 
 存储上限：进行中的断点续传合计默认最多声明 32 GiB，单个压缩包默认最多 8 GiB。在存储页（或 `[storage]`）把对应项设为 `0` 即取消上限。
 

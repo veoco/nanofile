@@ -35,9 +35,11 @@ chmod +x nanofile
 ```
 
 A start with no configuration file and no `NANOFILE_*` variable runs the first-run
-setup: it serves a one-time page at `http://127.0.0.1:8082/setup/<token>`, creates
-the first administrator, writes `~/.nanofile/config.toml` and starts the server on
-the same port. Delete that file to run the setup again.
+setup: it serves a one-time page at `http://127.0.0.1:8082/setup/<token>`
+(reachable from this machine only; use an SSH tunnel or set
+`NANOFILE_SETUP_REMOTE=1` for a remote first run), creates the first
+administrator, writes `~/.nanofile/config.toml` and starts the server on the same
+port. Delete that file to run the setup again.
 
 To manage the configuration yourself instead, a config file keeps the setup from
 running:

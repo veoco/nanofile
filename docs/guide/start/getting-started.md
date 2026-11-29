@@ -122,12 +122,14 @@ server:
 
 Every later start reads that file. Delete it to run the setup again.
 
-The page listens on the configured listen address — `0.0.0.0:8082` by default, so
-every interface — and has no TLS. The URL the console prints is
-`http://127.0.0.1:<port>/setup/<token>`. On a remote host, do not leave that port
-reachable: restrict it with a firewall or use an SSH tunnel, and set `site_url` and
-a reverse proxy before exposing the server (see
-[HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy)).
+The page accepts connections from **this machine only** (loopback), even though the
+listener may be bound to every interface: the setup carries an administrator
+password and has no TLS, so remote access is opt-in. The console prints
+`http://127.0.0.1:<port>/setup/<token>`. On a remote host, forward the port over
+SSH (for example `ssh -L 8082:127.0.0.1:8082 user@host`) and open that URL there,
+or start once with `NANOFILE_SETUP_REMOTE=1` to allow remote setup for the
+30-minute window. Set `site_url` and a reverse proxy before exposing the server
+(see [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy)).
 
 **Docker:** the command above already set `NANOFILE_*`, so there is no setup page.
 Use the `docker exec … adduser` command from the Docker section, then open

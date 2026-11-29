@@ -80,6 +80,32 @@ An encrypted library requires its password for uploads as well as reads. Without
 it, web preview and download return 440, and anonymous upload links cannot be
 created for or used against the library.
 
+The password verifier of a Seafile 11+ library carries its own KDF algorithm and
+cost, and every unlock replays it. A client could otherwise create a library whose
+"password check" costs minutes of CPU or a gigabyte of memory, so the server caps
+the cost at creation and configuration: at most 1,000,000 PBKDF2 iterations, or
+Argon2id within `t=4,m=262144,p=8` (memory × time also bounded). The official
+clients' defaults are far below that. The check runs on the blocking pool behind a
+small global gate, so even a stored library from an older release cannot stall the
+request threads.
+
+## Two-factor authentication
+
+Enabling or re-binding TOTP requires the account password, not only a session: a
+stolen session must not be able to attach an attacker's authenticator and lock the
+owner out. Password resets deliberately do **not** clear a second factor (that
+would let whoever controls the mailbox bypass it); document a recovery path for a
+lost authenticator before relying on 2FA for a critical account.
+
+## The first-run setup page
+
+The setup listener may use the configured address, but the page only accepts
+connections from the machine itself (loopback). It carries the initial
+administrator password over plain HTTP, so remote access is opt-in:
+`NANOFILE_SETUP_REMOTE=1` allows it for the 30-minute window. On a remote server,
+prefer an SSH tunnel (`ssh -L 8082:127.0.0.1:8082 user@host`) and finish the setup
+locally.
+
 ## Credential revocation
 
 A password change or deactivation revokes every credential the account holds:

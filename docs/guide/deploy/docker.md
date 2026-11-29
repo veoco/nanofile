@@ -17,10 +17,11 @@ the first-run setup instead:
 
 - The setup URL goes to the container's stdout, so `docker logs <name>` has the
   page address.
-- The setup page listens on the configured listen address — by default
-  `0.0.0.0:8082`, every interface — while the URL it prints is `127.0.0.1`, and
-  the page has no TLS. On a remote host, restrict the port with a firewall or
-  reach the page through an SSH tunnel rather than exposing it.
+- The setup page accepts connections from the container's loopback only, so the
+  `127.0.0.1` URL `docker logs <name>` prints is the one to use: from the host,
+  forward the published port over SSH, or start the container once with
+  `-e NANOFILE_SETUP_REMOTE=1` to allow remote setup during the 30-minute window.
+  The page has no TLS, so do not expose it to an untrusted network.
 - The image has no `HOME` and its working directory is `/`, which uid 1000 cannot
   write, so the setup has nowhere to write `~/.nanofile/config.toml`. Give it a
   writable home and working directory, for example `-e HOME=/data -w /data`; the
