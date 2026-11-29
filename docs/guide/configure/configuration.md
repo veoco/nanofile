@@ -69,6 +69,7 @@ quietly served a different database on a different port.
 | `storage.block_dir`, `storage.temp_dir`, `storage.thumbnail_dir`, `storage.avatar_dir`, `index.index_dir` | State directories. Relative paths resolve against the binary's directory; absolute paths place state elsewhere. Compatibility exception: if a relative path in this group already exists under the current working directory, the whole relative group is kept as configured, so an older deployment keeps its data where it is. |
 | `storage.block_encryption_mode` | `off`, `on` or `lazy`. File-only. Turning it on converts the existing blocks once; `on` without the completion marker starts in that conversion window and finishes it in the background. See [At-rest block encryption](/guide/admin/security#at-rest-block-encryption). |
 | `storage.block_flush` | `os` (the default) leaves flushing to the OS, as Seafile does. `always` fsyncs every block, so each upload waits for a device-level flush and concurrent clients can stall for minutes. File-only. |
+| `server.cors_allowed_origins` | Origins allowed to call the REST API from a browser, for example a separate documentation site that embeds the [interactive reference](/reference/api/interactive). When empty, only the origin of `server.site_url` is allowed. Each entry must be `scheme://host[:port]`. |
 
 Storage caps: open resumable uploads may declare 32 GiB in total and one archive
 may build 8 GiB by default. Setting either limit to `0` on the Storage page (or in

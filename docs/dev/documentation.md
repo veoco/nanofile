@@ -131,13 +131,34 @@ same change.
 - [ ] `npm run --prefix docs check` and `npm run --prefix docs build` pass.
 - [ ] The page is in the sidebar; a key page is also linked from the guide index.
 
+## API specification
+
+The interactive reference renders `docs/public/openapi.json` (English) and
+`docs/public/openapi.zh.json` (Chinese). Both are generated from the reference
+pages; do not edit them by hand.
+
+- `npm run --prefix docs openapi` rebuilds both files after a page,
+  route-table or overlay change.
+- `docs/scripts/openapi/lib.mjs` parses the `##`/`###` sections and their
+  endpoint markers; `docs/scripts/openapi/overlay.mjs` holds the few summaries a
+  heading cannot provide (a section that documents two operations).
+- The operation set is pinned twice: `npm run --prefix docs check` compares the
+  committed files with a fresh generation, and
+  `server/tests/openapi_spec_test.rs` compares the document with
+  `capability::route_inventory()`. A new endpoint needs the capability table, the
+  reference page and a regenerated document in the same change.
+- `docs/reference/api/interactive.md` and its Chinese mirror only load the
+  document and configure the Playground; they hold no endpoint list.
+
 ## Commands
 
 ```bash
 npm ci --prefix docs
+npm run --prefix docs openapi
 npm run --prefix docs check
 npm run --prefix docs build
 cargo test -p server --test api docs_api_reference
+cargo test -p server --test api openapi_spec
 ```
 
 The checker walks `docs/guide`, `docs/reference` and `docs/dev`; it compares the

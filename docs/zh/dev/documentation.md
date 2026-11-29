@@ -113,13 +113,30 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 - [ ] `npm run --prefix docs check` 与 `npm run --prefix docs build` 通过。
 - [ ] 页面在 sidebar 中；关键页面还会从指南索引链接过去。
 
+## API 规范
+
+交互式参考渲染 `docs/public/openapi.json`（英文）与
+`docs/public/openapi.zh.json`（中文）。两份文件都由参考页生成，不要手工修改。
+
+- 改过页面、路由表或 overlay 之后运行 `npm run --prefix docs openapi` 重新生成。
+- `docs/scripts/openapi/lib.mjs` 解析 `##`/`###` 小节与端点 marker；
+  `docs/scripts/openapi/overlay.mjs` 存放标题给不出的少数摘要（一个小节记录两个接口的情况）。
+- operation 集合由两道守卫锁定：`npm run --prefix docs check` 把已提交文件与重新生成的
+  结果逐字节比较，`server/tests/openapi_spec_test.rs` 把文档与
+  `capability::route_inventory()` 比较。新增接口时，能力表、参考页与重新生成的
+  文档必须在同一个改动里。
+- `docs/reference/api/interactive.md` 与它的中文镜像只负责加载文档并配置
+  Playground，不保存接口清单。
+
 ## 命令
 
 ```bash
 npm ci --prefix docs
+npm run --prefix docs openapi
 npm run --prefix docs check
 npm run --prefix docs build
 cargo test -p server --test api docs_api_reference
+cargo test -p server --test api openapi_spec
 ```
 
 checker 会遍历 `docs/guide`、`docs/reference` 与 `docs/dev`，比较中英页面集合、所有内部链接与锚点、sidebar 覆盖，并且在指南上比较标题层级与 `description` frontmatter；缺少 `description` 只是 warning，不是 error。checker 还会校验 compatibility 页的 Summary 计数与它的操作行是否一致。
