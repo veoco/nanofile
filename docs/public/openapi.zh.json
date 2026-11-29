@@ -12490,7 +12490,7 @@
     "/api2/repo-tokens/": {
       "get": {
         "summary": "签发同步令牌",
-        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。账号令牌与 seahub 一样按读权限签发；API 密钥还要求该资料库不是只读绑定（`r`），否则会被省略。\n\n映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。\n\n**Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。",
+        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。账号令牌与 seahub 一样按读权限签发；令牌本身不携带权限，`/seafhttp` 的写请求仍按调用者当前成员权限判断。API 密钥还要求该资料库不是只读绑定（`r`），因为令牌不携带密钥上限；这类库会被省略。\n\n映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。\n\n**Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。",
         "operationId": "get-api2-repo-tokens",
         "tags": [
           "资料库"
@@ -14185,7 +14185,7 @@
     "/api2/repos/{repo_id}/download-info/": {
       "get": {
         "summary": "下载信息",
-        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌是写级凭据，只读密钥应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。",
+        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌本身不携带权限，同步写请求按调用者当前成员权限判断。只读密钥无法为该绑定签发令牌，应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。",
         "operationId": "get-api2-repos-repo-id-download-info",
         "tags": [
           "资料库"

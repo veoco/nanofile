@@ -280,8 +280,11 @@ library id.
 
 Returns one repository sync token per requested library the caller can read.
 Tokens the caller cannot mint are omitted rather than failing the batch. Account
-tokens follow seahub's read-permission rule; an API key additionally requires the
-library not to be a read-only (`r`) binding, so such a library is omitted.
+tokens follow seahub's read-permission rule when the token is minted; the token
+itself carries no permission, and every `/seafhttp` write is checked against the
+caller's current membership. An API key additionally requires the library not to
+be a read-only (`r`) binding, because its ceiling is not carried by the token;
+such a library is omitted.
 
 **Response `200`**
 
@@ -326,9 +329,10 @@ fresh sync token.
 
 For an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`
 appear as applicable. Requires read permission and the `sync.token` capability;
-an API key also needs the library not to be a read-only binding. The token is a
-write-level credential, so a read-only key should present the key itself as
-`Seafile-Repo-Token` for the sync protocol.
+an API key also needs the library not to be a read-only binding. The token
+carries no permission: sync writes are checked against the caller's current
+membership. A read-only key cannot mint one for that binding, so it should
+present the key itself as `Seafile-Repo-Token` for the sync protocol.
 
 ## Upload link {#get-api2-repos-repo-id-upload-link}
 

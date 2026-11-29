@@ -175,11 +175,13 @@ A library sync token is bound to one library and accepted only by `/seafhttp/`.
 The official clients obtain it from the library's download-info operation; an API
 key carrying `sync.read`/`sync.write` can call the sync protocol instead, within
 the same library scope. Account tokens follow seahub's read-permission rule for
-token issuance; an API key bound read-only (`r`) does not receive a token from
-repo-tokens or download-info, because the token itself is a write-level
-credential. It can present the key itself as `Seafile-Repo-Token` for read-only
-sync. Clients that need long-lived sync access without an account password should
-use a key rather than mint a per-library token.
+token issuance; the token itself carries no permission, and `/seafhttp` writes
+are checked against the caller's current membership. An API key bound read-only
+(`r`) does not receive a token from repo-tokens or download-info, because the
+key's ceiling is not carried by the token. It can present the key itself as
+`Seafile-Repo-Token` for read-only sync. Clients that need long-lived sync access
+without an account password should use a key rather than mint a per-library
+token.
 
 ## Where the operations are
 

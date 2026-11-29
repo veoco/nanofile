@@ -98,7 +98,7 @@ API 密钥是 Nanofile 自己的凭据，供脚本与第三方工具使用：一
 
 ## 同步令牌
 
-资料库同步令牌绑定一个资料库，只被 `/seafhttp/` 接受。官方客户端从资料库的 download-info 接口取得它；带 `sync.read`/`sync.write` 的 API 密钥也可以在同一库范围内调用同步协议。账号令牌与 seahub 一样按读权限签发令牌；只读绑定（`r`）的 API 密钥不会从 repo-tokens 或 download-info 取得令牌，因为令牌本身是写级凭据——它可以直接把密钥作为 `Seafile-Repo-Token` 做只读同步。需要长期同步访问而又不想持有账号密码的客户端，应该用密钥，而不是为每个库签发令牌。
+资料库同步令牌绑定一个资料库，只被 `/seafhttp/` 接受。官方客户端从资料库的 download-info 接口取得它；带 `sync.read`/`sync.write` 的 API 密钥也可以在同一库范围内调用同步协议。账号令牌与 seahub 一样按读权限签发；令牌本身不携带权限，`/seafhttp` 的写请求仍按调用者当前成员权限判断。只读绑定（`r`）的 API 密钥不会从 repo-tokens 或 download-info 取得令牌，因为令牌不携带密钥上限；它可以直接把密钥作为 `Seafile-Repo-Token` 做只读同步。需要长期同步访问而又不想持有账号密码的客户端，应该用密钥，而不是为每个库签发令牌。
 
 ## 接口在哪里
 
