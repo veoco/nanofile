@@ -1004,12 +1004,16 @@ fn build_row(
             .unwrap_or_else(|| stored_value.clone())
     };
 
-    // The config file's value matters only when a saved value supersedes it.
-    let saved_supersedes = matches!(
-        origin,
-        Some(Origin::Database { .. }) | Some(Origin::Environment { .. })
-    ) && (def.get)(service.base())
-        != (def.get)(&infra::config::Config::default())
+    // The config file's value matters only when a saved value supersedes it — and
+    // only for non-secret rows: a secret's file value is still a secret, and
+    // rendering it would put plaintext into the admin page's DOM (the row already
+    // says "set in config.toml" through its origin/secret state).
+    let saved_supersedes = !is_secret
+        && matches!(
+            origin,
+            Some(Origin::Database { .. }) | Some(Origin::Environment { .. })
+        )
+        && (def.get)(service.base()) != (def.get)(&infra::config::Config::default())
         && (def.get)(service.base()) != stored_value;
     let config_value = saved_supersedes.then(|| (def.get)(service.base()));
 

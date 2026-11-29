@@ -140,6 +140,94 @@ async fn test_unauthenticated_access_redirects_to_login() {
     );
 }
 
+/// A session split across several `Cookie` headers is still the session
+/// authentication uses, so logout must find it too: clearing the browser cookie
+/// while leaving the server-side token alive made logout a no-op for a stolen
+/// session for up to its full TTL.
+#[tokio::test]
+async fn test_logout_revokes_a_session_in_a_second_cookie_header() {
+    let fixture = TestFixture::new().await;
+
+    let resp = no_redirect_client()
+        .post(format!("{}/accounts/login/", fixture.server.base_url))
+        .form(&[("email", "test@example.com"), ("password", "password")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302, "login should succeed");
+    let session_pair = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|cookie| cookie.split(';').next())
+        .find(|pair| pair.starts_with("seahub-session="))
+        .expect("login sets a session cookie")
+        .to_string();
+    let token = session_pair
+        .trim_start_matches("seahub-session=")
+        .to_string();
+
+    let logout = no_redirect_client()
+        .get(format!("{}/accounts/logout/", fixture.server.base_url))
+        .header("Cookie", "sfcsrftoken=x")
+        .header("Cookie", &session_pair)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(logout.status(), 302, "logout should redirect");
+
+    // The token from the second header must be dead server-side, not just absent
+    // from the browser.
+    let probe = no_redirect_client()
+        .get(format!("{}/libraries/", fixture.server.base_url))
+        .header("Cookie", format!("seahub-session={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        probe.status() == 302 || probe.status() == 303,
+        "a logged-out session must redirect to the login page, got {}",
+        probe.status()
+    );
+}
+
+/// Per-user API JSON must not be storable by a shared cache: a reverse proxy that
+/// caches `/api/` would otherwise replay one user's library list to another user
+/// (cookie-authenticated requests are not covered by the RFC's Authorization rule).
+#[tokio::test]
+async fn authenticated_api_json_is_not_cacheable() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    let resp = client
+        .get(format!("{}/api2/repos/", fixture.server.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("private, no-store"),
+        "an authenticated JSON answer must not be cached by a shared proxy"
+    );
+
+    // A public JSON endpoint without credentials keeps no such header: the page is
+    // the same for every caller and caching it is harmless.
+    let anon = no_redirect_client()
+        .get(format!("{}/api2/server-info/", fixture.server.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon.status(), 200);
+    assert!(
+        anon.headers().get("cache-control").is_none(),
+        "a public JSON answer must not be marked private"
+    );
+}
+
 #[tokio::test]
 async fn test_logout_clears_session() {
     let fixture = TestFixture::new().await;

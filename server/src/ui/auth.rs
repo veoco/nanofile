@@ -666,16 +666,8 @@ pub async fn two_factor_auth(
     // so the reason goes back to the sign-in form rather than a generic error page.
     let secure_cookies = state.config().server.secure_cookies();
 
-    let pending_token = headers
-        .get("Cookie")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|cookie_str| {
-            cookie_str
-                .split(';')
-                .map(|s| s.trim())
-                .find(|s| s.starts_with("seahub-session-pending="))
-                .and_then(|s| s.strip_prefix("seahub-session-pending="))
-        });
+    let pending_token =
+        crate::middleware::cookies::cookie_value(&headers, "seahub-session-pending");
     let Some(pending_token) = pending_token else {
         return back_to_login(&next, Some("auth.session_expired"), secure_cookies);
     };
@@ -683,7 +675,7 @@ pub async fn two_factor_auth(
     let outcome = state
         .login_service()
         .complete_web_two_factor(
-            pending_token,
+            &pending_token,
             &form.code,
             &client_ip,
             user_agent::from_headers(&headers),
@@ -778,14 +770,12 @@ pub async fn logout(
         return Ok(resp);
     }
 
-    if let Some(cookie_str) = headers.get("Cookie").and_then(|v| v.to_str().ok())
-        && let Some(token) = cookie_str
-            .split(';')
-            .map(|s| s.trim())
-            .find(|s| s.starts_with("seahub-session="))
-            .and_then(|s| s.strip_prefix("seahub-session="))
-    {
-        let _ = state.repos.api_token.delete_by_token(token).await;
+    // The session must be the one authentication would have used: the shared
+    // parser accepts several `Cookie` headers and quoted values, and a hand-rolled
+    // scan of one header could clear the browser's cookie while leaving the
+    // server-side token alive for its full lifetime.
+    if let Some(token) = crate::middleware::auth::session_cookie_value(&headers) {
+        let _ = state.repos.api_token.delete_by_token(&token).await;
     }
 
     let secure_cookies = state.config().server.secure_cookies();

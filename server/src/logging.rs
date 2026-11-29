@@ -360,14 +360,7 @@ impl RotatingLog {
         }
         // The file itself is owner-only regardless, so the log never depends on
         // the process umask or on the directory's mode.
-        let mut opts = OpenOptions::new();
-        opts.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(path)?;
+        let file = open_owner_only(path, false)?;
         let written = file.metadata().map(|m| m.len()).unwrap_or(0);
         Ok(Self {
             path: path.to_path_buf(),
@@ -415,12 +408,7 @@ impl RotatingLog {
         *slot = None;
         if self.max_backups == 0 {
             // No backups kept: start over in place.
-            if let Ok(f) = OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .write(true)
-                .open(&self.path)
-            {
+            if let Ok(f) = open_owner_only(&self.path, true) {
                 *slot = Some((f, 0));
             }
             return;
@@ -434,14 +422,41 @@ impl RotatingLog {
     }
 
     fn reopen(&self, slot: &mut Option<(File, u64)>) -> io::Result<()> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        // Owner-only on every (re)create, not only the first: a rotated file is a
+        // new file whose mode otherwise comes from the process umask, and an older
+        // release's file may still be readable by other local users.
+        let file = open_owner_only(&self.path, false)?;
         let written = file.metadata().map(|m| m.len()).unwrap_or(0);
         *slot = Some((file, written));
         Ok(())
     }
+}
+
+/// Open the log file owner-only, tightening an existing file's mode on Unix.
+///
+/// `truncate` is for the "no backups" rotation, which starts the file over; every
+/// other open appends. The mode is set at creation *and* re-applied afterwards so a
+/// file created by an older release cannot stay group/world-readable.
+fn open_owner_only(path: &Path, truncate: bool) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
 }
 
 fn backup_path(base: &Path, n: u32) -> PathBuf {
@@ -521,6 +536,29 @@ mod tests {
             vec![b'a'; 60]
         );
         assert_eq!(std::fs::read(&path).unwrap(), vec![b'b'; 60]);
+    }
+
+    /// A rotated file is a *new* file: without an explicit mode it inherits the
+    /// process umask (often 0644), so the first rotation of a run would drop the
+    /// owner-only guarantee the log claims.
+    #[cfg(unix)]
+    #[test]
+    fn a_rotated_log_stays_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = tmp_log(&dir, "nanofile.log");
+        // Simulate a file written by an older release (group/world readable).
+        std::fs::write(&path, vec![b'x'; 60]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let log = RotatingLog::open(&path, 100, 1).unwrap();
+        log.write_chunk(&[b'a'; 60]); // over the cap: rotate, then write
+
+        for file in [path.clone(), backup_path(&path, 1)] {
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{} is not owner-only", file.display());
+        }
     }
 
     #[test]

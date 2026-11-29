@@ -26,8 +26,15 @@ impl LoginKeys {
         Self {
             client_ip: client_ip.to_string(),
             username: username.to_string(),
-            ip_key: format!("login:ip:{client_ip}"),
-            pair_key: format!("login:pair:{client_ip}:{username}"),
+            // Length-prefixed: an IPv6 address contains `:`, so the old
+            // `ip:username` concatenation could be made ambiguous (`a:b` + `c`
+            // versus `a` + `b:c`), letting one key collide with another's budget.
+            ip_key: format!("login:ip:{}:{client_ip}", client_ip.len()),
+            pair_key: format!(
+                "login:pair:{}:{client_ip}:{}:{username}",
+                client_ip.len(),
+                username.len()
+            ),
         }
     }
 }
@@ -496,6 +503,28 @@ mod tests {
         assert!(!limiter.is_locked("key-a"));
         limiter.record_failures(&["key-a", "key-b"]);
         assert!(limiter.is_any_locked(&["key-a"]));
+    }
+
+    /// An IPv6 address contains `:`, so a plain `ip:username` concatenation could be
+    /// made ambiguous: `("a:b", "c")` and `("a", "b:c")` used to name the same key.
+    /// Length prefixes make the key unambiguous, so one pair cannot spend another's
+    /// failure budget (which would be an account lockout primitive).
+    #[test]
+    fn pair_keys_cannot_collide_on_colons() {
+        let limiter = LoginRateLimiter::new(3, 60, 0);
+        let attacker = LoginKeys::new("a:b", "c");
+        let victim = LoginKeys::new("a", "b:c");
+        assert_ne!(attacker.pair_key, victim.pair_key);
+        assert_ne!(attacker.ip_key, victim.ip_key);
+
+        limiter.record_login_failure(&attacker);
+        limiter.record_login_failure(&attacker);
+        limiter.record_login_failure(&attacker);
+        assert!(limiter.is_login_blocked(&attacker));
+        assert!(
+            !limiter.is_login_blocked(&victim),
+            "one pair must not lock another out through a colliding key"
+        );
     }
 
     #[test]

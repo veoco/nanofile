@@ -42,13 +42,67 @@ pub async fn security_headers(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    // Captured before the request is moved into the handler: the response alone
+    // cannot tell an authenticated API call from a public one.
+    let is_api_path = {
+        let path = req.uri().path();
+        path == "/api"
+            || path.starts_with("/api/")
+            || path.starts_with("/api2/")
+            || path.starts_with("/api/v2.1/")
+    };
+    let had_credentials = req
+        .headers()
+        .contains_key(axum::http::header::AUTHORIZATION)
+        || cookies::cookie_value(req.headers(), "seahub-session").is_some();
+
     let mut response = next.run(req).await;
     apply_security_headers(
         response.headers_mut(),
         state.config().server.secure_cookies(),
         state.config().server.hsts_include_subdomains,
     );
+    if is_api_path && had_credentials {
+        apply_authenticated_api_cache_headers(response.headers_mut());
+    }
     response
+}
+
+/// Keep an authenticated API response out of any shared cache.
+///
+/// Only `text/html` used to be marked `no-store`; JSON bodies (library lists,
+/// search results, the credential inventory) carry per-user data and had no cache
+/// directive at all. A reverse proxy configured to cache `/api/` may store a
+/// response to a cookie-authenticated request and replay it to another user, so
+/// the per-user answer is marked private and unstoreable.
+fn apply_authenticated_api_cache_headers(headers: &mut axum::http::HeaderMap) {
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+        });
+    if !is_json {
+        return;
+    }
+    // A handler that already chose a cache policy knows more than this blanket
+    // rule (the one-time API-key plaintext answer sets `no-store` itself); never
+    // overwrite it, only fill the gap.
+    if !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+    }
+    if !headers.contains_key(header::VARY) {
+        headers.insert(
+            header::VARY,
+            HeaderValue::from_static("Cookie, Authorization"),
+        );
+    }
 }
 
 /// Insert the baseline security headers.
