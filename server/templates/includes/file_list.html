@@ -162,7 +162,7 @@
                 {{ icons::icon_star("w-3 h-3", filled=entry.starred) }}
             </button>
             <a href="/libraries/{{ repo_id }}/files/{{ entry.relative_path|urlencode }}"
-               class="base hover:underline">{{ entry.name_base }}</a>
+               class="base hover:underline">{{ entry.name_base|display_name }}</a>
             {% if !entry.ext_display.is_empty() %}<span class="ext">{{ entry.ext_display }}</span>{% endif %}
             {% if !entry.tags.is_empty() %}
             <span class="flex items-center gap-1 min-w-0">
@@ -233,7 +233,7 @@
             <img src="{{ thumb_url }}" alt="" loading="lazy" data-thumb>
             {# Revealed by right-panel.js `thumbFailed` when the thumbnail 404s
                (no ffmpeg, or audio without cover art). #}
-            <span class="nf-thb-fallback js-thb-fallback hidden mono" title="{{ entry.name }}">{{ entry.extension.as_deref().unwrap_or("?")|truncate(4) }}</span>
+            <span class="nf-thb-fallback js-thb-fallback hidden mono" title="{{ entry.name|display_name }}">{{ entry.extension.as_deref().unwrap_or("?")|truncate(4) }}</span>
             {% endif %}
             {% if entry.is_video %}
             <span class="nf-play">{{ icons::icon_play("w-3.5 h-3.5") }}</span>
@@ -248,7 +248,7 @@
             {% include "includes/entry_tools.html" %}
         </div>
         <a href="/libraries/{{ repo_id }}/files/{{ entry.relative_path|urlencode }}" class="nf-tile-name">
-            <span class="base">{{ entry.name_base }}</span>{% if !entry.ext_display.is_empty() %}<span class="ext">{{ entry.ext_display }}</span>{% endif %}
+            <span class="base">{{ entry.name_base|display_name }}</span>{% if !entry.ext_display.is_empty() %}<span class="ext">{{ entry.ext_display }}</span>{% endif %}
         </a>
         {% if !entry.preview_tags.is_empty() %}
         <div class="nf-tile-tags">
@@ -322,7 +322,7 @@
                 <div class="nf-gal-media{% if entry.is_video %} is-video{% endif %}">
                     {% if let Some(thumb_url) = entry.image_thumbnail_url_large %}
                     <img src="{{ thumb_url }}" alt="" loading="lazy" data-thumb>
-                    <span class="nf-thb-fallback js-thb-fallback hidden mono" title="{{ entry.name }}">{{ entry.extension.as_deref().unwrap_or("?")|truncate(4) }}</span>
+                    <span class="nf-thb-fallback js-thb-fallback hidden mono" title="{{ entry.name|display_name }}">{{ entry.extension.as_deref().unwrap_or("?")|truncate(4) }}</span>
                     {% endif %}
                     {% if entry.is_video %}
                     <span class="nf-play">{{ icons::icon_play("w-4 h-4") }}</span>
@@ -333,7 +333,7 @@
                    contrast gamble, and a hover-only caption is unreachable on
                    touch and awkward by keyboard. #}
                 <a href="/libraries/{{ repo_id }}/files/{{ entry.relative_path|urlencode }}" class="nf-gal-cap">
-                    <span class="base">{{ entry.name_base }}</span><span class="ext">{{ entry.ext_display }}</span>
+                    <span class="base">{{ entry.name_base|display_name }}</span><span class="ext">{{ entry.ext_display }}</span>
                 </a>
                 {% if !entry.preview_tags.is_empty() %}
                 <div class="nf-gal-tags">

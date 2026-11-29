@@ -72,7 +72,7 @@
         </span>
         <div class="nf-prow-main">
             <div class="nf-prow-name">
-                <a href="{{ s.link_url }}" target="_blank" rel="noopener" title="{{ s.path }}">{{ s.name }}</a>
+                <a href="{{ s.link_url }}" target="_blank" rel="noopener" title="{{ s.path }}">{{ s.name|display_name }}</a>
                 {% if s.has_password %}
                 <span class="badge badge-gray shrink-0" title="{{ t.tr("common.password") }}">
                     {{ icons::icon_lock("w-3 h-3") }}
@@ -130,7 +130,7 @@
         <span class="nf-prow-ic">{{ icons::icon_folder("w-[15px] h-[15px]") }}</span>
         <div class="nf-prow-main">
             <div class="nf-prow-name">
-                <a href="{{ u.link_url }}" target="_blank" rel="noopener" title="{{ u.path }}">{{ u.name }}</a>
+                <a href="{{ u.link_url }}" target="_blank" rel="noopener" title="{{ u.path }}">{{ u.name|display_name }}</a>
                 {% if u.has_password %}
                 <span class="badge badge-gray shrink-0" title="{{ t.tr("common.password") }}">
                     {{ icons::icon_lock("w-3 h-3") }}

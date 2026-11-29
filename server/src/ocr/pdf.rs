@@ -24,6 +24,14 @@ use crate::indexer::extract::{MAX_INDEXED_CONTENT_BYTES, guard, reason};
 /// already read reach the parent instead of dying with a killed child.
 pub const PDF_OCR_SOFT_DEADLINE: Duration = Duration::from_secs(150);
 
+/// Most pixels one rendered page may produce.
+///
+/// The sandbox bounds the child, but a page whose dimensions are both below
+/// `u16::MAX` (the per-dimension check) can still ask for ~17 GB with a scale of
+/// 0.05. A cap on the product keeps an absurd page a skipped page instead of an
+/// allocation that only the child's memory limit answers.
+const MAX_PAGE_PIXELS: f32 = 64_000_000.0;
+
 /// Why a PDF request produced no page text.
 #[derive(Debug)]
 pub enum PdfRefusal {
@@ -162,6 +170,7 @@ fn render_page<'a>(
         || scaled_height < 1.0
         || scaled_width > f32::from(u16::MAX)
         || scaled_height > f32::from(u16::MAX)
+        || scaled_width * scaled_height > MAX_PAGE_PIXELS
     {
         return PageOutcome::RenderFailed;
     }

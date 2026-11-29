@@ -23,6 +23,16 @@ pub fn js_json(value: &dyn Display, _: &dyn askama::Values) -> askama::Result<St
     Ok(js_json_escape(&value.to_string()))
 }
 
+/// Askama filter — render a user-chosen name with bidi controls made visible.
+///
+/// A stored name keeps its characters (sync and API compatibility); only the HTML
+/// text it is rendered into is neutralised, so `invoice\u{202E}fdp.exe` shows as
+/// `invoice\u{202E}fdp.exe` instead of `invoiceexe.pdf`.
+#[askama::filter_fn]
+pub fn display_name(value: &dyn Display, _: &dyn askama::Values) -> askama::Result<String> {
+    Ok(base::sanitize::display_name(&value.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,5 +55,15 @@ mod tests {
     #[test]
     fn plain_string_roundtrips() {
         assert_eq!(js_json_escape("plain"), "\"plain\"");
+    }
+
+    /// The template filter neutralises bidi controls but keeps ordinary names.
+    #[test]
+    fn display_name_filter_shows_bidi_controls() {
+        assert_eq!(
+            base::sanitize::display_name("invoice\u{202E}fdp.exe"),
+            "invoice\\u{202E}fdp.exe"
+        );
+        assert_eq!(base::sanitize::display_name("normal.txt"), "normal.txt");
     }
 }

@@ -258,6 +258,27 @@ async fn test_block_download_self_contained_legacy_path() {
         "the pre-move block URL must keep serving its block"
     );
     assert_eq!(resp.bytes().await.unwrap().as_ref(), data);
+
+    // The token is bound to `file_id`; this legacy spelling must not let it serve
+    // another file's block (the same library, so no cross-permission issue, but the
+    // token's scope is one file).
+    let other_id = {
+        let other = b"another file entirely";
+        upload(&f, "/", "other-block.bin", other).await;
+        file_detail_id(&f, "/other-block.bin").await
+    };
+    let resp = f
+        .client
+        .get(
+            &format!("/api/transfers/blks/{token}/{other_id}/{block_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        404,
+        "a block token minted for one file must not serve another file's block"
+    );
 }
 
 /// The token URL supports resumable ranges and reports an unsatisfiable range.

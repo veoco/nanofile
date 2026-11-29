@@ -1,4 +1,5 @@
 //! Web UI file activities page.
+use crate::filters;
 use askama::Template;
 use axum::{extract::State, response::Html};
 use std::collections::HashMap;

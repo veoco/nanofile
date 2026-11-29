@@ -78,7 +78,7 @@
         <a href="/d/{{ token }}/?p={{ entry.full_path|urlencode }}" class="nf-prow">
             <div class="nf-prow-ic">{{ icons::icon_folder("w-3.5 h-3.5") }}</div>
             <div class="nf-prow-main">
-                <div class="nf-prow-name"><span class="base">{{ entry.name }}</span></div>
+                <div class="nf-prow-name"><span class="base">{{ entry.name|display_name }}</span></div>
             </div>
             {{ icons::icon_arrow_right("shrink-0 w-4 h-4 text-ink-3") }}
         </a>
@@ -86,7 +86,7 @@
         <a href="/d/{{ token }}/files{{ entry.full_path|urlencode }}?dl=1" class="nf-prow">
             <div class="nf-prow-ic">{{ entry.ext|truncate(4) }}</div>
             <div class="nf-prow-main">
-                <div class="nf-prow-name"><span class="base">{{ entry.name }}</span></div>
+                <div class="nf-prow-name"><span class="base">{{ entry.name|display_name }}</span></div>
             </div>
             {# Not `.nf-prow-meta`: that column is hidden below 640px for the
                in-app list, but on a share page the size is how a visitor picks

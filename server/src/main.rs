@@ -1180,6 +1180,35 @@ async fn run_server(
         }
     }
 
+    // The same sweep for the other request-private scratch directories: OCR stills,
+    // face-scan copies and (when the session upload form is used) staged upload
+    // bodies. Their files are request-scoped, so anything present now is debris.
+    for (name, removed) in [
+        (
+            "ocr",
+            server::service::fs::scratch::purge_stale_files(&config.storage.temp_dir.join("ocr"))
+                .await,
+        ),
+        (
+            "face_scans",
+            server::service::fs::scratch::purge_stale_files(
+                &config.storage.temp_dir.join("face_scans"),
+            )
+            .await,
+        ),
+        (
+            "staging",
+            server::service::fs::scratch::purge_stale_files(
+                &config.storage.temp_dir.join("staging"),
+            )
+            .await,
+        ),
+    ] {
+        if removed > 0 {
+            tracing::info!("removed {} leftover {} scratch files", removed, name);
+        }
+    }
+
     let temp_file_manager = server::service::upload::temp_file::TempFileManager::new(
         config.storage.temp_dir.clone(),
         config.storage.max_temp_uploads,

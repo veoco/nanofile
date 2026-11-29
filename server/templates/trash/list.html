@@ -100,7 +100,7 @@
             {% endif %}
         </span>
         <div class="nf-prow-main">
-            <div class="nf-prow-name"><span class="base">{{ item.obj_name }}</span></div>
+            <div class="nf-prow-name"><span class="base">{{ item.obj_name|display_name }}</span></div>
             <div class="nf-prow-sub">
                 {# `/` adds nothing next to the library name, which follows it. #}
                 {% if item.parent_dir != "/" && !item.parent_dir.is_empty() %}
@@ -120,12 +120,12 @@
         </div>
         <div class="nf-prow-act">
             <form action="/trash/restore/" method="POST" class="js-restore-form"
-                  data-obj-name="{{ item.obj_name }}"
+                  data-obj-name="{{ item.obj_name|display_name }}"
                   data-repo-name="{{ item.repo_name }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="repo_id" value="{{ item.repo_id }}">
                 <input type="hidden" name="commit_id" value="{{ item.commit_id }}">
-                <input type="hidden" name="path" value="{{ item.parent_dir }}/{{ item.obj_name }}">
+                <input type="hidden" name="path" value="{{ item.parent_dir }}/{{ item.obj_name|display_name }}">
                 <button type="submit" class="btn btn-line btn-sm">{{ t.tr("trash.restore") }}</button>
             </form>
         </div>

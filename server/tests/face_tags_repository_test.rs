@@ -92,6 +92,53 @@ async fn delete_removes_the_exact_path_and_descendants_not_a_sibling() {
     let _ = db.close().await;
 }
 
+/// Paths are user content: they may contain quotes or LIKE wildcards. The prefix
+/// operations must treat them as data (the statements use bound parameters), not
+/// as SQL syntax.
+#[tokio::test]
+async fn quotes_and_wildcards_in_paths_are_data_not_sql() {
+    let db = database().await;
+    let repo = DbFaceTagRepository::new(Arc::new(db.clone()));
+    for path in ["/it's", "/it's/a%", "/it's/a_", "/it'sx", "/other"] {
+        repo.upsert_scan("repo-1", &scan(path)).await.expect("scan");
+    }
+
+    repo.update_paths_for_rename("/it's", "/renamed%_", "repo-1")
+        .await
+        .expect("rename with quotes and wildcards");
+    let mut paths: Vec<String> = infra::entity::face_tag_scan::Entity::find()
+        .all(&db)
+        .await
+        .expect("paths")
+        .into_iter()
+        .map(|row| row.file_path)
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        vec![
+            "/it'sx",
+            "/other",
+            "/renamed%_",
+            "/renamed%_/a%",
+            "/renamed%_/a_"
+        ]
+    );
+
+    repo.delete_by_path_prefix("repo-1", "/renamed%_")
+        .await
+        .expect("delete with quotes and wildcards");
+    let paths: Vec<String> = infra::entity::face_tag_scan::Entity::find()
+        .all(&db)
+        .await
+        .expect("paths")
+        .into_iter()
+        .map(|row| row.file_path)
+        .collect();
+    assert_eq!(paths, vec!["/it'sx", "/other"]);
+    let _ = db.close().await;
+}
+
 #[tokio::test]
 async fn exclusions_are_idempotent_and_clearable() {
     let db = database().await;

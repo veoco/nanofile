@@ -7,9 +7,9 @@
     {% if loop.last %}
     {# Long segments are truncated; the title keeps the whole name readable on
        hover, which is the only copy a preview page has of it. #}
-    <span class="cur truncate max-w-[200px] sm:max-w-xs" title="{{ crumb.label }}">{{ crumb.label }}</span>
+    <span class="cur truncate max-w-[200px] sm:max-w-xs" title="{{ crumb.label|display_name }}">{{ crumb.label|display_name }}</span>
     {% else %}
-    <a href="/libraries/{{ repo_id }}/files/{{ crumb.path|urlencode }}" class="truncate max-w-[120px] sm:max-w-[200px]">{{ crumb.label }}</a>
+    <a href="/libraries/{{ repo_id }}/files/{{ crumb.path|urlencode }}" class="truncate max-w-[120px] sm:max-w-[200px]">{{ crumb.label|display_name }}</a>
     {% endif %}
     {% endfor %}
 </nav>

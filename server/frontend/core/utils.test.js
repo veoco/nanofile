@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encodeFilePath, unquote, safeColor, escapeAttr, escapeHtml, getCookie, parentDirOf } from "./utils.js";
+import { encodeFilePath, unquote, safeColor, escapeAttr, escapeHtml, getCookie, parentDirOf, neutraliseBidi } from "./utils.js";
 
 test("encodeFilePath preserves slashes and encodes each segment", () => {
   assert.equal(encodeFilePath("a/b/c"), "a/b/c");
@@ -92,4 +92,15 @@ test("parentDirOf extracts the parent directory", () => {
   assert.equal(parentDirOf("/a"), "/");
   assert.equal(parentDirOf("/"), "/");
   assert.equal(parentDirOf("a"), "/");
+});
+
+test("bidi controls are shown instead of taking effect", () => {
+  // U+202E (right-to-left override) is the classic extension-spoofing trick.
+  assert.equal(neutraliseBidi("invoice\u202Efdp.exe"), "invoice\\u{202E}fdp.exe");
+  assert.equal(neutraliseBidi("a\u2066b\u2069c"), "a\\u{2066}b\\u{2069}c");
+  // Ordinary RTL text and the zero-width joiners are untouched.
+  assert.equal(neutraliseBidi("مرحبا"), "مرحبا");
+  assert.equal(neutraliseBidi("a\u200Db"), "a\u200Db");
+  assert.equal(neutraliseBidi(null), "");
+  assert.equal(escapeAttr("x\u202Ey"), "x\\u{202E}y");
 });

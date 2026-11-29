@@ -3,6 +3,40 @@
 //! Defense in depth: tree resolution already keeps paths inside a library;
 //! these checks reject path confusion within a repo before it reaches a client.
 
+/// Characters that change text direction and can therefore disguise a file's
+/// displayed name/extension (the "RTLO" trick: `invoice\u{202E}fdp.exe` renders as
+/// `invoiceexe.pdf`).
+///
+/// Unicode bidirectional *controls* only; the marks U+200E/U+200F and the joiners
+/// U+200C/U+200D are left alone because real RTL/CJK text uses them.
+pub const BIDI_CONTROL_CHARS: &[char] = &[
+    '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}',
+    '\u{2069}',
+];
+
+/// True when `c` is a bidirectional embedding/override/isolate control.
+pub fn is_bidi_control(c: char) -> bool {
+    BIDI_CONTROL_CHARS.contains(&c)
+}
+
+/// A display-safe form of a stored name: bidi controls are shown as their code
+/// point (`\u{202E}`) instead of taking effect.
+///
+/// This is for *rendering* only. Stored names (and sync) keep the original
+/// characters, so a library created by another Seafile server keeps syncing; what
+/// changes is that the web interface cannot be used to disguise an extension.
+pub fn display_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if is_bidi_control(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Characters that confuse path, JSON or HTTP-header handling everywhere.
 ///
 /// This is the set a *stored* path must not contain: `\0`, the newlines and the
@@ -62,6 +96,12 @@ pub fn validate_filename(name: &str) -> Result<(), &'static str> {
     // may carry any control character (log/terminal/JSON confusion).
     if name.chars().any(char::is_control) {
         return Err("filename contains control characters");
+    }
+    // Bidi controls let a name display with a different extension (RTLO tricks).
+    // Only interactive creation is held to this: sync ingest accepts legacy names,
+    // and the web interface renders them with [`display_name`].
+    if name.chars().any(is_bidi_control) {
+        return Err("filename contains bidirectional formatting characters");
     }
     if name.contains('/') {
         return Err("filename must not contain path separators");
@@ -330,6 +370,34 @@ mod tests {
         // The path-confusion rules the sync ingest already enforced still apply.
         for name in ["a/b", "a\\b", "a\0b", "a\nb", "a'b", "a\"b", "a<b", "a>b"] {
             assert!(validate_legacy_filename(name).is_err(), "{name:?}");
+        }
+    }
+
+    /// A bidirectional override can disguise a name's extension
+    /// (`invoice\u{202E}fdp.exe` renders as `invoiceexe.pdf`). Interactive creation
+    /// refuses the controls; sync keeps accepting names an existing library may
+    /// contain, and the renderer shows the code point instead of the effect.
+    #[test]
+    fn test_bidi_controls_are_refused_for_new_names_and_shown_when_rendered() {
+        let disguised = "invoice\u{202E}fdp.exe";
+        assert!(validate_filename(disguised).is_err());
+        assert!(
+            validate_legacy_filename(disguised).is_ok(),
+            "a re-sent directory object must stay acceptable"
+        );
+        assert_eq!(display_name(disguised), "invoice\\u{202E}fdp.exe");
+
+        // Real RTL text and the zero-width joiners are not bidi controls.
+        for accepted in ["مرحبا.txt", "a\u{200D}b", "a\u{200C}b"] {
+            assert!(validate_filename(accepted).is_ok(), "{accepted:?}");
+        }
+        // All embedding/override/isolate controls are covered.
+        for c in [
+            '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}',
+        ] {
+            let name = format!("a{c}b");
+            assert!(validate_filename(&name).is_err(), "U+{:04X}", c as u32);
         }
     }
 

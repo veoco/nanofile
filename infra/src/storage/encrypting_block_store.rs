@@ -102,7 +102,7 @@ impl EncryptingBlockStore {
     /// legacy plaintext block, `on` treats it as an error.
     async fn read_decrypted(&self, repo_id: &str, id: &str) -> Result<Vec<u8>, io::Error> {
         let raw = self.inner.read_block(repo_id, id).await?;
-        self.decrypt_offload(raw).await
+        self.decrypt_offload(id, raw).await
     }
 
     /// Encrypt on the blocking pool: AES-GCM-SIV is CPU-bound and would stall the
@@ -115,9 +115,10 @@ impl EncryptingBlockStore {
     }
 
     /// Decrypt `raw` on the blocking thread pool, honoring `self.mode`.
-    async fn decrypt_offload(&self, raw: Vec<u8>) -> Result<Vec<u8>, io::Error> {
+    async fn decrypt_offload(&self, id: &str, raw: Vec<u8>) -> Result<Vec<u8>, io::Error> {
         let cipher = self.cipher.clone();
         let mode = self.mode;
+        let id = id.to_string();
         tokio::task::spawn_blocking(move || match mode {
             BlockEncryptionMode::Off => Ok(raw),
             BlockEncryptionMode::On => cipher.decrypt(&raw).map_err(|_| {
@@ -133,12 +134,31 @@ impl EncryptingBlockStore {
                 if !BlockCipher::looks_encrypted(&raw) {
                     return Ok(raw);
                 }
-                cipher.decrypt(&raw).map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "block at-rest decryption failed",
-                    )
-                })
+                match cipher.decrypt(&raw) {
+                    Ok(plaintext) => Ok(plaintext),
+                    Err(_) => {
+                        // A block whose header looks versioned but whose body does not
+                        // authenticate can be a pre-encryption plaintext that happens to
+                        // start with `NFE1` (the format probe cannot tell the two apart for
+                        // such content). The block id is `sha1(logical bytes)`, so only
+                        // the actual plaintext matches it; a corrupt or tampered
+                        // ciphertext cannot. This keeps the integrity guarantee while
+                        // making that plaintext readable.
+                        if sha1_hex(&raw) == id {
+                            tracing::warn!(
+                                block_id = %id,
+                                "block starts with the at-rest magic but hashes as its own \
+                                 plaintext; serving it as legacy plaintext"
+                            );
+                            Ok(raw)
+                        } else {
+                            Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "block at-rest decryption failed",
+                            ))
+                        }
+                    }
+                }
             }
         })
         .await
@@ -304,24 +324,43 @@ impl BlockStorageBackend for EncryptingBlockStore {
             .inner
             .read_block_prefix(repo_id, block_id, HEADER_LEN)
             .await?;
+        let looks_versioned = BlockCipher::looks_encrypted(&prefix);
         // A versioned block is already converted — or corrupt. Re-encrypting would launder
-        // the corruption into a "valid" block.
-        if BlockCipher::looks_encrypted(&prefix) {
-            return Ok(false);
-        }
-        // Header-less: either legacy *plaintext* or legacy *ciphertext*. Only the tag probe
-        // over the whole body can tell them apart, and it decides what to re-encrypt: a body
-        // that decrypts is ciphertext, so its plaintext gets re-encrypted (a format change,
-        // not content); anything else is plaintext and is encrypted as-is. Encrypting raw
-        // ciphertext would double-encrypt it.
+        // the corruption into a "valid" block. The exception is plaintext that merely
+        // starts with the version magic: its bytes hash to its own id, while a versioned
+        // ciphertext's id is the hash of the *plaintext* it wraps, so the check below
+        // tells them apart without weakening integrity.
         let raw = self.inner.read_block(repo_id, block_id).await?;
         let cipher = self.cipher.clone();
+        let block_id_owned = block_id.to_string();
         let ct = tokio::task::spawn_blocking(move || {
-            let plaintext = cipher.decrypt(&raw).unwrap_or(raw);
-            cipher.encrypt(&plaintext)
+            if looks_versioned {
+                // Already converted: leave it alone. If it does not authenticate but
+                // hashes to its own id, it is pre-encryption plaintext that merely
+                // starts with the version magic; encrypting it is the format change
+                // the pass exists for. Anything else is corrupt and must not be
+                // laundered into a "valid" block.
+                return match cipher.decrypt(&raw) {
+                    Ok(_) => None,
+                    Err(_) if sha1_hex(&raw) == block_id_owned => Some(cipher.encrypt(&raw)),
+                    Err(_) => None,
+                };
+            }
+            // Header-less: either legacy *plaintext* or legacy *ciphertext*. Only the
+            // tag probe over the whole body can tell them apart, and it decides what
+            // to re-encrypt: a body that decrypts is ciphertext, so its plaintext gets
+            // re-encrypted (a format change, not content); anything else is plaintext
+            // and is encrypted as-is. Encrypting raw ciphertext would double-encrypt it.
+            match cipher.decrypt(&raw) {
+                Ok(plaintext) => Some(cipher.encrypt(&plaintext)),
+                Err(_) => Some(cipher.encrypt(&raw)),
+            }
         })
         .await
         .map_err(|e| io::Error::other(e.to_string()))?;
+        let Some(ct) = ct else {
+            return Ok(false);
+        };
         self.inner
             .write_block_with_id_force(repo_id, block_id, &ct)
             .await?;
@@ -441,6 +480,49 @@ mod tests {
             raw.read_block(REPO, &id).await.unwrap().len() == data.len() + TAG_LEN + HEADER_LEN
         );
         drop((dir, raw));
+    }
+
+    /// A pre-encryption plaintext block may begin with the at-rest magic by chance.
+    /// The block id is `sha1(logical bytes)`, so a plaintext that hashes to its own
+    /// id is served as plaintext instead of being taken for corrupt ciphertext — and
+    /// the conversion pass encrypts it instead of skipping it forever.
+    #[tokio::test]
+    async fn lazy_mode_reads_plaintext_that_starts_with_the_magic() {
+        let (dir, store, raw) = temp_store(BlockEncryptionMode::Lazy);
+        let legacy: Vec<u8> = [MAGIC.as_slice(), &[0u8, 0u8], b"plain body"].concat();
+        let legacy_id = raw.write_block(REPO, &legacy).await.unwrap();
+        assert!(BlockCipher::looks_encrypted(&legacy));
+
+        assert_eq!(store.read_block(REPO, &legacy_id).await.unwrap(), legacy);
+        assert!(store.convert_legacy_block(REPO, &legacy_id).await.unwrap());
+        assert_eq!(store.read_block(REPO, &legacy_id).await.unwrap(), legacy);
+        // It is versioned ciphertext now, not the plaintext.
+        assert!(BlockCipher::looks_encrypted(
+            &raw.read_block(REPO, &legacy_id).await.unwrap()
+        ));
+        drop(dir);
+    }
+
+    /// A real versioned block whose tag no longer authenticates must stay an error:
+    /// the sha1 escape hatch only matches plaintext, never tampered ciphertext.
+    #[tokio::test]
+    async fn lazy_mode_does_not_launder_corrupt_ciphertext() {
+        let (dir, store, raw) = temp_store(BlockEncryptionMode::Lazy);
+        let data = b"authenticated block".to_vec();
+        let id = store.write_block(REPO, &data).await.unwrap();
+        let mut on_disk = raw.read_block(REPO, &id).await.unwrap();
+        let last = on_disk.len() - 1;
+        on_disk[last] ^= 0xff;
+        raw.write_block_with_id_force(REPO, &id, &on_disk)
+            .await
+            .unwrap();
+
+        assert!(store.read_block(REPO, &id).await.is_err());
+        assert!(
+            !store.convert_legacy_block(REPO, &id).await.unwrap(),
+            "a corrupt versioned block must not be re-encrypted into a valid one"
+        );
+        drop(dir);
     }
 
     #[tokio::test]

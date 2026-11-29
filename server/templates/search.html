@@ -56,7 +56,7 @@
 
             <div class="nf-prow-main">
                 <div class="nf-prow-name">
-                    <a href="{{ item.dir_url }}" data-f="name">{{ item.name }}</a>
+                    <a href="{{ item.dir_url }}" data-f="name">{{ item.name|display_name }}</a>
                 </div>
                 <div class="nf-prow-sub">
                     <span class="t" data-f="repo">{{ item.repo_name }}</span>

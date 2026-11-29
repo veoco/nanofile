@@ -1,4 +1,4 @@
-//! Persistence for automatic people tags.
+﻿//! Persistence for automatic people tags.
 //!
 //! The scan row is the "already looked at" record; the exclusion row is the
 //! user's correction. Neither stores a face crop, embedding or identity.
@@ -131,17 +131,27 @@ impl FaceTagRepository for DbFaceTagRepository {
 
     async fn delete_by_path_prefix(&self, repo_id: &str, path: &str) -> Result<(), AppError> {
         let prefix = format!("{path}/");
-        let prefix_len = prefix.chars().count();
+        let prefix_len = prefix.chars().count() as i64;
         for table in ["face_tag_scans", "face_tag_exclusions"] {
-            let statement = format!(
-                "DELETE FROM {table} WHERE repo_id = '{repo}' \
-                 AND (file_path = '{path}' OR substr(file_path, 1, {prefix_len}) = '{prefix}')",
-                repo = sql_escape(repo_id),
-                path = sql_escape(path),
-                prefix = sql_escape(&prefix),
+            // Bound parameters, not a formatted statement: a path is user content
+            // (it may contain `'`, `%` or anything else a filename can hold), and
+            // this repository is not the place to rely on escaping.
+            let sql = format!(
+                "DELETE FROM {table} WHERE repo_id = ? \
+                 AND (file_path = ? OR substr(file_path, 1, ?) = ?)"
+            );
+            let statement = sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                sql,
+                [
+                    repo_id.into(),
+                    path.into(),
+                    prefix_len.into(),
+                    prefix.clone().into(),
+                ],
             );
             self.db
-                .execute_unprepared(&statement)
+                .execute_raw(statement)
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
         }
@@ -158,25 +168,36 @@ impl FaceTagRepository for DbFaceTagRepository {
         // instead of LIKE so `%`/`_` in a file name cannot widen the match.
         let old_prefix = format!("{old_path}/");
         let new_prefix = format!("{new_path}/");
-        let prefix_len = old_prefix.chars().count();
+        let prefix_len = old_prefix.chars().count() as i64;
         let start = prefix_len + 1;
         for table in ["face_tag_scans", "face_tag_exclusions"] {
-            let statement = format!(
+            let sql = format!(
                 "UPDATE {table} SET file_path = CASE \
-                   WHEN file_path = '{old}' THEN '{new}' \
-                   WHEN substr(file_path, 1, {prefix_len}) = '{oldp}' \
-                     THEN '{newp}' || substr(file_path, {start}) \
+                   WHEN file_path = ? THEN ? \
+                   WHEN substr(file_path, 1, ?) = ? \
+                     THEN ? || substr(file_path, ?) \
                    ELSE file_path END \
-                 WHERE repo_id = '{repo}' \
-                   AND (file_path = '{old}' OR substr(file_path, 1, {prefix_len}) = '{oldp}')",
-                old = sql_escape(old_path),
-                new = sql_escape(new_path),
-                oldp = sql_escape(&old_prefix),
-                newp = sql_escape(&new_prefix),
-                repo = sql_escape(repo_id),
+                 WHERE repo_id = ? \
+                   AND (file_path = ? OR substr(file_path, 1, ?) = ?)"
+            );
+            let statement = sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Sqlite,
+                sql,
+                [
+                    old_path.into(),
+                    new_path.into(),
+                    prefix_len.into(),
+                    old_prefix.clone().into(),
+                    new_prefix.clone().into(),
+                    start.into(),
+                    repo_id.into(),
+                    old_path.into(),
+                    prefix_len.into(),
+                    old_prefix.clone().into(),
+                ],
             );
             self.db
-                .execute_unprepared(&statement)
+                .execute_raw(statement)
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
         }
@@ -261,8 +282,4 @@ impl FaceTagRepository for DbFaceTagRepository {
             .await?;
         Ok(())
     }
-}
-
-fn sql_escape(value: &str) -> String {
-    value.replace('\'', "''")
 }

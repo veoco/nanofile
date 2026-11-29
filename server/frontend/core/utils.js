@@ -4,19 +4,31 @@
 // interpolate into text nodes / innerHTML text positions — NOT attributes.
 export function escapeHtml(str) {
   var div = document.createElement("div");
-  div.appendChild(document.createTextNode(str == null ? "" : String(str)));
+  div.appendChild(document.createTextNode(neutraliseBidi(str)));
   return div.innerHTML;
 }
 
 // HTML-escape for attribute values. Also escapes single/double quotes, so it
 // is safe to interpolate into double-quoted HTML attributes.
 export function escapeAttr(str) {
-  return String(str == null ? "" : str)
+  return neutraliseBidi(str)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+// Unicode bidirectional controls (embeddings, overrides, isolates) can make
+// `invoice\u202Efdp.exe` display as `invoiceexe.pdf`. They have no place in a
+// rendered name, so show their code point instead of letting them take effect.
+// Keep this list aligned with `base/src/sanitize.rs` (BIDI_CONTROL_CHARS).
+var BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+
+export function neutraliseBidi(str) {
+  return String(str == null ? "" : str).replace(BIDI_CONTROLS, function (ch) {
+    return "\\u{" + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0") + "}";
+  });
 }
 
 export function getCookie(name) {

@@ -1451,6 +1451,10 @@ async fn stage_file_field(
     let mut file = tokio::fs::File::create(&path)
         .await
         .map_err(|e| AppError::Internal(format!("create staging file: {e}")))?;
+    // Hold the file in the same RAII guard the caller would create: an over-limit
+    // or read-error return below must delete it, or a rejected upload leaves a
+    // scratch file behind forever.
+    let mut staged = StagedUpload(Some(path.clone()));
 
     let mut size: i64 = 0;
     while let Some(chunk) = field
@@ -1470,6 +1474,9 @@ async fn stage_file_field(
     file.flush()
         .await
         .map_err(|e| AppError::Internal(format!("flush staging file: {e}")))?;
+    drop(file);
+    // Success: hand ownership to the caller, which wraps it in its own guard.
+    let path = staged.0.take().expect("guard owns the staging path");
     Ok((path, size))
 }
 

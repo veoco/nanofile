@@ -2,7 +2,7 @@
 {% import "includes/icons.html" as icons %}
 {% import "includes/time.html" as time %}
 
-{% block title %}{{ file_name }} | {{ t.tr("app.name") }}{% endblock %}
+{% block title %}{{ file_name|display_name }} | {{ t.tr("app.name") }}{% endblock %}
 
 {# One file, one action: a file-type tile, the name, what it is, and a
    full-width download. The type tile is the file list's 28px `.nf-prow-ic`
@@ -11,7 +11,7 @@
 <div class="px-5 pt-6 pb-5 text-center">
     <div class="mx-auto grid h-14 w-14 place-items-center rounded-box bg-raised text-[13px] font-semibold tracking-[0.02em] text-ink-2">{{ file_ext|truncate(4) }}</div>
 
-    <h1 class="mt-3.5 text-[18px] font-semibold tracking-tight text-ink [overflow-wrap:anywhere]">{{ file_name }}</h1>
+    <h1 class="mt-3.5 text-[18px] font-semibold tracking-tight text-ink [overflow-wrap:anywhere]">{{ file_name|display_name }}</h1>
 
     {# One "about this file" line. `created_at` is the share link's own
        timestamp, not the file's mtime, so the label says "Shared" rather than
