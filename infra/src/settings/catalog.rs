@@ -931,6 +931,26 @@ pub static CATALOG: &[SettingDef] = &[
             .unwrap_or_default(),
         |c, v| {
             c.server.encrypted_library_pwd_hash_params = opt_text(v);
+            // Saving this row may be the only place a future library learns its KDF
+            // cost, so hold it to the creation policy here too; the startup
+            // check alone would let an unsafe value be stored first.
+            if let Some(algo) = c
+                .server
+                .encrypted_library_pwd_hash_algo
+                .as_deref()
+                .map(str::trim)
+                .filter(|algo| !algo.is_empty())
+            {
+                crate::crypto::pwd_hash::validate_policy_params(
+                    algo,
+                    c.server
+                        .encrypted_library_pwd_hash_params
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|params| !params.is_empty()),
+                )
+                .map_err(|e| format!("parameters are above the server policy: {e}"))?;
+            }
             Ok(())
         }
     ),

@@ -1315,7 +1315,9 @@ async fn pwd_hash_length_and_hexness_are_enforced() {
 }
 
 /// Parameters are replayed on every later password check, so an unbounded value
-/// is a resource-exhaustion primitive rather than a configuration choice.
+/// is a resource-exhaustion primitive rather than a configuration choice. The
+/// creation policy additionally refuses values no official client sends, even when
+/// they are only "expensive" rather than absurd.
 #[tokio::test]
 async fn pwd_hash_params_must_be_within_bounds() {
     let f = TestFixture::new().await;
@@ -1323,6 +1325,13 @@ async fn pwd_hash_params_must_be_within_bounds() {
         (pwd_hash::ALGO_ARGON2ID, "2,4294967295,8"),
         (pwd_hash::ALGO_ARGON2ID, "9999999,4096,1"),
         (pwd_hash::ALGO_PBKDF2_SHA256, "999999999999"),
+        // Expensive but representable: these used to be accepted and made one
+        // password check cost tens of CPU seconds (or a gigabyte of memory).
+        (pwd_hash::ALGO_PBKDF2_SHA256, "50000000"),
+        (pwd_hash::ALGO_ARGON2ID, "2,1048576,1"),
+        // Just above the policy ceiling.
+        (pwd_hash::ALGO_PBKDF2_SHA256, "1000001"),
+        (pwd_hash::ALGO_ARGON2ID, "8,262144,1"),
     ];
     for (algo, params) in cases {
         let repo_id = uuid::Uuid::new_v4().to_string();

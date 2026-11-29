@@ -223,8 +223,10 @@ impl PwdHash {
     /// algorithm outside `{pbkdf2_sha256, argon2id}` is rejected ("Unsupported
     /// encryption algothrims"), the hash must be 64 ASCII hex characters ("Bad
     /// pwd_hash") — a non-hex string can never equal `hex(derived_key)` — and the
-    /// parameters are parsed and bounded by
-    /// [`infra::crypto::pwd_hash::validate_params`].
+    /// parameters are parsed and bounded by the creation policy
+    /// [`infra::crypto::pwd_hash::validate_policy_params`]: a client-chosen KDF
+    /// cost is replayed on every later check, so creation must not accept one that
+    /// can stall the server.
     pub fn validate(&self) -> Result<(), AppError> {
         let algo = self
             .algo
@@ -245,7 +247,7 @@ impl PwdHash {
                 ));
             }
         }
-        infra::crypto::pwd_hash::validate_params(algo, self.params.as_deref())
+        infra::crypto::pwd_hash::validate_policy_params(algo, self.params.as_deref())
             .map_err(AppError::BadRequest)?;
         Ok(())
     }
@@ -675,16 +677,22 @@ impl RepoService {
                 // Seafile 11+: a configured algorithm replaces `magic`
                 // (`seaf_repo_manager_create_new_repo` calls
                 // `seafile_generate_pwd_hash` *instead of* `seafile_generate_magic`).
-                infra::crypto::pwd_hash::validate_params(algo, policy.pwd_hash_params.as_deref())
-                    .map_err(AppError::BadRequest)?;
-                let hash = infra::crypto::pwd_hash::derive_pwd_hash(
-                    &repo_id,
-                    pwd,
-                    enc_version_val,
-                    &repo_salt,
+                infra::crypto::pwd_hash::validate_policy_params(
                     algo,
                     policy.pwd_hash_params.as_deref(),
                 )
+                .map_err(AppError::BadRequest)?;
+                // Offloaded to the blocking pool behind the KDF gate: the configured
+                // cost is bounded, but it is still CPU work on a request path.
+                let hash = infra::crypto::pwd_hash::derive_pwd_hash_async(
+                    repo_id.clone(),
+                    pwd.to_owned(),
+                    enc_version_val,
+                    repo_salt.clone(),
+                    algo.to_owned(),
+                    policy.pwd_hash_params.clone(),
+                )
+                .await
                 .map_err(|e| AppError::BadRequest(format!("pwd_hash generation failed: {e}")))?;
                 magic = None;
                 pwd_hash = PwdHash {

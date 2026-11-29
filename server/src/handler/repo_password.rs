@@ -94,8 +94,9 @@ pub async fn set_repo_password_v2(
 /// Shared body of the v2 set-password surfaces.
 ///
 /// Membership is checked first, otherwise this is a password oracle for any
-/// authenticated non-member; the per-(user, repo) limiter below is the brute-force
-/// control, since the wire protocol fixes a low KDF iteration count.
+/// authenticated non-member; the per-(user, repo) budget is reserved *before* the
+/// KDF runs, so a concurrent burst cannot all pass the check and then execute
+/// their (library-chosen, possibly expensive) derivations at once.
 async fn set_repo_password_with_body(
     state: &Arc<AppState>,
     user_id: i32,
@@ -109,9 +110,9 @@ async fn set_repo_password_with_body(
     )
     .await?;
 
-    if state
+    if !state
         .auth_limiters
-        .is_repo_password_limited(user_id, repo_id)
+        .begin_repo_password_attempt(user_id, repo_id)
     {
         return Err(AppError::TooManyRequests);
     }
@@ -127,12 +128,10 @@ async fn set_repo_password_with_body(
     )
     .await
     {
-        // A wrong password is what the limiter counts; other failures (unknown
-        // repo, not encrypted) are not guesses and should not consume budget.
+        // The attempt was reserved before the KDF ran, so a wrong password needs no
+        // second record here. Non-guess failures (unknown repo, not encrypted) spend
+        // one slot; that is acceptable and keeps the common path lock-free.
         if matches!(e, base::error::AppError::RepoPasswdRequired) {
-            state
-                .auth_limiters
-                .record_repo_password_failure(user_id, repo_id);
             return Err(incorrect_password());
         }
         return Err(e);
@@ -174,13 +173,6 @@ pub async fn check_repo_password_v2(
     )
     .await?;
 
-    if state
-        .auth_limiters
-        .is_repo_password_limited(auth.user_id, &repo_id)
-    {
-        return Err(AppError::TooManyRequests);
-    }
-
     let (_parts, body) = req.into_parts();
     let bytes = read_body_limited(body, MAX_SMALL_BODY_BYTES).await?;
 
@@ -202,6 +194,16 @@ pub async fn check_repo_password_v2(
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("repo has no stored magic".into()))?;
 
+    // Reserve the attempt budget before the comparison: only genuine guesses are
+    // counted, and the reservation is atomic, so a concurrent burst cannot all pass
+    // the check at once.
+    if !state
+        .auth_limiters
+        .begin_repo_password_attempt(auth.user_id, &repo_id)
+    {
+        return Err(AppError::TooManyRequests);
+    }
+
     use infra::crypto::verify::verify_magic;
     if verify_magic(stored_magic, &magic) {
         state
@@ -209,11 +211,7 @@ pub async fn check_repo_password_v2(
             .clear_repo_password_failures(auth.user_id, &repo_id);
         Ok(ok_json())
     } else {
-        // Only a wrong magic is a guess; "not encrypted"/"no magic" above are
-        // configuration errors and must not consume the budget.
-        state
-            .auth_limiters
-            .record_repo_password_failure(auth.user_id, &repo_id);
+        // The attempt was already recorded by `begin_repo_password_attempt`.
         Err(AppError::RepoPasswdMagicRequired)
     }
 }

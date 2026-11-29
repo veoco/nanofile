@@ -89,15 +89,35 @@ impl PasswordManager {
 
         let verified = match (material.pwd_hash, material.pwd_hash_algo) {
             // A `pwd_hash` library stores no `magic`; this is its only verifier.
-            (Some(hash), Some(algo)) => pwd_hash::verify_pwd_hash(
-                repo_id,
-                password,
-                enc_version,
-                effective_salt,
-                hash,
-                algo,
-                material.pwd_hash_params,
-            ),
+            // The KDF is offloaded and gated: its parameters come from the library
+            // (client-chosen at creation), so running it inline let one account
+            // stall every async worker.
+            (Some(hash), Some(algo)) => {
+                match pwd_hash::verify_pwd_hash_async(
+                    repo_id.to_owned(),
+                    password.to_owned(),
+                    enc_version,
+                    effective_salt.to_owned(),
+                    hash.to_owned(),
+                    algo.to_owned(),
+                    material.pwd_hash_params.map(str::to_owned),
+                )
+                .await
+                {
+                    pwd_hash::VerifyOutcome::Match => true,
+                    pwd_hash::VerifyOutcome::Mismatch => false,
+                    pwd_hash::VerifyOutcome::Unsupported(why) => {
+                        tracing::error!(
+                            repo_id,
+                            "refusing a library password check: {why} (the library's stored \
+                             pwd_hash parameters exceed this server's limit)"
+                        );
+                        return Err(AppError::BadRequest(format!(
+                            "library password parameters are not supported by this server: {why}"
+                        )));
+                    }
+                }
+            }
             (_, Some(algo)) => {
                 return Err(AppError::BadRequest(format!(
                     "repo declares pwd_hash_algo '{algo}' but has no pwd_hash"

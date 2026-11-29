@@ -545,6 +545,11 @@ pub struct ServerConfig {
     /// `encrypted_library_pwd_params` and assigns the algorithm to the value), so
     /// client-created libraries always use the defaults; the server honours the
     /// configured value when it hashes a bare `passwd` itself.
+    ///
+    /// Values are held to the creation policy
+    /// ([`crate::crypto::pwd_hash::validate_policy_params`]): PBKDF2 at most
+    /// 1,000,000 iterations, Argon2id at most `4,262144,8`. The policy is well above
+    /// every official client's defaults, and keeps one password check bounded.
     /// Env: NANOFILE_SERVER_ENCRYPTED_LIBRARY_PWD_HASH_PARAMS
     #[serde(default)]
     pub encrypted_library_pwd_hash_params: Option<String>,
@@ -746,7 +751,10 @@ impl ServerConfig {
                 crate::crypto::pwd_hash::ALGO_ARGON2ID,
             ));
         }
-        crate::crypto::pwd_hash::validate_params(
+        // The creation policy, not the absolute verify ceiling: an operator may
+        // advertise parameters up to a bounded cost, never the legacy maximum that
+        // only exists so old libraries keep opening.
+        crate::crypto::pwd_hash::validate_policy_params(
             algo,
             self.encrypted_library_pwd_hash_params
                 .as_deref()

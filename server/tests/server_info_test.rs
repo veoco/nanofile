@@ -151,12 +151,24 @@ fn test_encrypted_library_config_validation() {
     }
 
     // Parameters are bounded so a library can never be created with a
-    // verification cost that later exhausts the server.
+    // verification cost that later exhausts the server. The ceiling is the creation
+    // policy: above it, creation and configuration are both refused.
     config.server.encrypted_library_pwd_hash_algo = Some("argon2id".to_string());
     config.server.encrypted_library_pwd_hash_params = Some("2,102400,8".to_string());
     assert!(config.server.validate_encrypted_library().is_ok());
     config.server.encrypted_library_pwd_hash_params = Some("2,4294967295,8".to_string());
     assert!(config.server.validate_encrypted_library().is_err());
+    config.server.encrypted_library_pwd_hash_params = Some("8,262144,1".to_string());
+    assert!(
+        config.server.validate_encrypted_library().is_err(),
+        "an expensive-but-representable Argon2id cost must be refused at startup"
+    );
+    config.server.encrypted_library_pwd_hash_algo = Some("pbkdf2_sha256".to_string());
+    config.server.encrypted_library_pwd_hash_params = Some("50000000".to_string());
+    assert!(
+        config.server.validate_encrypted_library().is_err(),
+        "a 50M-iteration PBKDF2 policy must be refused at startup"
+    );
 }
 
 #[tokio::test]

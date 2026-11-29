@@ -12,9 +12,12 @@ pub struct AuthRateLimiters {
     pub totp: Arc<GenericRateLimiter>,
     pub disable_2fa: Arc<GenericRateLimiter>,
     pub link_password: Arc<GenericRateLimiter>,
-    /// Failed encrypted-library password checks, keyed by `(user, repo)`: the wire
-    /// protocol fixes the KDF iteration count, so throttling is the only control
-    /// against online guessing.
+    /// Failed encrypted-library password checks, keyed by `(user, repo)`.
+    ///
+    /// The stored KDF parameters are chosen per library (a legacy `magic` library
+    /// uses 1000 PBKDF2 iterations; a Seafile 11+ `pwd_hash` library carries its
+    /// own algorithm and cost), so this is the online-guessing control and the
+    /// budget is reserved before the KDF runs.
     pub repo_password: Arc<GenericRateLimiter>,
     pub share_download: Arc<GenericRateLimiter>,
     /// Failed WebDAV Basic-auth attempts, keyed by client IP. Successes are never
@@ -98,21 +101,23 @@ impl AuthRateLimiters {
     /// `(user, repo)` pair.
     ///
     /// **Every** endpoint that verifies a library password or magic must use this
-    /// key: the library KDF count is fixed at 1000 by the Seafile wire protocol, so
-    /// this limiter is the only control against online guessing, and a second
-    /// endpoint with a different key would be an unmetered oracle.
+    /// key: the stored KDF parameters are library-chosen (a legacy `magic` library
+    /// uses 1000 PBKDF2 iterations; a Seafile 11+ `pwd_hash` library carries its
+    /// own algorithm and cost), so this limiter is the online-guessing control and
+    /// a second endpoint with a different key would be an unmetered oracle.
     pub fn repo_password_key(user_id: i32, repo_id: &str) -> String {
         format!("repo_pw:{user_id}:{repo_id}")
     }
 
-    pub fn is_repo_password_limited(&self, user_id: i32, repo_id: &str) -> bool {
+    /// Acquire the per-`(user, repo)` attempt budget **before** running the KDF.
+    ///
+    /// The check and the record happen under one lock, so a burst of concurrent
+    /// requests cannot all pass the budget check and then run their KDFs at once:
+    /// whichever requests exceed the budget are refused here, before any CPU work.
+    /// A successful verification clears the budget ([`Self::clear_repo_password_failures`]).
+    pub fn begin_repo_password_attempt(&self, user_id: i32, repo_id: &str) -> bool {
         self.repo_password
-            .is_limited(&Self::repo_password_key(user_id, repo_id))
-    }
-
-    pub fn record_repo_password_failure(&self, user_id: i32, repo_id: &str) {
-        self.repo_password
-            .record_attempt(&Self::repo_password_key(user_id, repo_id));
+            .check_and_record(&Self::repo_password_key(user_id, repo_id))
     }
 
     /// Clear the failure budget after a successful verification.

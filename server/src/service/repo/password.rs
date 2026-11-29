@@ -106,14 +106,17 @@ impl PasswordService {
         // of the password — and stays without a `magic`.
         let new_verifier = match repo_model.pwd_hash_algo.as_deref() {
             Some(algo) => {
-                let hash = infra::crypto::pwd_hash::derive_pwd_hash(
-                    repo_id,
-                    new_password,
+                // Offloaded behind the KDF gate: a stored library can predate the
+                // creation policy, so its cost is not assumed to be small.
+                let hash = infra::crypto::pwd_hash::derive_pwd_hash_async(
+                    repo_id.to_owned(),
+                    new_password.to_owned(),
                     enc_version,
-                    salt,
-                    algo,
-                    repo_model.pwd_hash_params.as_deref(),
+                    salt.to_owned(),
+                    algo.to_owned(),
+                    repo_model.pwd_hash_params.clone(),
                 )
+                .await
                 .map_err(|e| AppError::BadRequest(format!("pwd_hash generation failed: {e}")))?;
                 UpdateRepoKeysParams {
                     magic: None,

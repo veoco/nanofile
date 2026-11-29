@@ -38,9 +38,12 @@ pub async fn set_password_v21(
     let repo_id = &path.repo_id;
     let user_id = path.user.user_id;
 
-    if state
+    // Reserve the attempt budget before the KDF: the reservation is atomic, so a
+    // concurrent burst cannot all pass the check and then run their library-chosen
+    // derivations at once.
+    if !state
         .auth_limiters
-        .is_repo_password_limited(user_id, repo_id)
+        .begin_repo_password_attempt(user_id, repo_id)
     {
         return Err(AppError::TooManyRequests);
     }
@@ -49,24 +52,14 @@ pub async fn set_password_v21(
         .password
         .ok_or_else(|| AppError::BadRequest("password required".into()))?;
 
-    if let Err(e) = PasswordService::set_password(
+    PasswordService::set_password(
         &state.password_manager,
         &state.repos,
         repo_id,
         user_id,
         &password,
     )
-    .await
-    {
-        // Only a wrong password is a guess. Client retries with their own
-        // correct password are cleared below and never consume budget.
-        if matches!(e, base::error::AppError::RepoPasswdRequired) {
-            state
-                .auth_limiters
-                .record_repo_password_failure(user_id, repo_id);
-        }
-        return Err(e);
-    }
+    .await?;
 
     state
         .auth_limiters
@@ -105,11 +98,12 @@ pub async fn change_password_v21(
                 .new_password
                 .ok_or_else(|| AppError::BadRequest("new_password required".into()))?;
 
-            // The old password is verified against the stored magic, so this is a
-            // fourth verification path sharing the same per-(user, repo) meter.
-            if state
+            // The old password is verified by the library's stored verifier, so this
+            // shares the same per-(user, repo) budget as `?op=setpassword`; reserve
+            // it before either KDF runs.
+            if !state
                 .auth_limiters
-                .is_repo_password_limited(auth.user_id, &repo_id)
+                .begin_repo_password_attempt(auth.user_id, &repo_id)
             {
                 return Err(AppError::TooManyRequests);
             }
@@ -130,14 +124,8 @@ pub async fn change_password_v21(
                         .clear_repo_password_failures(auth.user_id, &repo_id);
                     Ok(ok_json())
                 }
-                Err(e) => {
-                    if matches!(e, base::error::AppError::RepoPasswdRequired) {
-                        state
-                            .auth_limiters
-                            .record_repo_password_failure(auth.user_id, &repo_id);
-                    }
-                    Err(e)
-                }
+                // The failed attempt was already recorded by the reservation.
+                Err(e) => Err(e),
             }
         }
         Some("check-password") => {
