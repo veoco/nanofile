@@ -739,12 +739,15 @@ fn start_with(
     // Windows 10 refuses the attribute, and the list is rebuilt without it — a
     // fallback between two confined containers, never to an unconfined child.
     let mut lpac = want_lpac && container.is_some();
+    // The attribute list stores a pointer to this value, so it must live in this
+    // frame until after `CreateProcessW` and the list's `DeleteProcThreadAttributeList`.
+    let lpac_policy = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
     let capabilities = container.map(|held| &held.capabilities);
     let built = AttributeList::new(
         &inherited,
         capabilities,
         job.as_ref(),
-        lpac.then_some(PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT),
+        lpac.then_some(&lpac_policy),
     )
     .or_else(|error| {
         if !lpac {
@@ -941,7 +944,7 @@ impl AttributeList {
         handles: &[HANDLE; 3],
         capabilities: Option<&SECURITY_CAPABILITIES>,
         job: Option<&HANDLE>,
-        container_policy: Option<u32>,
+        container_policy: Option<&u32>,
     ) -> std::io::Result<Self> {
         let count = 1
             + usize::from(capabilities.is_some())
@@ -988,11 +991,16 @@ impl AttributeList {
     ///
     /// Windows 10 refuses the attribute, which is how support is detected without
     /// reading a version.
-    fn container_policy(&mut self, policy: u32) -> std::io::Result<()> {
+    ///
+    /// `policy` is a **reference** on purpose: `UpdateProcThreadAttribute` stores
+    /// the pointer, not the value, and the value must stay readable until the list
+    /// is destroyed (after `CreateProcessW`). Taking a `u32` by value here made the
+    /// pointer name a dead stack slot the moment this function returned.
+    fn container_policy(&mut self, policy: &u32) -> std::io::Result<()> {
         unsafe {
             self.set(
                 PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY as usize,
-                std::ptr::from_ref(&policy).cast::<c_void>(),
+                std::ptr::from_ref(policy).cast::<c_void>(),
                 size_of::<u32>(),
             )
         }

@@ -694,6 +694,15 @@ impl IndexService {
                 .await
             }
             crate::ocr::Source::Media => {
+                // The HEIC/AVIF decode below spawns a media child, and the OCR pass
+                // that follows runs under the OCR gate. Take the gate before the
+                // decode so both halves of the work are bounded: otherwise a batch
+                // index could pile up far more ffmpeg children than the media
+                // profile's design allows (ocr is the only caller that decodes a
+                // still without an image/face permit).
+                let _permit = crate::sandbox::jobs::ocr::acquire_ocr_permit()
+                    .await
+                    .map_err(AppError::internal)?;
                 let Some(ffmpeg) = worker::helper() else {
                     return Ok(worker::Outcome::Unavailable(
                         "OCR needs ffmpeg for HEIC/HEIF/AVIF".to_string(),
@@ -745,9 +754,6 @@ impl IndexService {
                         )));
                     }
                 };
-                let _permit = crate::sandbox::jobs::ocr::acquire_ocr_permit()
-                    .await
-                    .map_err(AppError::internal)?;
                 offload_extract(ctx, move || {
                     crate::sandbox::jobs::ocr::extract(&frame, options)
                 })

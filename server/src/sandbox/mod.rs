@@ -350,6 +350,23 @@ pub enum Profile {
 }
 
 impl Profile {
+    /// Number of profiles; the length of any per-profile array.
+    pub(crate) const COUNT: usize = Profile::ALL.len();
+
+    /// Position of this profile in [`Profile::ALL`].
+    ///
+    /// Only for fixed-size per-profile storage (the worker's give-up flags), not a
+    /// persisted encoding.
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Profile::Documents => 0,
+            Profile::Images => 1,
+            Profile::Media => 2,
+            Profile::Faces => 3,
+            Profile::Ocr => 4,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Profile::Documents => "documents",

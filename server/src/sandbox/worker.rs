@@ -905,11 +905,12 @@ pub fn configure_requirement(requirement: Requirement) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = requirement;
     invalidate();
     // A fresh configuration deserves a fresh attempt: the give-up is this
-    // process's memory of one refusal, not a verdict about the host.
-    CONTAINER_GIVEN_UP.store(false, std::sync::atomic::Ordering::Relaxed);
-    // The token record is cleared with the container's: both are one process's
-    // memory of a refusal.
-    TOKEN_GIVEN_UP.store(false, std::sync::atomic::Ordering::Relaxed);
+    // process's memory of one refusal, not a verdict about the host. Every profile
+    // is reset, since a settings change re-measures all of them.
+    for profile in Profile::ALL {
+        CONTAINER_GIVEN_UP[profile.index()].store(false, std::sync::atomic::Ordering::Relaxed);
+        TOKEN_GIVEN_UP[profile.index()].store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Drop the cached answers about this host.
@@ -935,41 +936,49 @@ fn requirement_slot() -> &'static Mutex<Requirement> {
     REQUIREMENT.get_or_init(|| Mutex::new(Requirement::default()))
 }
 
-/// Whether a launch is still to attempt this platform's container.
+/// Whether a launch is still to attempt this platform's container, per profile.
 ///
 /// A host whose container reported nothing is not asked again for the life of the
-/// process: the refusal is a property of the environment, not of one launch. The
-/// settings hook clears the record when the configuration asks again.
+/// process: the refusal is a property of the environment, not of one launch. It is
+/// recorded **per profile** because profiles measure different things (media runs a
+/// helper, images decode, documents spawn the parser), so one profile's refusal
+/// must not silently weaken the others. The settings hook clears the records when
+/// the configuration asks again.
 ///
 /// Not `#[cfg(windows)]`: the rule is a decision, and keeping it compiled everywhere
 /// is what lets its test run on every runner instead of only on Windows.
-static CONTAINER_GIVEN_UP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static CONTAINER_GIVEN_UP: [std::sync::atomic::AtomicBool; Profile::COUNT] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; Profile::COUNT];
 
-/// Whether a launch has given up the restricted *token* as well.
+/// Whether a launch has given up the restricted *token* as well, per profile.
 ///
 /// The same shape as a container that never came back: one attempt, then the
 /// creation below it. What stays is the job object.
-static TOKEN_GIVEN_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TOKEN_GIVEN_UP: [std::sync::atomic::AtomicBool; Profile::COUNT] =
+    [const { std::sync::atomic::AtomicBool::new(false) }; Profile::COUNT];
 
-/// Whether a launch may still attempt this platform's container.
+/// Whether a launch may still attempt this platform's container for `profile`.
 ///
 /// Only the Windows request path calls it, but it is compiled and tested everywhere
 /// so a mistake cannot hide behind `#[cfg]`.
 // `allow` rather than `expect`: the unit test below is what keeps it used under
 // `--all-targets`, so an expectation would be unfulfilled where CI lints.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn container_wanted() -> bool {
-    !CONTAINER_GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed)
+fn container_wanted(profile: Profile) -> bool {
+    !CONTAINER_GIVEN_UP[profile.index()].load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn give_up_container() {
-    CONTAINER_GIVEN_UP.store(true, std::sync::atomic::Ordering::Relaxed);
+fn give_up_container(profile: Profile) {
+    CONTAINER_GIVEN_UP[profile.index()].store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn give_up_token() {
-    TOKEN_GIVEN_UP.store(true, std::sync::atomic::Ordering::Relaxed);
+fn give_up_token(profile: Profile) {
+    TOKEN_GIVEN_UP[profile.index()].store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn token_given_up(profile: Profile) -> bool {
+    TOKEN_GIVEN_UP[profile.index()].load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn configured_requirement() -> Requirement {
@@ -1191,9 +1200,9 @@ fn rung(profile: Profile) -> Start {
     // When the probe never settled one: the container only where the platform has
     // one and the configuration still wants it.
     #[cfg(windows)]
-    let unsettled = if container_wanted() {
+    let unsettled = if container_wanted(profile) {
         Start::Confined
-    } else if TOKEN_GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed) {
+    } else if token_given_up(profile) {
         Start::Unrestricted
     } else {
         Start::Plain
@@ -1346,9 +1355,9 @@ fn probe_raw(requirement: Requirement, profile: Profile) -> (Start, Result<Repor
     // The container where the platform has one and the host has not refused it;
     // everything below is the walk down from here.
     #[cfg(windows)]
-    let first = if container_wanted() {
+    let first = if container_wanted(profile) {
         Start::Confined
-    } else if TOKEN_GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed) {
+    } else if token_given_up(profile) {
         Start::Unrestricted
     } else {
         Start::Plain
@@ -1363,6 +1372,23 @@ fn probe_raw(requirement: Requirement, profile: Profile) -> (Start, Result<Repor
     let mut skipped: Vec<String> = Vec::new();
 
     loop {
+        // Running an untrusted parser under this process's own token with only the
+        // job limits is not a confined parse. The walk below can reach this rung on
+        // a host that refused both the container and the restricted token; fail
+        // closed instead of parsing unconfined.
+        #[cfg(windows)]
+        if matches!(creation, Start::Unrestricted) {
+            return (
+                creation,
+                Err(
+                    "the sandbox worker would run without a container or a restricted token; \
+                     refusing to parse untrusted input unconfined on this host (set \
+                     sandbox.enabled=false to turn the parsing features off explicitly)"
+                        .to_string(),
+                ),
+            );
+        }
+
         match probe_on(&invocation, profile, grants, creation) {
             Ok(report) => {
                 let mut report = with_parent_facts(report, creation);
@@ -1371,44 +1397,65 @@ fn probe_raw(requirement: Requirement, profile: Profile) -> (Start, Result<Repor
                 }
                 return (creation, Ok(report));
             }
-            Err(why) => {
+            Err(failure) => {
                 // Logged too: the operator wants the reason, not only the layer
                 // left behind.
                 tracing::warn!(
                     profile = profile.as_str(),
                     creation = creation.label(),
-                    reason = why.as_str(),
+                    reason = failure.why.as_str(),
+                    retry_later = failure.retry_later,
                     "the sandbox worker did not report on this creation"
                 );
+                if failure.retry_later {
+                    // A timeout or a killed child is not evidence about the
+                    // creation: keep this rung and let the status cache retry after
+                    // its backoff. Giving the container/token up here made
+                    // confinement depend on machine load — and the give-up is
+                    // permanent for the process.
+                    return (
+                        creation,
+                        Err(format!(
+                            "{}: {} (transient, retrying)",
+                            creation.label(),
+                            failure.why
+                        )),
+                    );
+                }
                 let Some(weaker) = creation.weaker() else {
-                    return (creation, Err(format!("{}: {why}", creation.label())));
+                    return (
+                        creation,
+                        Err(format!("{}: {}", creation.label(), failure.why)),
+                    );
                 };
                 // Remembered for the process's life: a request must not pay for a
-                // creation the probe found dead. The settings hook clears it.
+                // creation the probe found dead. The settings hook clears it. The
+                // record is per profile, so one profile's refusal does not weaken
+                // the others.
                 match creation {
                     Start::Confined => {
-                        give_up_container();
+                        give_up_container(profile);
                         tracing::warn!(
                             profile = profile.as_str(),
-                            reason = why.as_str(),
-                            "the AppContainer was given up for this process; the worker runs \
+                            reason = failure.why.as_str(),
+                            "the AppContainer was given up for this profile; the worker runs \
                              with its job and its token, and the report says files=open"
                         );
                     }
                     #[cfg(windows)]
                     Start::Plain => {
-                        give_up_token();
+                        give_up_token(profile);
                         tracing::warn!(
                             profile = profile.as_str(),
-                            reason = why.as_str(),
-                            "the restricted token was given up for this process as well; the \
+                            reason = failure.why.as_str(),
+                            "the restricted token was given up for this profile as well; the \
                              worker runs in its job under this process's own token"
                         );
                     }
                     #[cfg(windows)]
                     Start::Unrestricted => {}
                 }
-                skipped.push(format!("{}: {why}", creation.label()));
+                skipped.push(format!("{}: {}", creation.label(), failure.why));
                 creation = weaker;
             }
         }
@@ -1434,10 +1481,10 @@ fn probe_on(
     profile: Profile,
     grants: crate::sandbox::Grants<'_>,
     start: Start,
-) -> Result<Report, String> {
+) -> Result<Report, NoReport> {
     #[cfg(not(target_os = "windows"))]
     {
-        probe_once(invocation, profile, grants, start).map_err(|failure| failure.why)
+        probe_once(invocation, profile, grants, start)
     }
     #[cfg(target_os = "windows")]
     {
@@ -1445,7 +1492,7 @@ fn probe_on(
             Ok(report) => media_in_plain_container(invocation, profile, grants, start, report),
             Err(failure) => {
                 if !failure.opt_out_suspect || !crate::sandbox::lpac_attempted() {
-                    return Err(failure.why);
+                    return Err(failure);
                 }
                 tracing::warn!(
                     "extract-worker: the worker did not report under the less privileged \
@@ -1453,7 +1500,7 @@ fn probe_on(
                     failure.why
                 );
                 crate::sandbox::disable_lpac();
-                probe_once(invocation, profile, grants, start).map_err(|failure| failure.why)
+                probe_once(invocation, profile, grants, start)
             }
         }
     }
@@ -1465,6 +1512,11 @@ struct NoReport {
     /// a second creation without the opt-out.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     opt_out_suspect: bool,
+    /// Whether the failure says nothing about the creation itself (a timeout, a
+    /// killed child, unreadable output) and must therefore not be remembered as a
+    /// permanent environment refusal. Such a failure keeps the container/token
+    /// attempt alive and is retried after [`UNAVAILABLE_RETRY`].
+    retry_later: bool,
 }
 
 /// Whether a launch that produced no report is worth repeating without the
@@ -1504,7 +1556,7 @@ fn media_in_plain_container(
     grants: crate::sandbox::Grants<'_>,
     start: Start,
     report: Report,
-) -> Result<Report, String> {
+) -> Result<Report, NoReport> {
     if !media_needs_the_plain_container(
         profile,
         crate::sandbox::lpac(),
@@ -1519,7 +1571,7 @@ fn media_in_plain_container(
          measuring the media profile in the plain one"
     );
     crate::sandbox::use_plain_container(profile);
-    probe_once(invocation, profile, grants, start).map_err(|failure| failure.why)
+    probe_once(invocation, profile, grants, start)
 }
 
 /// Whether a report says the media profile needs the plain container.
@@ -1556,6 +1608,9 @@ fn probe_once(
         // Nothing was created at all, which is as close to "the container
         // refused it" as a creation can get.
         opt_out_suspect: true,
+        // A missing binary or a denied spawn is a host property, not a timeout;
+        // retrying will not change it.
+        retry_later: false,
     })?;
     if let Verdict::Unavailable(why) = verdict(run.exit_code, &run.stdout, &run.stderr) {
         // The summary rides along: a child dead in its loader writes nothing, and its
@@ -1563,6 +1618,9 @@ fn probe_once(
         return Err(NoReport {
             why: format!("{why} [{}]", run.summary()),
             opt_out_suspect: opt_out_suspect(&run),
+            // A timeout says nothing about the creation (it may be load), so it must
+            // not permanently give the container/token up.
+            retry_later: run.timed_out,
         });
     }
 
@@ -1578,6 +1636,9 @@ fn probe_once(
     let report = Report::parse(line).ok_or_else(|| NoReport {
         why: format!("unreadable self-test line {line:?}: {}", run.summary()),
         opt_out_suspect: opt_out_suspect(&run),
+        // A killed/slow child can leave a partial line; that is transient, not a
+        // verdict on the creation.
+        retry_later: run.timed_out,
     })?;
     // Another profile's report is not this profile's answer: only media may execute
     // a helper.
@@ -1589,6 +1650,7 @@ fn probe_once(
                 profile.as_str()
             ),
             opt_out_suspect: false,
+            retry_later: false,
         });
     }
     Ok(report)
@@ -2187,35 +2249,43 @@ mod tests {
     /// specific, and that part is asserted in the probe test under `#[cfg(windows)]`.
     #[test]
     fn only_a_host_that_refused_the_container_is_spared_a_second_attempt() {
+        let profile = Profile::Documents;
+        let other = Profile::Images;
         assert!(
-            container_wanted(),
+            container_wanted(profile),
             "a launch asks for the container until the host refuses it"
         );
 
-        // One refusal is this process's answer for every launch that follows,
-        // until a settings save asks again.
-        give_up_container();
+        // One refusal is this profile's answer for every launch of it that follows,
+        // until a settings save asks again — and it must not weaken another profile,
+        // which measures something else.
+        give_up_container(profile);
         assert!(
-            !container_wanted(),
+            !container_wanted(profile),
             "a container the host refused must not be asked for again"
+        );
+        assert!(
+            container_wanted(other),
+            "one profile's refusal must not give the container up for the others"
         );
 
         configure_requirement(Requirement::new(true));
         assert!(
-            container_wanted(),
+            container_wanted(profile),
             "a settings save is worth one more attempt"
         );
 
         // The token record takes the same shape. Without it a host that cannot start
         // a child under a restricted token has nowhere left to go.
-        give_up_token();
+        give_up_token(profile);
         assert!(
-            TOKEN_GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed),
+            token_given_up(profile),
             "a refused token has to be remembered, or every request retries it"
         );
+        assert!(!token_given_up(other));
         configure_requirement(Requirement::new(true));
         assert!(
-            !TOKEN_GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed),
+            !token_given_up(profile),
             "a settings save is worth one more attempt"
         );
 
