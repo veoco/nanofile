@@ -127,6 +127,13 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
   文档必须在同一个改动里。
 - `docs/reference/api/interactive.md` 与它的中文镜像只负责加载文档并配置
   Playground，不保存接口清单。
+- `docs/reference/api/operations/[operationId].md`（及其中文镜像）是 VitePress 的
+  动态路由；`[operationId].paths.js` 从已提交的文档枚举出接口。
+  `docs/.vitepress/config.mts` 用同一份文档、通过
+  `useSidebar(...).generateSidebarGroups()` 生成 **API 接口** 侧边栏；条目里的方法徽章是
+  HTML，构建时读取，不需要额外提交文件。
+- VitePress 的本地搜索不会索引动态路由。可搜索的是文字页与单页交互参考；接口页从侧边栏
+  或接口描述里的 `完整参考` 链接进入。
 
 ## 命令
 

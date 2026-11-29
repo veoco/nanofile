@@ -149,6 +149,15 @@ pages; do not edit them by hand.
   reference page and a regenerated document in the same change.
 - `docs/reference/api/interactive.md` and its Chinese mirror only load the
   document and configure the Playground; they hold no endpoint list.
+- `docs/reference/api/operations/[operationId].md` (and its Chinese mirror) is a
+  VitePress dynamic route; `[operationId].paths.js` enumerates the operations
+  from the committed document. `docs/.vitepress/config.mts` builds the **API
+  operations** sidebar from the same document with
+  `useSidebar(...).generateSidebarGroups()`; the entries carry the HTML method
+  badges, so they are read at build time and nothing extra is committed.
+- VitePress local search does not index dynamic routes. The prose pages and the
+  one-page reference stay searchable; an operation page is reached from the
+  sidebar or the `Full reference` link in its description.
 
 ## Commands
 

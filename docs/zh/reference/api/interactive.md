@@ -10,7 +10,8 @@ outline: false
 `/api/` 上的全部 REST 接口，以及它们的参数、鉴权与响应。每个接口末尾都有
 Playground，可以向你自己选择的服务器发起真实请求。
 
-[手写参考](/zh/reference/api/) 是本页的来源，并用文字解释与 Seafile 的差异。
+[手写参考](/zh/reference/api/) 是本页的来源，并用文字解释与 Seafile 的差异。每个接口也有
+自己的页面：侧边栏的 **API 接口** 分组按 tag 列出全部接口，并带方法徽章。
 
 ## 开始之前
 

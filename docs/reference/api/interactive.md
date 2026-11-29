@@ -12,7 +12,9 @@ parameters, authentication and responses. Each operation ends in a Playground
 that sends a real request to a server you choose.
 
 The [hand-written reference](/reference/api/) is the source of this page and
-explains the Seafile differences in prose.
+explains the Seafile differences in prose. Each operation also has its own page:
+the **API operations** sidebar group lists every one, grouped by tag, with its
+method badge.
 
 ## Before you start
 

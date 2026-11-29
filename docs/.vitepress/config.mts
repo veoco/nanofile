@@ -1,4 +1,49 @@
 import { defineConfig } from 'vitepress'
+import { useSidebar } from 'vitepress-openapi'
+import enSpec from '../public/openapi.json'
+import zhSpec from '../public/openapi.zh.json'
+
+/** Sidebar groups for the per-operation pages, grouped by tag. */
+function operationSidebar(spec: unknown, linkPrefix: string) {
+  const document = spec as { tags?: Array<{ name?: string }> }
+  const tags = (document.tags ?? [])
+    .map((tag) => tag.name)
+    .filter((name): name is string => Boolean(name))
+  const sidebarSpec = spec as NonNullable<Parameters<typeof useSidebar>[0]>['spec']
+  return useSidebar({ spec: sidebarSpec })
+    .generateSidebarGroups({ linkPrefix, tags })
+    .map((group) => ({ ...group, collapsed: true }))
+}
+
+const enOperationSidebar = operationSidebar(enSpec, '/reference/api/operations/')
+const zhOperationSidebar = operationSidebar(zhSpec, '/zh/reference/api/operations/')
+
+/** Sidebar shared by the interactive page and the per-operation pages. */
+function operationNavigation(
+  localePrefix: string,
+  overview: string,
+  allOperations: string,
+  groups: ReturnType<typeof operationSidebar>
+) {
+  return [
+    {
+      text: localePrefix ? 'API 参考' : 'API reference',
+      items: [
+        { text: overview, link: `${localePrefix}/reference/api/` },
+        { text: allOperations, link: `${localePrefix}/reference/api/interactive` }
+      ]
+    },
+    {
+      text: localePrefix ? 'API 接口' : 'API operations',
+      items: groups
+    }
+  ]
+}
+
+const enOperationNavigation = () =>
+  operationNavigation('', 'Overview', 'All operations', enOperationSidebar)
+const zhOperationNavigation = () =>
+  operationNavigation('/zh', '概述', '全部接口', zhOperationSidebar)
 
 const enSidebar = {
   '/guide/': [
@@ -89,6 +134,8 @@ const enSidebar = {
       items: [{ text: 'Command line', link: '/reference/cli' }]
     }
   ],
+  '/reference/api/operations/': enOperationNavigation(),
+  '/reference/api/interactive': enOperationNavigation(),
   '/dev/': [
     {
       text: 'Development',
@@ -197,6 +244,8 @@ const zhSidebar = {
       items: [{ text: '命令行', link: '/zh/reference/cli' }]
     }
   ],
+  '/zh/reference/api/operations/': zhOperationNavigation(),
+  '/zh/reference/api/interactive': zhOperationNavigation(),
   '/zh/dev/': [
     {
       text: '开发',
@@ -224,6 +273,12 @@ export default defineConfig({
   base: '/nanofile/',
   cleanUrls: true,
   lastUpdated: true,
+  // Dynamic operation pages carry their title in the route params; the sidebar
+  // entry is derived from the same OpenAPI document.
+  transformPageData(pageData) {
+    const pageTitle = pageData.params?.pageTitle
+    if (typeof pageTitle === 'string') pageData.title = pageTitle
+  },
   sitemap: {
     hostname: 'https://veoco.github.io',
     // VitePress builds sitemap URLs without the deployment base; the site lives
