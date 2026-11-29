@@ -1,8 +1,5 @@
 # History, revisions and trash
 
-A file's version history, downloading or restoring one revision, and the two
-trash APIs (seahub's cursor-based `/trash/` and the paged `/trash2/`).
-
 Source: `server/src/handler/history.rs`, `server/src/handler/trash.rs`,
 `server/src/service/repo/history.rs`, `server/src/fs/core/trash.rs`;
 tests: `server/tests/api_v21_test.rs`, `server/tests/repo_trash_test.rs`,

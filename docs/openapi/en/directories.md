@@ -1,14 +1,5 @@
 # Directories
 
-Listing a directory and creating, renaming, moving, deleting or promoting a
-folder. File contents are on [Files and batch operations](/reference/api/files)
-and transfers on [Uploads and downloads](/reference/api/transfers).
-
-Directory listings are where the Seafile clients are most sensitive: the legacy
-response carries an `oid` header and a `dir_perm` header, and every entry carries
-the caller's `permission`. See
-[Seafile compatibility](/dev/protocol#listing-responses) for why.
-
 Source: `server/src/handler/dir.rs`, `server/src/service/fs/dir.rs`;
 tests: `server/tests/client_compat_test.rs`, `server/tests/api_v21_test.rs`.
 
@@ -23,7 +14,7 @@ Lists one directory. The path is absolute; `/` is the root.
 | `p` | Directory path, default `/`. |
 | `t` | `f` files only, `d` directories only. Any other value is a `400`. |
 | `recursive` | `1` walks the whole subtree level by level (breadth-first). `_Internal` is hidden. |
-| `reloaddir` | Ignored on this endpoint; see the write operations below. |
+| `reloaddir` | Ignored on this endpoint; the write operations are on the same route. |
 
 **Response `200`** — a bare JSON array of dirents:
 
@@ -133,7 +124,7 @@ shares). With `with_thumbnail=true` each file entry gains
 `encoded_thumbnail_src`, which is always the empty string; the clients treat
 that as "build the thumbnail URL yourself". The recursive shape is not
 identical: its entries carry no `starred`, and `with_thumbnail` has no effect on
-them. A locked file carries the same five lock keys as the legacy listing above.
+them. A locked file carries the same five lock keys as the legacy listing.
 The `oid`/`dir_perm` headers are set here too, with `dir_id` falling back to the
 all-zero sentinel for a headless library.
 

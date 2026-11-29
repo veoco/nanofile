@@ -3,10 +3,12 @@
 //
 //   npm run --prefix docs check
 //
-// Three guards live here:
+// Four guards live here:
 //   1. the committed JSON is exactly what the generator would write now;
 //   2. the English and Chinese documents describe the same operations;
-//   3. every operation carries the fields the interactive page relies on.
+//   3. every operation carries the fields the interactive page relies on;
+//   4. every link in a description points at a page or operation page that
+//      exists (the generator rewrites the authored links; this proves it).
 //
 // The authoritative route-table comparison lives in
 // `server/tests/openapi_spec_test.rs`; this script keeps the docs side honest
@@ -14,15 +16,17 @@
 //
 // Dependency-free on purpose: it must run before `npm ci`.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
   BINARY_OPERATIONS,
-  PAGE_TAGS,
+  PUBLISHED_PAGES,
   PUBLIC_OPERATIONS,
   SESSION_ONLY_OPERATIONS,
+  TAGS,
+  readSiteBase,
 } from './config.mjs';
 import { buildSpec, operationsOf, readOperations, shapeKey } from './lib.mjs';
 import { summaries } from './overlay.mjs';
@@ -53,23 +57,32 @@ const BINARY_SHAPES = new Set(BINARY_OPERATIONS.map(entryShape));
 const LOCALES = [
   {
     id: 'en',
-    pages: join(repoRoot, 'docs', 'reference', 'api'),
+    pages: join(repoRoot, 'docs', 'openapi', 'en'),
     target: join(repoRoot, 'docs', 'public', 'openapi.json'),
+    docs: join(repoRoot, 'docs'),
   },
   {
     id: 'zh',
-    pages: join(repoRoot, 'docs', 'zh', 'reference', 'api'),
+    pages: join(repoRoot, 'docs', 'openapi', 'zh'),
     target: join(repoRoot, 'docs', 'public', 'openapi.zh.json'),
+    docs: join(repoRoot, 'docs', 'zh'),
   },
 ];
 
 const version = manifestVersion();
 const specs = new Map();
 const operationShapes = new Map();
+const operationIds = new Map();
 
 for (const locale of LOCALES) {
   const label = relative(repoRoot, locale.target);
-  const expected = buildSpec(readOperations(locale.pages), locale.id, version);
+  let expected;
+  try {
+    expected = buildSpec(readOperations(locale.pages), locale.id, version);
+  } catch (error) {
+    fail(`${label}: cannot build the document: ${error.message}`);
+    continue;
+  }
   let committed;
   try {
     committed = JSON.parse(readFileSync(locale.target, 'utf8'));
@@ -85,6 +98,70 @@ for (const locale of LOCALES) {
     locale.id,
     new Set(operationsOf(committed).map(({ method, path }) => shapeKey(method, path))),
   );
+  operationIds.set(
+    locale.id,
+    new Set(
+      operationsOf(committed).map(({ operation }) => operation.operationId),
+    ),
+  );
+}
+
+const SITE_BASE = readSiteBase();
+
+/** The site-relative path of a rewritten link, or `null` when the link is external. */
+function internalTarget(target) {
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) return null;
+  if (!target.startsWith(SITE_BASE)) {
+    fail(`internal link ${target} is not rewritten to the site base (${SITE_BASE})`);
+    return null;
+  }
+  return target.slice(SITE_BASE.length).replace(/^\//, '').replace(/^zh\//, '');
+}
+
+function publishedPageExists(locale, page) {
+  if (!PUBLISHED_PAGES.has(page)) return false;
+  const file = page === '' ? 'index.md' : `${page}.md`;
+  return existsSync(join(repoRoot, 'docs', locale === 'zh' ? 'zh' : '', 'reference', 'api', file));
+}
+
+function validateLinks(locale, where, text) {
+  const label = `${locale}: ${where}`;
+  const ids = operationIds.get(locale) ?? new Set();
+  for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+    const target = match[1];
+    const path = internalTarget(target);
+    if (path === null) continue;
+    const hashAt = path.indexOf('#');
+    const pagePath = hashAt === -1 ? path : path.slice(0, hashAt);
+    const page = pagePath.replace(/\/$/, '');
+    if (page === 'reference/api') continue;
+    const operation = /^reference\/api\/operations\/([a-z0-9-]+)$/.exec(page);
+    if (operation) {
+      if (!ids.has(operation[1])) {
+        fail(`${label}: link to a missing operation page: ${target}`);
+      }
+      continue;
+    }
+    const reference = /^reference\/api\/([a-z0-9-]+)$/.exec(page);
+    if (reference) {
+      if (!publishedPageExists(locale, reference[1])) {
+        fail(`${label}: link to a removed reference page: ${target}`);
+      }
+      continue;
+    }
+    if (page.startsWith('reference/')) {
+      fail(`${label}: unexpected reference link: ${target}`);
+      continue;
+    }
+    // A prose page: the file must exist, with the locale prefix it was written for.
+    const docsRoot = join(repoRoot, 'docs');
+    const localePath = locale === 'zh' ? join(docsRoot, 'zh') : docsRoot;
+    const candidate = join(localePath, `${page}.md`);
+    const candidateZh = join(localePath, page, 'index.md');
+    if (!existsSync(candidate) && !existsSync(candidateZh)) {
+      fail(`${label}: link to a missing page: ${target}`);
+    }
+  }
 }
 
 function validate(locale, spec) {
@@ -96,34 +173,43 @@ function validate(locale, spec) {
   }
   const declaredTags = new Set((spec.tags ?? []).map((tag) => tag.name));
   const usedTags = new Set();
-  const operationIds = new Set();
+  const seenIds = new Set();
+
+  for (const tag of spec.tags ?? []) {
+    if (!tag.description) fail(`${label}: tag ${tag.name} has no description`);
+    else validateLinks(locale, `tag ${tag.name}`, tag.description);
+  }
 
   for (const { method, path, operation } of operationsOf(spec)) {
-    const where = `${label}: ${method} ${path}`;
+    const where = `${method} ${path}`;
     const shape = shapeKey(method, path);
 
-    if (!operation.summary) fail(`${where}: summary is missing`);
-    if (!operation.description) fail(`${where}: description is missing`);
-    if (!operation.operationId) {
-      fail(`${where}: operationId is missing`);
-    } else if (operationIds.has(operation.operationId)) {
-      fail(`${where}: duplicate operationId ${operation.operationId}`);
+    if (!operation.summary) fail(`${label}: ${where}: summary is missing`);
+    if (!operation.description) {
+      fail(`${label}: ${where}: description is missing`);
     } else {
-      operationIds.add(operation.operationId);
+      validateLinks(locale, where, operation.description);
+    }
+    if (!operation.operationId) {
+      fail(`${label}: ${where}: operationId is missing`);
+    } else if (seenIds.has(operation.operationId)) {
+      fail(`${label}: ${where}: duplicate operationId ${operation.operationId}`);
+    } else {
+      seenIds.add(operation.operationId);
     }
 
     if (!Array.isArray(operation.tags) || operation.tags.length === 0) {
-      fail(`${where}: tags are missing`);
+      fail(`${label}: ${where}: tags are missing`);
     } else {
       for (const tag of operation.tags) {
-        if (!declaredTags.has(tag)) fail(`${where}: undeclared tag ${tag}`);
+        if (!declaredTags.has(tag)) fail(`${label}: ${where}: undeclared tag ${tag}`);
         usedTags.add(tag);
       }
     }
 
     const templateParams = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
     if (!Array.isArray(operation.parameters)) {
-      fail(`${where}: parameters must be an array`);
+      fail(`${label}: ${where}: parameters must be an array`);
     } else {
       const pathParams = operation.parameters
         .filter((param) => param.in === 'path')
@@ -132,33 +218,33 @@ function validate(locale, spec) {
         templateParams.length !== pathParams.length ||
         templateParams.some((name) => !pathParams.includes(name))
       ) {
-        fail(`${where}: path parameters do not match the template`);
+        fail(`${label}: ${where}: path parameters do not match the template`);
       }
     }
 
     const responses = operation.responses ?? {};
     const codes = Object.keys(responses);
-    if (codes.length === 0) fail(`${where}: responses are missing`);
+    if (codes.length === 0) fail(`${label}: ${where}: responses are missing`);
     if (!codes.some((code) => /^[23]\d\d$/.test(code))) {
-      fail(`${where}: no success response`);
+      fail(`${label}: ${where}: no success response`);
     }
 
     const access = operation['x-nanofile-access'];
     if (!['public', 'session-only', 'capability'].includes(access)) {
-      fail(`${where}: invalid x-nanofile-access ${access}`);
+      fail(`${label}: ${where}: invalid x-nanofile-access ${access}`);
     }
     const security = operation.security ?? [];
     if (access === 'public' && security.length !== 0) {
-      fail(`${where}: public operations must not require a credential`);
+      fail(`${label}: ${where}: public operations must not require a credential`);
     }
     if (access === 'session-only' && !security.some((item) => item.sessionCookie)) {
-      fail(`${where}: session-only operations must use the sessionCookie scheme`);
+      fail(`${label}: ${where}: session-only operations must use the sessionCookie scheme`);
     }
     if (access === 'capability' && !security.some((item) => item.bearerAuth)) {
-      fail(`${where}: capability operations must use bearerAuth`);
+      fail(`${label}: ${where}: capability operations must use bearerAuth`);
     }
     if (typeof operation['x-nanofile-try-it'] !== 'boolean') {
-      fail(`${where}: x-nanofile-try-it must be a boolean`);
+      fail(`${label}: ${where}: x-nanofile-try-it must be a boolean`);
     }
     const multipart = Boolean(operation.requestBody?.content?.['multipart/form-data']);
     const expectedTryIt = !(
@@ -167,20 +253,20 @@ function validate(locale, spec) {
       multipart
     );
     if (operation['x-nanofile-try-it'] !== expectedTryIt) {
-      fail(`${where}: x-nanofile-try-it should be ${expectedTryIt}`);
+      fail(`${label}: ${where}: x-nanofile-try-it should be ${expectedTryIt}`);
     }
 
     if (PUBLIC_SHAPES.has(shape) && access !== 'public') {
-      fail(`${where}: listed as public in config.mjs but classified ${access}`);
+      fail(`${label}: ${where}: listed as public in config.mjs but classified ${access}`);
     }
     if (SESSION_ONLY_SHAPES.has(shape) && access !== 'session-only') {
-      fail(`${where}: listed as session-only in config.mjs but classified ${access}`);
+      fail(`${label}: ${where}: listed as session-only in config.mjs but classified ${access}`);
     }
   }
 
   for (const tag of usedTags) {
-    const localized = Object.values(PAGE_TAGS).map((entry) => entry[locale].name);
-    if (!localized.includes(tag)) fail(`${label}: tag ${tag} is not in the page tag table`);
+    const localized = Object.values(TAGS).map((entry) => entry[locale].name);
+    if (!localized.includes(tag)) fail(`${label}: tag ${tag} is not in the tag table`);
   }
   return usedTags;
 }

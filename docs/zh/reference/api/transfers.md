@@ -1,30 +1,26 @@
-# 上传与下载
+---
+description: 搬运字节的能力 URL——下载、上传、块传输与 ZIP 归档。
+---
 
-搬运字节的接口。多数不直接用账号令牌认证：API 先签发短命的**能力 URL**（`/files/<token>/<filename>`、`/upload-api/<token>`、`/blks/<token>/…`），客户端再去取或 POST。生成链接的接口在 [资料库](/zh/reference/api/libraries#get-api2-repos-repo-id-upload-link)。
+# 传输 URL
 
-源码：`server/src/handler/web/upload.rs`、`server/src/handler/web/download.rs`、`server/src/handler/web/zip_download.rs`、`server/src/handler/file.rs`；测试：`server/tests/sync_test.rs`、`server/tests/upload_link_test.rs`。
+字节搬运分两半。REST 接口——文件内容、断点续传状态、块下载与 ZIP 任务——在[交互式参考](/zh/reference/api/interactive)的 **上传与下载** 分组里。本页记录这些接口签发、客户端再去请求的 URL。
+
+这些 URL 多数不直接用账号令牌认证：API 先签发短命的**能力 URL**（`/files/<token>/<filename>`、`/upload-api/<token>`、`/blks/<token>/…`），客户端再去取或 POST。生成链接的接口在 **资料库** 分组（[`GET /api2/repos/{repo_id}/upload-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-upload-link) 及其同类）。
 
 ## 一次传输怎么发生
 
-1. 客户端调用 `GET /api2/repos/{repo_id}/upload-link/?p=/dir`（或 `.../update-link/`），拿到绑定资料库、用户与目录的绝对 URL。
+1. 客户端调用 [`GET /api2/repos/{repo_id}/upload-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-upload-link)（或 `.../update-link/`），拿到绑定资料库、用户与目录的绝对 URL。
 2. 客户端向该 URL POST `multipart/form-data`。链接接口接受相同表单：可选的 `parent_dir`（上传）或 `target_file`（更新）、`relative_path`、`replace`，以及每个文件一个 `file` 段。
-3. 下载时，`GET /api2/repos/{repo_id}/file/?p=…` 返回 `/files/<token>/<filename>` URL；取它会流式返回字节，支持 `Range` 与 `If-None-Match`。
+3. 下载时，[`GET /api2/repos/{repo_id}/file/`](/zh/reference/api/operations/get-api2-repos-repo-id-file) 返回 `/files/<token>/<filename>` URL；取它会流式返回字节，支持 `Range` 与 `If-None-Match`。
 
 令牌在内存里、寿命很短，使用时重新核对当前成员关系，因此吊销权限会让未使用的链接失效。
-
-## 下载文件字节 {#get-repos-repo-id-files-path}
-
-`GET /repos/{repo_id}/files/{path}?dl=<0|1>`
-
-用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 强制 `Content-Disposition: attachment`；默认内联，供预览使用。
-
-支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。
 
 ## 通过链接下载 {#get-files-token-filename}
 
 `GET /files/{token}/{filename}`
 
-流式返回签发令牌时指定的文件；filename 段只用于 `Content-Disposition` 与内容类型，与 seafile-server 的 `accessCB` 相同（令牌才是权威）。`Range` 与 `If-None-Match` 处理同上。每次请求都会重新核对令牌权限；无效或过期令牌返回 `400`。
+流式返回签发令牌时指定的文件；filename 段只用于 `Content-Disposition` 与内容类型，与 seafile-server 的 `accessCB` 相同（令牌才是权威）。`Range` 与 `If-None-Match` 的处理同[文件内容接口](/zh/reference/api/operations/get-repos-repo-id-files-path)。每次请求都会重新核对令牌权限；无效或过期令牌返回 `400`。
 
 令牌 URL 每次签发都不同，可缓存一小时（`Cache-Control: max-age=3600`）。
 
@@ -34,11 +30,9 @@
 
 返回文件的一个块，供逐块解密的客户端使用。块按内容寻址且不可变，因此带 `Cache-Control: max-age=3600`。
 
-URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/zh/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，绑定资料库与调用者，并记下它可服务的文件；接口仍会校验所请求的块属于该文件。
+URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，绑定资料库与调用者，并记下它可服务的文件；接口仍会校验所请求的块属于该文件。
 
-带文件 id 的自包含旧拼写仍然可用（位于 Nanofile 命名空间），供变更前签发出去的链接使用：
-
-`GET /api/transfers/blks/{token}/{file_id}/{block_id}`
+带文件 id 的自包含旧拼写仍由 Nanofile 命名空间提供，供变更前签发出去的链接使用；见[下载单个块（Nanofile 命名空间）](/zh/reference/api/operations/get-api-transfers-blks-token-file-id-block-id)。
 
 ## 上传文件 {#post-upload-api-token}
 
@@ -61,7 +55,7 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 [{ "id": "…", "name": "notes.txt", "size": 1204 }]
 ```
 
-**断点续传** —— 发送 `Content-Range: bytes <start>-<end>/<total>` 与 `Content-Length`；每个分块暂存到临时文件，最后一个分块提交。分块请求只能带一个文件。`/upload-aj/{token}`、`/upload-api/{token}`、`/update-aj/{token}`、`/update-api/{token}` 都实现了它；`/api2/repos/{repo_id}/file/` 收到 `Content-Range` 仍返回 `400`。见[已上传字节](#get-api-v2-1-repos-repo-id-file-uploaded-bytes)。
+**断点续传** —— 发送 `Content-Range: bytes <start>-<end>/<total>` 与 `Content-Length`；每个分块暂存到临时文件，最后一个分块提交。分块请求只能带一个文件。`/upload-aj/{token}`、`/upload-api/{token}`、`/update-aj/{token}`、`/update-api/{token}` 都实现了它；`/api2/repos/{repo_id}/file/` 收到 `Content-Range` 仍返回 `400`。见[已上传字节](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes)。
 
 需要写令牌。加密资料库要先缓存库密钥：通过 `?op=setpassword`（或 v2.1 `set-password/`）提供库密码；签发仓库上传链接本身不会做这件事。可分享的上传链接（`/api/v2.1/upload-links/`）对加密库直接拒绝。
 
@@ -74,6 +68,8 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 ## 更新文件 {#post-update-api-token}
 
 `POST /update-api/{token}`
+
+`POST /update-aj/{token}`
 
 替换已有文件内容。multipart 请求体：
 
@@ -91,8 +87,6 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 
 `/update-api/{token}` 与 `/update-aj/{token}` 也支持断点续传（带一个 file 段的 `Content-Range`）；见[上传文件](#post-upload-api-token)。
 
-`POST /update-aj/{token}`
-
 ## 上传块 {#post-upload-blks-api-token}
 
 `POST /upload-blks-api/{token}`
@@ -109,42 +103,36 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 
 `POST /upload-raw-blks-api/{token}`
 
-移动端块上传流程的原始块阶段，与提交 URL 一起由 `POST /api2/repos/{repo_id}/upload-blks-link/` 签发。每个 `file` 段是一个块：段里的 filename 是块 id，必须等于 `sha1(内容)`。响应为 `{"success": true}`；块列表随后通过 `/upload-blks-api/{token}?commitonly=true` 提交。
+移动端块上传流程的原始块阶段，与提交 URL 一起由 [`POST /api2/repos/{repo_id}/upload-blks-link/`](/zh/reference/api/operations/post-api2-repos-repo-id-upload-blks-link) 签发。每个 `file` 段是一个块：段里的 filename 是块 id，必须等于 `sha1(内容)`。响应为 `{"success": true}`；块列表随后通过 `/upload-blks-api/{token}?commitonly=true` 提交。
 
 ## 更新块 {#post-update-blks-api-token}
 
 `POST /update-blks-api/{token}`
 
-对应的更新入口，由更新块链接（`GET /api2/repos/{repo_id}/update-blks-link/`）签发。请求体是提交表单：`target_file`（已存在文件的绝对路径）、`blockids`（JSON 数组）与 `file_size`；`commitonly` 放在查询串里。服务器原地替换该文件。目标不存在返回 `441`（`SEAF_HTTP_RES_NOT_EXISTS`），目标是目录返回 `409`。
+对应的更新入口，由更新块链接（[`GET /api2/repos/{repo_id}/update-blks-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-update-blks-link)）签发。请求体是提交表单：`target_file`（已存在文件的绝对路径）、`blockids`（JSON 数组）与 `file_size`；`commitonly` 放在查询串里。服务器原地替换该文件。目标不存在返回 `441`（`SEAF_HTTP_RES_NOT_EXISTS`），目标是目录返回 `409`。
 
 块必须已经在存储中（先通过 `/upload-blks-api/{token}` 的块上传阶段写入）。加密资料库会被拒绝，原因同上。
-
-## 已上传字节 {#get-api-v2-1-repos-repo-id-file-uploaded-bytes}
-
-`GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/?file_name=<name>&parent_dir=<dir>&blockids=<json>`
-
-断点续传状态：服务器已经持有该文件的多少字节。暂存临时文件的实际偏移优先于已上传块数。
-
-**响应 `200`** —— `{"uploadedBytes": 1048576}`，带 `Accept-Ranges: bytes`。
-
-需要 `file.write`。
-
-## 启动 ZIP 下载 {#post-api-v2-1-repos-repo-id-zip-task}
-
-`POST /api/v2.1/repos/{repo_id}/zip-task/`
-
-为选定条目创建压缩包令牌。
-
-**请求体** —— JSON `{"parent_dir": "/", "dirents": ["a", "b"]}`，或 `multipart/form-data`（`parent_dir` 字段 + 重复的 `dirents` 字段，网页界面用这种）。
-
-**响应 `200`** —— `{"zip_token": "…"}`。压缩包从 [`GET /zip/{token}`](#get-zip-token) 取。
-
-请求的名称会去重并限制数量；空列表返回 `400`，选不出文件返回 `404`，超过单包条目/字节上限返回 `429`。需要 `file.read`。
 
 ## 下载 ZIP {#get-zip-token}
 
 `GET /zip/{token}`
 
-流式返回压缩包并消耗令牌。条目清单在签发令牌时已确定；使用时只重新核对用户权限，因此被吊销的用户无法下载之前生成的包。一个令牌只能下载一次。
+流式返回压缩包并消耗令牌。条目清单在签发令牌时已确定；使用时只重新核对用户权限，因此被吊销的用户无法下载之前生成的包。一个令牌只能下载一次。令牌本身由 [`POST /api/v2.1/repos/{repo_id}/zip-task/`](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-zip-task) 签发。
 
-**Seafile** —— 传输流程与字段名与 seahub 相同。差异：返回的上传/更新 URL 是 `/upload-api/<token>` 与 `/update-api/<token>`，而不是 `/seafhttp/upload-api/<token>`（客户端原样使用返回的 URL）；下载 URL 是根路径的 `/files/<token>/<filename>`，与 fileserver 注册的路径相同；`POST /api2/repos/{repo_id}/file/` 还接受直接的 multipart 上传，官方参考没有记录；省略 `parent_dir` 时回退到令牌绑定的目录，fileserver 则直接拒绝；更新请求里的 `head` 会被接受，但提交串行发生在当前 HEAD 上；`replace` 另外接受 `true`。
+## 渲染资源 {#get-avatar-image}
+
+`GET /avatar/render_primary/{email}/{size}/`
+
+[`GET /api2/avatars/user/{email}/resized/{size}/`](/zh/reference/api/operations/get-api2-avatars-user-email-resized-size) 返回的头像 URL 背后的图片字节。不要求认证，因为头像 URL 会被嵌进页面与客户端；未知用户或没有头像的账号得到默认头像 SVG。缩略图首次访问时生成并缓存（`Cache-Control: private, max-age=86400`）。
+
+路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签把 `<img>` 指向那个视图。seahub 用跳转到 `/media/avatars/…` 的方式应答；本服务器没有 `/media` 前缀，直接返回字节，浏览器两种方式都能拿到图。0.1.23 及以前发布的 `/avatars/user/{email}/resized/{size}/` 拼写会返回永久跳转。
+
+## Seafile 差异 {#seafile-differences}
+
+传输流程与字段名与 seahub 相同。差异：
+
+- 返回的上传/更新 URL 是 `/upload-api/<token>` 与 `/update-api/<token>`，而不是 `/seafhttp/upload-api/<token>`（客户端原样使用返回的 URL）；
+- 下载 URL 是根路径的 `/files/<token>/<filename>`，与 fileserver 注册的路径相同；
+- `POST /api2/repos/{repo_id}/file/` 还接受直接的 multipart 上传，官方参考没有记录；
+- 省略 `parent_dir` 时回退到令牌绑定的目录，fileserver 则直接拒绝；
+- 更新请求里的 `head` 会被接受，但提交串行发生在当前 HEAD 上；`replace` 另外接受 `true`。

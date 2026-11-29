@@ -1,9 +1,5 @@
 # 账号与管理
 
-已认证账号的自身资料、头像、少量管理接口，以及公开的服务器信息接口。
-
-源码：`server/src/handler/account.rs`、`server/src/handler/avatar.rs`、`server/src/handler/user_avatar.rs`、`server/src/handler/users.rs`、`server/src/handler/server_info.rs`、`server/src/handler/notifications.rs`、`server/src/service/user/account.rs`。
-
 ## 获取账号信息 {#get-api2-account-info}
 
 `GET /api2/account/info/`
@@ -42,7 +38,6 @@
 
 需要 `account.write`；带该能力的密钥可以调用。
 
-
 ## 获取头像 {#get-api2-avatars-user-email-resized-size}
 
 `GET /api2/avatars/user/{email}/resized/{size}/`
@@ -56,14 +51,6 @@
 ```
 
 接口从不泄露邮箱是否存在：未知用户或没有头像时返回默认头像 URL，`is_default: true`、`mtime: 0`。需要 `account.read`。
-
-## 获取头像图片 {#get-avatar-image}
-
-`GET /avatar/render_primary/{email}/{size}/`
-
-上面 `url` 指向的图片字节。匿名提供，因为头像 URL 会嵌在页面与客户端里；未知用户或没有头像的账号得到 SVG 默认图。缩略图首次访问时生成并缓存（`Cache-Control: private, max-age=86400`）。
-
-该路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签就把 `<img>` 指到这里。seahub 对该视图返回到 `/media/avatars/…` 的重定向；本服务没有 `/media` 前缀，直接返回图片字节，浏览器两种方式都能拿到图。0.1.23 及更早版本的根路径拼写 `/avatars/user/{email}/resized/{size}/` 会永久重定向到这里。
 
 ## 上传头像 {#post-api-v2-1-user-avatar}
 
@@ -175,6 +162,7 @@
 仅管理员；路径段是邮箱。删除账号及其数据。**响应 `200`** —— `{"success": true}`。需要 `admin.user.write`。
 
 拥有共享或公开资料库的账号在把资料库恢复为私有前不能删除（返回 `400`）；本服务宁可拒绝，也不静默撤销所有接收者的访问。
+
 ## 未读消息 {#get-api2-unseen-messages}
 
 `GET /api2/unseen_messages/`

@@ -1,9 +1,5 @@
 # 元数据与搜索
 
-Nanofile 实现的 Seafile 元数据服务、标签接口，以及两套搜索 API 与索引控制。元数据在上游是 Seafile Pro 功能；这里始终可用，只保存标签与按文件的键值记录。
-
-源码：`server/src/handler/metadata.rs`、`server/src/handler/search.rs`、`server/src/handler/reindex.rs`、`server/src/service/fs/metadata.rs`、`server/src/service/fs/search.rs`；测试：`server/tests/metadata_test.rs`、`server/tests/index_test.rs`、`server/tests/api_v21_test.rs`。
-
 ## 获取元数据配置 {#get-api-v2-1-repos-repo-id-metadata}
 
 `GET /api/v2.1/repos/{repo_id}/metadata/`

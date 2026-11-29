@@ -1,57 +1,8 @@
 # API keys and credentials
 
-Nanofile's own credential model: scoped API keys for scripts and third-party
-tools, and the inventory of everything long-lived an account holds. None of this
-is part of Seafile's API; the official clients do not use it.
-
-Key management is **session-only** (`POST /api2/auth-token/` tokens included):
-an API key can never mint or read another key. A key that could do so would be
-able to widen its own access.
-
 Source: `server/src/handler/api_key.rs`, `server/src/handler/credential.rs`,
 `server/src/handler/devices.rs`, `server/src/service/api_key.rs`,
 `server/src/domain/capability.rs`.
-
-## Capabilities
-
-A key is a set of independently grantable capabilities plus a library scope. An
-endpoint's page names the capability it requires. Capabilities are grouped by
-domain:
-
-| Domain | Capability ids |
-| --- | --- |
-| account | `account.read`, `account.write` |
-| device | `device.read`, `device.write` |
-| library | `library.read`, `library.create`, `library.update`, `library.delete`, `library.password` |
-| file | `file.read`, `file.write`, `file.delete` |
-| trash | `trash.read`, `trash.write` |
-| history | `history.read` |
-| sharing | `share_link.read`, `share_link.write`, `upload_link.read`, `upload_link.write` |
-| metadata | `metadata.read`, `metadata.write`, `tag.read`, `tag.write` |
-| discovery | `star.read`, `star.write`, `activity.read`, `search.read`, `search.write`, `search.reindex` |
-| sync | `sync.read`, `sync.write`, `sync.token` |
-| notification | `notification.read` |
-| webdav | `webdav.read`, `webdav.write` |
-| admin | `admin.user.read`, `admin.user.write` |
-| key | `key.read`, `key.write` (reserved: never granted, because key management is session-only) |
-
-A write capability implies the matching read capability; `sync.token` also
-implies `sync.write` and `sync.read`. Unknown ids are rejected. The live list is
-[`GET /api/keys/catalog/`](#get-api2-api-keys-catalog), which also returns
-each capability's `enforced_by` routes.
-
-## Presets
-
-The catalog exposes presets; they expand to ordinary capability sets and can be
-edited before saving.
-
-| Preset | Purpose |
-| --- | --- |
-| `sync_client_rw`, `sync_client_ro` | A third-party sync client |
-| `webdav_rw`, `webdav_ro` | A WebDAV client |
-| `ci_upload` | Upload into one library without deleting |
-| `readonly_all` | Read-only across the user surface |
-| `full` | Everything except the reserved `key.*` |
 
 ## Get the capability catalog {#get-api2-api-keys-catalog}
 

@@ -1,10 +1,5 @@
 # Libraries
 
-Libraries (Seafile's `repo`) are the top-level trees users sync and share. This
-page covers listing, creating and modifying a library, its transfer links, and
-the password of an encrypted library. Directory and file contents are on
-[Directories](/reference/api/directories) and [Files](/reference/api/files).
-
 Source: `server/src/handler/repos.rs`, `server/src/handler/password.rs`,
 `server/src/handler/chunked_upload.rs`,
 `server/src/service/repo/service.rs`, `server/src/service/repo/password.rs`.
@@ -162,7 +157,7 @@ Requires `library.read`.
 
 `GET /api/v2.1/repos/{repo_id}/`
 
-One item in the list shape above. Requires `library.read`.
+One library, in the same shape as a list item. Requires `library.read`.
 
 ## Delete a library (v2.1) {#delete-api-v2-1-repos-repo-id}
 

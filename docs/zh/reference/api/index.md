@@ -1,10 +1,18 @@
+---
+description: Nanofile 提供的全部 HTTP 接口面、它遵循的约定，以及接口参考放在哪里。
+---
+
 # API 参考
 
-本节记录 Nanofile 提供的全部 HTTP 接口：Seafile 客户端与脚本使用的 REST API、同步协议、WebDAV、通知 WebSocket，以及网页界面调用的传输接口。每页描述请求、响应与错误；[兼容性页](/zh/reference/api/compatibility) 记录每个接口与 Seafile 官方 API 参考的对应关系。
+Nanofile 讲 Seafile 的线上协议。本节覆盖服务器提供的全部 HTTP 接口面：
 
-本参考描述的是服务器**实际**返回的行为。某个接口与上游 Seafile 刻意不同时，差异会写在该接口页，并汇总到兼容性页。
+- `/api2/` 与 `/api/v2.1/` 上的 **REST API**，官方桌面端、移动端与同步客户端在用；
+- Nanofile 自有的 **`/api/` 命名空间**，Seafile 没有这部分：API 密钥、凭据清单、缩略图、EXIF 元数据与搜索索引控制；
+- **同步协议**、**WebDAV**、**通知 WebSocket** 与**传输 URL**，它们各自单独成页，因为它们是协议而不是 REST 资源。
 
-想直接试接口而不是读接口？[交互式参考](/zh/reference/api/interactive) 把同样的接口渲染成 OpenAPI 3.1 文档，每个接口都带 Playground；文档本身也可以从那一页下载。
+REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参考](/zh/reference/api/interactive) 渲染这份文档：按主题分组，每个接口都带一个向自选服务器发真实请求的 Playground。每个接口还各自有一页——侧边栏里的 **API 接口** 分组——承载同样的描述、所需能力、参数、响应与 Playground。文档本身可以从 [`openapi.json`](/nanofile/openapi.json)（英文）与 [`openapi.zh.json`](/nanofile/openapi.zh.json)（中文）下载。
+
+[与 Seafile 的兼容性](/zh/reference/api/compatibility) 是与官方 Seafile API 参考的逐接口对照：哪些一致、哪些有差异、哪些上游接口本服务器没有实现。
 
 ## 接口面
 
@@ -16,18 +24,23 @@
 | `/seafhttp/` | 客户端守护进程与服务器之间的同步协议，见 [同步协议](/zh/reference/api/sync)。 |
 | `/dav/{repo_id}/` | WebDAV，见 [WebDAV](/zh/reference/api/webdav)。 |
 | `/notification` | 客户端订阅资料库更新的 WebSocket，见 [通知 WebSocket](/zh/reference/api/notification)。 |
-| `/files/`、`/upload-aj/`、`/upload-api/`、`/upload-blks-api/`、`/upload-raw-blks-api/`、`/update-aj/`、`/update-api/`、`/update-blks-api/`、`/blks/`、`/zip/`、`/repos/{repo_id}/files/` | 传输接口。API 返回这些 URL，网页界面也直接调用；见 [上传与下载](/zh/reference/api/transfers)。 |
-| `/health` | 运行状态探针，返回 `200` 与进程代号头。不属于 API。 |
+| `/files/`、`/blks/`、`/upload-api/`、`/upload-aj/`、`/upload-blks-api/`、`/upload-raw-blks-api/`、`/update-api/`、`/update-aj/`、`/update-blks-api/`、`/zip/`、`/repos/{repo_id}/files/` | 字节传输。API 返回这些 URL，网页界面也直接调用；见 [传输 URL](/zh/reference/api/transfers)。 |
+| `/health` | 运行状态探针，返回 `200` 与进程代号头。不属于 API，也不在 OpenAPI 文档里。 |
 
 `GET /api2/server-info/` 返回本服务器对外声明的 Seafile 版本（`server.version`，默认 `8.0.0`）。客户端据此裁剪功能；本参考描述实际存在的路由，而不只是该版本号隐含的能力。
 
-## 术语
+### 公开页面
 
-- **资料库**（`repo`）—— 一棵顶层同步树。id 是 36 位 UUID，在路径里写作 `{repo_id}`。
-- **目录项**（dirent）—— 一个目录条目，可能是文件或目录，带名称、大小、修改时间与权限。
-- **提交**（commit）—— 资料库的不可变快照，id 是按 [Seafile 兼容性](/zh/dev/protocol#提交-id) 计算出的 40 位 SHA-1。
-- **FS 对象** —— 存储的文件或目录对象，id（`oid`、`fs_id`）是其序列化形式的 SHA-1。目录对象是 Seafile version 1。
-- **权限** —— 只读 `"r"` 或读写 `"rw"`。Nanofile 按资料库授权（所有者或成员），没有目录级分享。
+分享链接的 `link` 字段指向 HTML 页面而非 API 接口：
+
+| URL | 提供什么 |
+| --- | --- |
+| `/f/{token}` | 被分享文件的预览与下载页。`POST` 提交密码表单。 |
+| `/d/{token}` | 被分享目录的列表页。`POST` 提交密码表单。 |
+| `/d/{token}/files/{path}` | 被分享目录中的单个文件。 |
+| `/u/{token}` | 上传链接的匿名上传页。`POST` 上传（带密码表单）。 |
+
+这些页面面向浏览器；API 客户端使用 **分享** 分组下的分享链接与上传链接接口。
 
 ## 认证 {#authentication}
 
@@ -42,18 +55,38 @@
 
 `/seafhttp/` 接受库同步令牌（官方客户端用这种）、带 `sync.read`/`sync.write` 的 API 密钥，或账号令牌；URL 中的资料库必须在凭据的范围内。
 
-账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/authentication#post-api2-auth-token) 用账号密码换取。API 密钥是 Nanofile 自己的凭据，见 [API 密钥与凭据](/zh/reference/api/api-keys)。账号令牌与 API 密钥同样可用于 Nanofile 的 `/api/` 命名空间；密钥的能力与资料库范围在那里同样生效。
+账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号密码换取。API 密钥是 Nanofile 自己的凭据，带显式的能力与资料库范围；能力模型、预设以及令牌与密钥的区别见 [认证与凭据](/zh/reference/api/authentication)。
 
 公开接口是 `POST /api2/auth-token/`、`GET /api2/ping/`、`GET /api2/server-info/`、两个 `/api2/client-sso-link/` 接口与 `POST /api2/device-wiped/`。其余接口没有凭据一律 `401`。
 
-资料库只读成员（`r`）只能读；写操作返回 `403`。API 密钥还需要对应能力——每个接口页会写明能力 id。
+资料库只读成员（`r`）只能读；写操作返回 `403`。API 密钥还需要对应能力——每个接口页会写明所需的能力 id。
+
+## 资料库共享 {#library-sharing}
+
+资料库默认只对所有者可见。拥有该资料库的**管理员**可以在三种互斥的可见性之间设置：
+
+| 可见性 | 谁能看到 | 权限 |
+| --- | --- | --- |
+| `private` | 所有者 | `rw` |
+| `shared` | `repo_members` 中的账号 | 按成员：`r` 或 `rw`（默认 `r`） |
+| `public` | 全部启用中的账号 | 仅 `r` |
+
+只有拥有该资料库的管理员可以改动这些；没有群组共享，也没有目录级共享（`p` 参数必须是 `/`）。加密资料库只能是 `private`。这些是 Nanofile 对 Seafile 接口面的扩展：官方客户端把 `shared` 资料库显示为 `srepo`（“Shared with me”），把 `public` 资料库显示为没有群组 id 的 `grepo`（“Shared with all”）。`related-users` 接口列出所有者和显式成员，而不是所有能读公开资料库的账号。线上契约在侧边栏 **分享** 分组下。
+
+## 术语
+
+- **资料库**（`repo`）—— 一棵顶层同步树。id 是 36 位 UUID，在路径里写作 `{repo_id}`。
+- **目录项**（dirent）—— 一个目录条目，可能是文件或目录，带名称、大小、修改时间与权限。
+- **提交**（commit）—— 资料库的不可变快照，id 是按 [Seafile 兼容性](/zh/dev/protocol#提交-id) 计算出的 40 位 SHA-1。
+- **FS 对象** —— 存储的文件或目录对象，id（`oid`、`fs_id`）是其序列化形式的 SHA-1。目录对象是 Seafile version 1。
+- **权限** —— 只读 `"r"` 或读写 `"rw"`。见[资料库共享](#library-sharing)。
 
 ## 请求
 
-- 请求体是 JSON（`application/json`）、URL 编码表单，或接口页注明的 `multipart/form-data`；同时接受多种编码的接口按 `Content-Type` 分支解析。
+- 请求体是 JSON（`application/json`）、URL 编码表单，或接口注明的 `multipart/form-data`；同时接受多种编码的接口按 `Content-Type` 分支解析。
 - 路径参数写作 `{repo_id}`；查询参数单独列出。路径值必须 URL 编码。
 - 文件与目录路径是绝对路径（`/a/b.txt`），通过 `p`（或 `path`）查询参数传递，不作为 URL 段。
-- Seafile 在同一路径上重载 `POST`：`POST /api2/repos/{repo_id}/file/` 按表单里的 `operation` 创建、重命名、移动、复制或回退。接口页列出支持的操作。
+- Seafile 在同一路径上重载 `POST`：`POST /api2/repos/{repo_id}/file/` 按表单里的 `operation` 创建、重命名、移动、复制或回退。接口描述里列出支持的操作。
 - Seafile 风格的布尔查询参数（`reloaddir` 等）按 seahub 的规则大小写不敏感地接受 `true`/`false`；serde 解析的带类型布尔参数只接受小写 `true`/`false`。
 
 ## 响应
@@ -97,7 +130,7 @@
 ## ID 与时间
 
 - `repo_id` 是 36 位 UUID。`commit_id`、`file_id`、`fs_id`、`oid`、`block_id` 是 40 位小写 SHA-1 十六进制字符串。
-- 多数时间戳是 **Unix 秒**（JSON 数字）。少数较新接口用 RFC 3339 字符串（`file/detail/`、`search-file`），而 `dir/detail/` 返回数字 `mtime`，seahub 返回字符串。每个接口页会说明。
+- 多数时间戳是 **Unix 秒**（JSON 数字）。少数较新接口用 RFC 3339 字符串（`file/detail/`、`search-file`），而 `dir/detail/` 返回数字 `mtime`，seahub 返回字符串。行为不同的接口会自己说明。
 
 ## 限制与策略
 
@@ -114,22 +147,3 @@
 - **一致** —— method 与路径模板相同；响应以接口页为准，允许 Nanofile 特有的附加字段。
 - **有差异** —— 功能存在，但 method、路径、凭据或响应形状不同；说明写清差异。
 - **未实现** —— 没有对应实现；说明给出最接近的替代方式。
-
-## 页面
-
-| 页面 | 内容 |
-| --- | --- |
-| [认证](/zh/reference/api/authentication) | 令牌、两步验证、客户端登录与 SSO |
-| [API 密钥与凭据](/zh/reference/api/api-keys) | API 密钥、能力、会话与设备 |
-| [账号与管理](/zh/reference/api/accounts) | 账号信息、头像、用户管理、服务器信息 |
-| [资料库](/zh/reference/api/libraries) | 资料库的创建与元数据、链接、密码 |
-| [目录](/zh/reference/api/directories) | 目录列表与目录操作 |
-| [文件与批量操作](/zh/reference/api/files) | 文件元数据、文件操作、批量复制/移动/删除 |
-| [上传与下载](/zh/reference/api/transfers) | 传输接口、断点续传、ZIP 下载 |
-| [历史、版本与回收站](/zh/reference/api/history) | 文件历史、版本与回收站 |
-| [分享](/zh/reference/api/sharing) | 分享链接、上传链接、管理员共享库、收藏、动态与群组桩 |
-| [元数据与搜索](/zh/reference/api/metadata) | 元数据、标签、搜索与索引 |
-| [同步协议](/zh/reference/api/sync) | `/seafhttp/` 接口 |
-| [通知 WebSocket](/zh/reference/api/notification) | 通知协议 |
-| [WebDAV](/zh/reference/api/webdav) | `/dav/` |
-| [与 Seafile API 的兼容性](/zh/reference/api/compatibility) | 逐接口对照 |

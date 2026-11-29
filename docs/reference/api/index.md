@@ -1,20 +1,34 @@
+---
+description: Every HTTP surface Nanofile serves, the conventions it follows, and where the endpoint reference lives.
+---
+
 # API reference
 
-This section documents every HTTP surface Nanofile serves: the REST API the
-Seafile clients and scripts use, the sync protocol, WebDAV, the notification
-WebSocket, and the transfer endpoints the web interface calls. Each page
-describes the request, the response and the errors; the
-[compatibility page](/reference/api/compatibility) records how each endpoint
-relates to Seafile's official API reference.
+Nanofile speaks Seafile's wire format. This section covers every HTTP surface the
+server serves:
 
-The reference describes what this server actually answers. Where an endpoint is
-deliberately different from upstream Seafile, the difference is stated on the
-endpoint's page and collected on the compatibility page.
+- the **REST API** on `/api2/` and `/api/v2.1/`, which the official desktop,
+  mobile and sync clients call;
+- Nanofile's own **`/api/` namespace**, which Seafile does not have: API keys, the
+  credential inventory, thumbnails, EXIF metadata and the search index controls;
+- the **sync protocol**, **WebDAV**, the **notification WebSocket** and the
+  **transfer URLs**, each on its own page, because they are protocols rather than
+  REST resources.
 
-Prefer trying requests instead of reading them? The
-[interactive reference](/reference/api/interactive) renders the same endpoints as
-an OpenAPI 3.1 document, with a Playground for every operation. The document
-itself is downloadable from that page.
+The REST operations are documented once, as an OpenAPI 3.1 contract. The
+[interactive reference](/reference/api/interactive) renders that document: it
+groups the operations by topic and gives each one a Playground that sends a real
+request to a server you choose. Every operation also has its own page — the
+**API operations** group in the sidebar — carrying the same description, the
+capability it needs, its parameters, its responses and the Playground. The
+document itself is downloadable from
+[`openapi.json`](/nanofile/openapi.json) (English) and
+[`openapi.zh.json`](/nanofile/openapi.zh.json) (Chinese).
+
+[Seafile API compatibility](/reference/api/compatibility) is the
+endpoint-by-endpoint comparison with the official Seafile API reference: which
+operations are the same, which differ, and which upstream operations this server
+does not implement.
 
 ## Surfaces
 
@@ -26,30 +40,31 @@ itself is downloadable from that page.
 | `/seafhttp/` | The sync protocol between a client daemon and the server. See [Sync protocol](/reference/api/sync). |
 | `/dav/{repo_id}/` | WebDAV. See [WebDAV](/reference/api/webdav). |
 | `/notification` | The WebSocket the clients subscribe to for library updates. See [Notification WebSocket](/reference/api/notification). |
-| `/files/`, `/upload-aj/`, `/upload-api/`, `/upload-blks-api/`, `/upload-raw-blks-api/`, `/update-aj/`, `/update-api/`, `/update-blks-api/`, `/blks/`, `/zip/`, `/repos/{repo_id}/files/` | Transfers. These are the URLs the API returns or the web interface calls; see [Uploads and downloads](/reference/api/transfers). |
-| `/health` | Operational health probe; answers `200` with the process generation header. Not part of the API. |
+| `/files/`, `/blks/`, `/upload-api/`, `/upload-aj/`, `/upload-blks-api/`, `/upload-raw-blks-api/`, `/update-api/`, `/update-aj/`, `/update-blks-api/`, `/zip/`, `/repos/{repo_id}/files/` | Byte transfers. These are the URLs the API returns or the web interface calls; see [Transfer URLs](/reference/api/transfers). |
+| `/health` | Operational health probe; answers `200` with the process generation header. Not part of the API and not covered by the OpenAPI document. |
 
 `GET /api2/server-info/` reports the Seafile version this server advertises
 (`server.version`, `8.0.0` by default). Clients gate features on that string;
 the reference describes the routes this server actually serves, not only the
 ones that version implies.
 
-## Terminology
+### Public pages
 
-- **Library** (`repo`) — a top-level synced tree. Its id is a 36-character UUID
-  and appears in every path as `{repo_id}`.
-- **Dirent** — one directory entry. A dirent is a file or a directory, with its
-  name, size, modification time and permission.
-- **Commit** — an immutable snapshot of a library. Its id is the 40-character
-  SHA-1 computed as described in [Seafile compatibility](/dev/protocol#commit-ids).
-- **FS object** — a stored file or directory object; its id (`oid`, `fs_id`) is
-  the SHA-1 of its serialized form. Directory objects are Seafile version 1.
-- **Permission** — read-only `"r"` or read-write `"rw"`. Nanofile grants
-  permissions per library (owner or member); there are no per-folder shares.
+A share link's `link` field points at an HTML page rather than an API endpoint:
+
+| URL | Serves |
+| --- | --- |
+| `/f/{token}` | A shared file's preview and download page. `POST` submits the password form. |
+| `/d/{token}` | A shared folder's listing page. `POST` submits the password form. |
+| `/d/{token}/files/{path}` | One file inside a shared folder. |
+| `/u/{token}` | An upload link's anonymous upload page. `POST` uploads (with the password form). |
+
+These pages are for browsers; API clients use the share-link and upload-link
+operations under **Sharing**.
 
 ## Authentication {#authentication}
 
-Every REST endpoint requires one of the four credentials below, unless it is
+Every REST operation requires one of the four credentials below, unless it is
 marked public. WebDAV authenticates with HTTP Basic (account email plus a WebDAV
 API key; see [WebDAV](/reference/api/webdav)), and `/notification/events` with a
 signed event JWT (see [Notification WebSocket](/reference/api/notification)).
@@ -65,24 +80,59 @@ signed event JWT (see [Notification WebSocket](/reference/api/notification)).
 key carrying `sync.read`/`sync.write`, or an account token; the library named in
 the URL must be within the credential's scope.
 
-An account token is minted by [`POST /api2/auth-token/`](/reference/api/authentication#post-api2-auth-token)
-with the account's username and password. API keys are Nanofile's own
-credential; see [API keys and credentials](/reference/api/api-keys). Account
-tokens and API keys also authenticate the Nanofile `/api/` namespace; the key's
-capabilities and library scope still apply there.
+An account token is minted by
+[`POST /api2/auth-token/`](/reference/api/operations/post-api2-auth-token) with the
+account's username and password. API keys are Nanofile's own credential, with
+explicit capabilities and a library scope; the capability model, the presets and
+the token-versus-key rules are on
+[Authentication and credentials](/reference/api/authentication).
 
-Public endpoints are `POST /api2/auth-token/`, `GET /api2/ping/`,
-`GET /api2/server-info/`, both `/api2/client-sso-link/` endpoints and
-`POST /api2/device-wiped/`. Everything else answers `401` without a credential.
+Public operations are
+`POST /api2/auth-token/`, `GET /api2/ping/`, `GET /api2/server-info/`, both
+`/api2/client-sso-link/` endpoints and `POST /api2/device-wiped/`. Everything
+else answers `401` without a credential.
 
 A read-only library membership (`r`) satisfies read operations only; writes
-answer `403`. An API key additionally needs the matching capability — an
-endpoint's page names it.
+answer `403`. An API key additionally needs the matching capability — every
+operation page names the capability it requires.
+
+## Library sharing {#library-sharing}
+
+A library is visible only to its owner by default. An **administrator** who owns
+a library can set one of three mutually exclusive visibility modes:
+
+| Visibility | Who can see it | Permission |
+| --- | --- | --- |
+| `private` | the owner | `rw` |
+| `shared` | the accounts in `repo_members` | per member: `r` or `rw` (default `r`) |
+| `public` | every active account | `r` only |
+
+Only an administrator who owns the library may change any of this; there is no
+group sharing and no folder-level sharing (the `p` parameter must be `/`).
+Encrypted libraries can only be `private`. These are Nanofile extensions to the
+Seafile surface: the official clients render a `shared` library as `srepo`
+("Shared with me") and a `public` library as `grepo` with no group id ("Shared
+with all"). The `related-users` operation lists the owner and the explicit
+members, not every account that can read a public library. The wire contract is
+under **Sharing** in the sidebar.
+
+## Terminology
+
+- **Library** (`repo`) — a top-level synced tree. Its id is a 36-character UUID
+  and appears in every path as `{repo_id}`.
+- **Dirent** — one directory entry. A dirent is a file or a directory, with its
+  name, size, modification time and permission.
+- **Commit** — an immutable snapshot of a library. Its id is the 40-character
+  SHA-1 computed as described in [Seafile compatibility](/dev/protocol#commit-ids).
+- **FS object** — a stored file or directory object; its id (`oid`, `fs_id`) is
+  the SHA-1 of its serialized form. Directory objects are Seafile version 1.
+- **Permission** — read-only `"r"` or read-write `"rw"`. See
+  [Library sharing](#library-sharing).
 
 ## Requests
 
 - Bodies are JSON (`application/json`), URL-encoded forms, or
-  `multipart/form-data` where the endpoint documents it. An endpoint that
+  `multipart/form-data` where the operation documents it. An endpoint that
   accepts several encodings parses by `Content-Type`.
 - Path parameters are shown as `{repo_id}`; query parameters are separate. Path
   values must be URL-encoded.
@@ -90,14 +140,14 @@ endpoint's page names it.
   `path`) query parameters, not as URL segments.
 - Seafile overloads `POST` on a resource path: `POST /api2/repos/{repo_id}/file/`
   creates, renames, moves, copies or reverts depending on the form's
-  `operation` field. The endpoint pages list the accepted operations.
+  `operation` field. The operation descriptions list the accepted operations.
 - Seafile-style boolean query parameters (`reloaddir` and the like) accept
   `true`/`false` case-insensitively, matching seahub's comparison. Typed boolean
   parameters parsed by serde accept only lowercase `true`/`false`.
 
 ## Responses
 
-Successful bodies are JSON unless the endpoint streams bytes. Errors are JSON
+Successful bodies are JSON unless the operation streams bytes. Errors are JSON
 with an `error_msg` field:
 
 ```json
@@ -147,8 +197,8 @@ Two shapes are special:
   `block_id` are 40-character lowercase SHA-1 hex strings.
 - Most timestamps are Unix epoch **seconds** encoded as JSON numbers. A few
   newer endpoints use RFC 3339 strings (`file/detail/`, `search-file`), and
-  `dir/detail/` reports a numeric `mtime` where seahub reports a string. Each
-  endpoint page states which one it returns.
+  `dir/detail/` reports a numeric `mtime` where seahub reports a string. The
+  operation that behaves differently says so.
 
 ## Limits and policies
 
@@ -157,41 +207,22 @@ Two shapes are special:
 - A request times out after `server.request_timeout_secs` (600 seconds).
 - Search is limited per user per minute (`auth.search_max_per_minute`); login
   failures trigger a per-address lockout (`auth.max_login_attempts`).
-- Pagination defaults and caps are documented per endpoint. `search` defaults to
-  10 hits per page with a maximum of 100; `search-file` is capped at 200 hits in
-  total; the activity feed defaults to 25; the trash defaults to 50.
+- Pagination defaults and caps are documented per operation. `search` defaults
+  to 10 hits per page with a maximum of 100; `search-file` is capped at 200 hits
+  in total; the activity feed defaults to 25; the trash defaults to 50.
 - CORS is answered for the origins in `server.cors_allowed_origins` (the site
   URL by default) on the API and transfer routes. WebDAV deliberately does not
   get the CORS layer.
 
 ## Compatibility with Seafile
 
-Each endpoint page ends with a **Seafile** note. The full comparison — every
+Each operation page ends with a **Seafile** note. The full comparison — every
 operation in the official API reference, grouped the way that reference groups
 them, plus the endpoints Seafile's server has but its reference does not
 document — is in [Seafile API compatibility](/reference/api/compatibility).
 
 - **Same** — the same method and path template; the response is documented on
-  the endpoint page and may carry Nanofile-specific additions.
+  the operation page and may carry Nanofile-specific additions.
 - **Differs** — the feature exists but the method, path, credential or response
   shape is different; the note says how.
 - **Missing** — not implemented; the note gives the closest alternative.
-
-## Pages
-
-| Page | Covers |
-| --- | --- |
-| [Authentication](/reference/api/authentication) | Tokens, two-factor authentication, client login and SSO |
-| [API keys and credentials](/reference/api/api-keys) | API keys, their capabilities, sessions and devices |
-| [Accounts and administration](/reference/api/accounts) | Account info, avatars, user administration, server info |
-| [Libraries](/reference/api/libraries) | Library creation and metadata, links, passwords |
-| [Directories](/reference/api/directories) | Directory listings and directory operations |
-| [Files and batch operations](/reference/api/files) | File metadata, file operations, batch copy/move/delete |
-| [Uploads and downloads](/reference/api/transfers) | Transfer endpoints, resumable uploads, ZIP downloads |
-| [History, revisions and trash](/reference/api/history) | File history, revisions and the trash |
-| [Sharing](/reference/api/sharing) | Share links, upload links, administrator library sharing, stars, activity and group stubs |
-| [Metadata and search](/reference/api/metadata) | Metadata, tags, search and indexing |
-| [Sync protocol](/reference/api/sync) | `/seafhttp/` endpoints |
-| [Notification WebSocket](/reference/api/notification) | The notification protocol |
-| [WebDAV](/reference/api/webdav) | `/dav/` |
-| [Seafile API compatibility](/reference/api/compatibility) | The endpoint-by-endpoint comparison |

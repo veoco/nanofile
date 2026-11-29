@@ -30,13 +30,13 @@
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Obtain account token](https://seafile-api.readme.io/reference/post_api2-auth-token)<br>`POST /api2/auth-token/` | 一致 | [本地接口](/zh/reference/api/authentication#post-api2-auth-token) |  |
+| [Obtain account token](https://seafile-api.readme.io/reference/post_api2-auth-token)<br>`POST /api2/auth-token/` | 一致 | [本地接口](/zh/reference/api/operations/post-api2-auth-token) |  |
 
 ### Repo-Token
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/libraries#get-api2-repo-tokens) | 旧版 `/api2/repo-tokens/` 签发同步令牌，没有 HTTP repo-token 接口。需要受限访问请用 `/api/keys/`。 |
+| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repo-tokens) | 旧版 `/api2/repo-tokens/` 签发同步令牌，没有 HTTP repo-token 接口。需要受限访问请用 `/api/keys/`。 |
 
 ## Via Repo-Token
 
@@ -46,9 +46,9 @@
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List repo api tokens](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-api-tokens)<br>`GET /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/api-keys#get-api2-api-keys) | 没有对应的路由；API 密钥是等效的受限凭据。 |
-| [Update repo api token](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`PUT /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | 有差异 | [本地接口](/zh/reference/api/api-keys#put-api2-api-keys-id) | 未实现。可通过 `/api/keys/{id}/` 重命名或调整 API 密钥。 |
-| [Delete repo api token](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | 有差异 | [本地接口](/zh/reference/api/api-keys#delete-api2-api-keys-id) | 未实现。请吊销等效的 API 密钥。 |
+| [List repo api tokens](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-api-tokens)<br>`GET /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-keys) | 没有对应的路由；API 密钥是等效的受限凭据。 |
+| [Update repo api token](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`PUT /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-keys-id) | 未实现。可通过 `/api/keys/{id}/` 重命名或调整 API 密钥。 |
+| [Delete repo api token](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api-keys-id) | 未实现。请吊销等效的 API 密钥。 |
 
 ### Dir / Files
 
@@ -118,21 +118,21 @@
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get account info](https://seafile-api.readme.io/reference/get_api2-account-info)<br>`GET /api2/account/info/` | 有差异 | [本地接口](/zh/reference/api/accounts#get-api2-account-info) | 响应不包含 seahub 的 `login_id`、`is_staff`、`email_notification_interval`、`institution`、`department`。 |
-| [Get client token](https://seafile-api.readme.io/reference/post_api2-client-login)<br>`POST /api2/client-login/` | 一致 | [本地接口](/zh/reference/api/authentication#post-api2-client-login) |  |
+| [Get account info](https://seafile-api.readme.io/reference/get_api2-account-info)<br>`GET /api2/account/info/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-account-info) | 响应不包含 seahub 的 `login_id`、`is_staff`、`email_notification_interval`、`institution`、`department`。 |
+| [Get client token](https://seafile-api.readme.io/reference/post_api2-client-login)<br>`POST /api2/client-login/` | 一致 | [本地接口](/zh/reference/api/operations/post-api2-client-login) |  |
 
 ### Activities
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get file activities](https://seafile-api.readme.io/reference/get_api-v2-1-activities)<br>`GET /api/v2.1/activities/` | 一致 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-activities) |  |
+| [Get file activities](https://seafile-api.readme.io/reference/get_api-v2-1-activities)<br>`GET /api/v2.1/activities/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-activities) |  |
 
 ### Avatars
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Upload/Update user avatar](https://seafile-api.readme.io/reference/post_api-v2-1-user-avatar)<br>`POST /api/v2.1/user-avatar/` | 一致 | [本地接口](/zh/reference/api/accounts#post-api-v2-1-user-avatar) |  |
-| [Get user avatar](https://seafile-api.readme.io/reference/get_api2-avatars-user-user-resized-size)<br>`GET /api2/avatars/user/{user}/resized/{size}/` | 一致 | [本地接口](/zh/reference/api/accounts#get-api2-avatars-user-email-resized-size) |  |
+| [Upload/Update user avatar](https://seafile-api.readme.io/reference/post_api-v2-1-user-avatar)<br>`POST /api/v2.1/user-avatar/` | 一致 | [本地接口](/zh/reference/api/operations/post-api-v2-1-user-avatar) |  |
+| [Get user avatar](https://seafile-api.readme.io/reference/get_api2-avatars-user-user-resized-size)<br>`GET /api2/avatars/user/{user}/resized/{size}/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-avatars-user-email-resized-size) |  |
 
 ### Department libraries
 
@@ -156,19 +156,19 @@
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List devices](https://seafile-api.readme.io/reference/get_api2-devices)<br>`GET /api2/devices/` | 一致 | [本地接口](/zh/reference/api/api-keys#get-api2-devices) |  |
-| [Unlink device](https://seafile-api.readme.io/reference/delete_api2-devices)<br>`DELETE /api2/devices/` | 有差异 | [本地接口](/zh/reference/api/api-keys#delete-api2-devices) | 解析 URL 编码表单（不是 JSON），忽略 `remote_wipe`；另支持 `kind`+`id` 寻址。 |
+| [List devices](https://seafile-api.readme.io/reference/get_api2-devices)<br>`GET /api2/devices/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-devices) |  |
+| [Unlink device](https://seafile-api.readme.io/reference/delete_api2-devices)<br>`DELETE /api2/devices/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api2-devices) | 解析 URL 编码表单（不是 JSON），忽略 `remote_wipe`；另支持 `kind`+`id` 寻址。 |
 
 ### Directories
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List items in directory](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir)<br>`GET /api2/repos/{repo_id}/dir/` | 有差异 | [本地接口](/zh/reference/api/directories#get-api2-repos-repo-id-dir) | 不支持 `?oid=` 校验；`_Internal` 被隐藏；条目按展示顺序排列，每个条目都带 `modifier_email`。 |
-| [Create new or rename directory](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir)<br>`POST /api2/repos/{repo_id}/dir/` | 一致 | [本地接口](/zh/reference/api/directories#post-api2-repos-repo-id-dir) |  |
-| [Delete directory](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir)<br>`DELETE /api2/repos/{repo_id}/dir/` | 一致 | [本地接口](/zh/reference/api/directories#delete-api2-repos-repo-id-dir) |  |
-| [Get directory detail](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-dir-detail)<br>`GET /api/v2.1/repos/{repo_id}/dir/detail/` | 有差异 | [本地接口](/zh/reference/api/directories#get-api-v2-1-repos-repo-id-dir-detail) | `mtime` 是 JSON 数字；seahub 返回 ISO 8601 字符串。 |
+| [List items in directory](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir)<br>`GET /api2/repos/{repo_id}/dir/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-dir) | 不支持 `?oid=` 校验；`_Internal` 被隐藏；条目按展示顺序排列，每个条目都带 `modifier_email`。 |
+| [Create new or rename directory](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir)<br>`POST /api2/repos/{repo_id}/dir/` | 一致 | [本地接口](/zh/reference/api/operations/post-api2-repos-repo-id-dir) |  |
+| [Delete directory](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir)<br>`DELETE /api2/repos/{repo_id}/dir/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api2-repos-repo-id-dir) |  |
+| [Get directory detail](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-dir-detail)<br>`GET /api/v2.1/repos/{repo_id}/dir/detail/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-dir-detail) | `mtime` 是 JSON 数字；seahub 返回 ISO 8601 字符串。 |
 | [Revert directory to a history status](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-revert)<br>`PUT /api2/repos/{repo_id}/dir/revert/` | 未实现 | — | 请改用回收站或文件版本恢复。 |
-| [Get task directory token](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-zip-task)<br>`GET /api/v2.1/repos/{repo_id}/zip-task/` | 有差异 | [本地接口](/zh/reference/api/transfers#post-api-v2-1-repos-repo-id-zip-task) | Nanofile 用 `POST` 生成压缩包令牌（网页界面的形状）。 |
+| [Get task directory token](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-zip-task)<br>`GET /api/v2.1/repos/{repo_id}/zip-task/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-zip-task) | Nanofile 用 `POST` 生成压缩包令牌（网页界面的形状）。 |
 | [Query task progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-zip-progress)<br>`GET /api/v2.1/query-zip-progress/` | 未实现 | — | `zip-task` 是同步的；网页界面通过任务列表查看进度。 |
 | [Move directory with items merged](https://seafile-api.readme.io/reference/post_api-v2-1-move-folder-merge)<br>`POST /api/v2.1/move-folder-merge/` | 未实现 | — | 请用 `fileops/move/`；目录整体移动，不做合并。 |
 
@@ -189,58 +189,58 @@ Nanofile 没有评论功能。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get file history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-history)<br>`GET /api/v2.1/repos/{repo_id}/file/history/` | 有差异 | [本地接口](/zh/reference/api/history#get-api-v2-1-repos-repo-id-file-history) | 外层结构是 `{data, page, page_next}`；没有 `next_start_commit`，且只返回一页。 |
-| [Download file from a revision](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-revision)<br>`GET /api2/repos/{repo_id}/file/revision/` | 一致 | [本地接口](/zh/reference/api/history#get-api2-repos-repo-id-file-revision) |  |
+| [Get file history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-history)<br>`GET /api/v2.1/repos/{repo_id}/file/history/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-history) | 外层结构是 `{data, page, page_next}`；没有 `next_start_commit`，且只返回一页。 |
+| [Download file from a revision](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-revision)<br>`GET /api2/repos/{repo_id}/file/revision/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-file-revision) |  |
 
 ### Files
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Create/Rename/Move/Copy/Revert a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file)<br>`POST /api/v2.1/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-repo-id-file) | v2.1 路由只处理 `create` 与 `rename`；旧版 `/api2/repos/{repo_id}/file/` 表单处理 `create`/上传、`rename`、`move` 与 `revert`，复制用 `fileops` |
-| [Lock/Unlock file](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-file)<br>`PUT /api/v2.1/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/files#put-api2-repos-repo-id-file) | 加锁/解锁在旧版 `/api2/repos/{repo_id}/file/` 的 PUT，`operation=lock\|unlock`。 |
-| [Delete file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file)<br>`DELETE /api/v2.1/repos/{repo_id}/file/` | 一致 | [本地接口](/zh/reference/api/files#delete-api-v2-1-repos-repo-id-file) |  |
-| [Download file](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file)<br>`GET /api2/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/files#get-api2-repos-repo-id-file) | `p` 必填，`reuse` 只接受 `0`/`1`；未实现 `op=sharelink`（请用 `/api/v2.1/share-links/`）。 |
-| [Get file detail](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-detail)<br>`GET /api2/repos/{repo_id}/file/detail/` | 一致 | [本地接口](/zh/reference/api/files#get-api2-repos-repo-id-file-detail) |  |
-| [Get smart link for a file](https://seafile-api.readme.io/reference/get_api-v2-1-smart-link)<br>`GET /api/v2.1/smart-link/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-smart-link) | 返回指向文件接口的 `{url}`；不产出官方的 `smart_link`/`smart_link_token`/`name` 结构。 |
+| [Create/Rename/Move/Copy/Revert a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file)<br>`POST /api/v2.1/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-file) | v2.1 路由只处理 `create` 与 `rename`；旧版 `/api2/repos/{repo_id}/file/` 表单处理 `create`/上传、`rename`、`move` 与 `revert`，复制用 `fileops` |
+| [Lock/Unlock file](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-file)<br>`PUT /api/v2.1/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api2-repos-repo-id-file) | 加锁/解锁在旧版 `/api2/repos/{repo_id}/file/` 的 PUT，`operation=lock\|unlock`。 |
+| [Delete file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file)<br>`DELETE /api/v2.1/repos/{repo_id}/file/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-file) |  |
+| [Download file](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file)<br>`GET /api2/repos/{repo_id}/file/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-file) | `p` 必填，`reuse` 只接受 `0`/`1`；未实现 `op=sharelink`（请用 `/api/v2.1/share-links/`）。 |
+| [Get file detail](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-detail)<br>`GET /api2/repos/{repo_id}/file/detail/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-file-detail) |  |
+| [Get smart link for a file](https://seafile-api.readme.io/reference/get_api-v2-1-smart-link)<br>`GET /api/v2.1/smart-link/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-smart-link) | 返回指向文件接口的 `{url}`；不产出官方的 `smart_link`/`smart_link_token`/`name` 结构。 |
 
 ### File search
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api2-search) | 忽略 Pro 专属过滤参数；全文索引关闭时也可用（只匹配文件名）。 |
-| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-search-file) | 结果最多 200 条；上游会遍历整棵树。 |
+| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-search) | 忽略 Pro 专属过滤参数；全文索引关闭时也可用（只匹配文件名）。 |
+| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-search-file) | 结果最多 200 条；上游会遍历整棵树。 |
 
 ### File tags
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List all tags of a library](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-tags)<br>`GET /api/v2.1/repos/{repo_id}/repo-tags/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags) | 标签由元数据接口提供。 |
-| [Add a tag to a library](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-tags)<br>`POST /api/v2.1/repos/{repo_id}/repo-tags/` | 有差异 | [本地接口](/zh/reference/api/metadata#post-api-v2-1-repos-repo-id-metadata-tags) | 向元数据标签接口发送 `tags_data`。 |
-| [Update a tag of a library](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`PUT /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags) | id 放在 `tags_data` 里。 |
-| [Delete a tag of a library](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags) | id 放在 `tag_ids` 里。 |
-| [List all tags of a file](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-tags)<br>`GET /api/v2.1/repos/{repo_id}/file-tags/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-record) | 文件的标签在记录的 `_tags` 里。 |
-| [Add a tag for a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file-tags)<br>`POST /api/v2.1/repos/{repo_id}/file-tags/` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | 通过元数据接口整体设置标签列表。 |
-| [Delete a tag from a file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file-tags-file-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/file-tags/{file_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | 通过元数据接口设置剩余标签列表。 |
-| [List tagged files by tag id](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-tagged-files-repo-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/tagged-files/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) | 由元数据接口提供。 |
+| [List all tags of a library](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-tags)<br>`GET /api/v2.1/repos/{repo_id}/repo-tags/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags) | 标签由元数据接口提供。 |
+| [Add a tag to a library](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-tags)<br>`POST /api/v2.1/repos/{repo_id}/repo-tags/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-metadata-tags) | 向元数据标签接口发送 `tags_data`。 |
+| [Update a tag of a library](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`PUT /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags) | id 放在 `tags_data` 里。 |
+| [Delete a tag of a library](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags) | id 放在 `tag_ids` 里。 |
+| [List all tags of a file](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-tags)<br>`GET /api/v2.1/repos/{repo_id}/file-tags/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-record) | 文件的标签在记录的 `_tags` 里。 |
+| [Add a tag for a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file-tags)<br>`POST /api/v2.1/repos/{repo_id}/file-tags/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | 通过元数据接口整体设置标签列表。 |
+| [Delete a tag from a file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file-tags-file-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/file-tags/{file_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | 通过元数据接口设置剩余标签列表。 |
+| [List tagged files by tag id](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-tagged-files-repo-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/tagged-files/{repo_tag_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) | 由元数据接口提供。 |
 
 ### File upload
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get upload link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-upload-link)<br>`GET /api2/repos/{repo_id}/upload-link/` | 一致 | [本地接口](/zh/reference/api/libraries#get-api2-repos-repo-id-upload-link) |  |
+| [Get upload link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-upload-link)<br>`GET /api2/repos/{repo_id}/upload-link/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-upload-link) |  |
 | [Upload file](https://seafile-api.readme.io/reference/post_seafhttp-upload-api-upload-token-ret-json-1)<br>`POST /seafhttp/upload-api/{upload_token}?ret-json=1` | 有差异 | [本地接口](/zh/reference/api/transfers#post-upload-api-token) | 上传链接指向 `/upload-api/<token>`，不使用 `/seafhttp/` 前缀。 |
-| [Get update link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-update-link)<br>`GET /api2/repos/{repo_id}/update-link/` | 一致 | [本地接口](/zh/reference/api/libraries#get-api2-repos-repo-id-update-link) |  |
+| [Get update link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-update-link)<br>`GET /api2/repos/{repo_id}/update-link/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-update-link) |  |
 | [Update file](https://seafile-api.readme.io/reference/post_seafhttp-update-api-upload-token)<br>`POST /seafhttp/update-api/{upload_token}/` | 有差异 | [本地接口](/zh/reference/api/transfers#post-update-api-token) | 更新链接指向 `/update-api/<token>`，不使用 `/seafhttp/` 前缀。 |
 
 ### Files/Directories batch operation
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Batch copy items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-copy-item)<br>`POST /api/v2.1/repos/sync-batch-copy-item/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-sync-batch-copy-item) | 跨库操作返回 `400`。 |
-| [Batch move items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-move-item)<br>`POST /api/v2.1/repos/sync-batch-move-item/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-sync-batch-move-item) | 跨库操作返回 `400`。 |
-| [Batch delete items](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-batch-delete-item)<br>`DELETE /api/v2.1/repos/batch-delete-item/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-batch-delete-item) | 只返回 `{success}`，没有 `commit_id`。 |
-| [Batch copy items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-copy-item)<br>`POST /api/v2.1/repos/async-batch-copy-item/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-async-batch-copy-item) | 跨库操作返回 `400`。 |
-| [Batch move items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-move-item)<br>`POST /api/v2.1/repos/async-batch-move-item/` | 有差异 | [本地接口](/zh/reference/api/files#post-api-v2-1-repos-async-batch-move-item) | 跨库操作返回 `400`。 |
+| [Batch copy items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-copy-item)<br>`POST /api/v2.1/repos/sync-batch-copy-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-sync-batch-copy-item) | 跨库操作返回 `400`。 |
+| [Batch move items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-move-item)<br>`POST /api/v2.1/repos/sync-batch-move-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-sync-batch-move-item) | 跨库操作返回 `400`。 |
+| [Batch delete items](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-batch-delete-item)<br>`DELETE /api/v2.1/repos/batch-delete-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-batch-delete-item) | 只返回 `{success}`，没有 `commit_id`。 |
+| [Batch copy items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-copy-item)<br>`POST /api/v2.1/repos/async-batch-copy-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-async-batch-copy-item) | 跨库操作返回 `400`。 |
+| [Batch move items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-move-item)<br>`POST /api/v2.1/repos/async-batch-move-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-async-batch-move-item) | 跨库操作返回 `400`。 |
 | [Query async operation progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-copy-move-progress)<br>`GET /api/v2.1/query-copy-move-progress/` | 有差异 | — | 进度字段是 `state`/`done_count`/`total`/`cancelable`；没有 `canceled`，`done` 是布尔值。 |
 | [Cancel async operation](https://seafile-api.readme.io/reference/delete_api-v2-1-copy-move-task)<br>`DELETE /api/v2.1/copy-move-task/` | 未实现 | — | 任务不能取消：进度里 `cancelable: false`。 |
 
@@ -250,7 +250,7 @@ Nanofile 没有评论功能。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List groups](https://seafile-api.readme.io/reference/get_api2-groups)<br>`GET /api2/groups/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api2-groups) | 返回裸数组；官方结构是 `{replynum, groups}`。永远是空数组（没有群组）。 |
+| [List groups](https://seafile-api.readme.io/reference/get_api2-groups)<br>`GET /api2/groups/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-groups) | 返回裸数组；官方结构是 `{replynum, groups}`。永远是空数组（没有群组）。 |
 | [Add a group](https://seafile-api.readme.io/reference/post_api-v2-1-groups)<br>`POST /api/v2.1/groups/` | 未实现 | — |  |
 | [Get info of a group](https://seafile-api.readme.io/reference/get_api-v2-1-groups-group-id)<br>`GET /api/v2.1/groups/{group_id}/` | 未实现 | — |  |
 | [Rename/Transfer a group](https://seafile-api.readme.io/reference/put_api-v2-1-groups-group-id)<br>`PUT /api/v2.1/groups/{group_id}/` | 未实现 | — |  |
@@ -279,20 +279,20 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get default library](https://seafile-api.readme.io/reference/get_api2-default-repo)<br>`GET /api2/default-repo/` | 一致 | [本地接口](/zh/reference/api/libraries#get-api2-default-repo) |  |
-| [Create default library](https://seafile-api.readme.io/reference/post_api2-default-repo)<br>`POST /api2/default-repo/` | 有差异 | [本地接口](/zh/reference/api/libraries#post-api2-default-repo) | 只返回 `{repo_id}`，不回显 `exists`。 |
-| [List libraries/Search library by name](https://seafile-api.readme.io/reference/get_api2-repos)<br>`GET /api2/repos/` | 有差异 | [本地接口](/zh/reference/api/libraries#get-api2-repos) | 没有 `?name=` 搜索过滤；条目不包含 `repo_size`/`mtime_relative`/relay 字段。 |
-| [Create (Encrypted) library](https://seafile-api.readme.io/reference/post_api2-repos)<br>`POST /api2/repos/` | 有差异 | [本地接口](/zh/reference/api/libraries#post-api2-repos) | 响应缺少 `repo_size`、`repo_size_formatted`、`mtime_relative` 与 relay 字段。 |
-| [Get library info](https://seafile-api.readme.io/reference/get_api2-repos-repo-id)<br>`GET /api2/repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/libraries#get-api2-repos-repo-id) | 响应没有 `file_count`，也没有库级 `modifier_*` 字段。 |
-| [Rename/Decrypt library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id)<br>`POST /api2/repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/libraries#post-api2-repos-repo-id) | 支持 `rename`、`update`、`setpassword`、`checkpassword`；没有解密操作。 |
-| [Delete library](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id)<br>`DELETE /api2/repos/{repo_id}/` | 一致 | [本地接口](/zh/reference/api/libraries#delete-api2-repos-repo-id) |  |
+| [Get default library](https://seafile-api.readme.io/reference/get_api2-default-repo)<br>`GET /api2/default-repo/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-default-repo) |  |
+| [Create default library](https://seafile-api.readme.io/reference/post_api2-default-repo)<br>`POST /api2/default-repo/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api2-default-repo) | 只返回 `{repo_id}`，不回显 `exists`。 |
+| [List libraries/Search library by name](https://seafile-api.readme.io/reference/get_api2-repos)<br>`GET /api2/repos/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repos) | 没有 `?name=` 搜索过滤；条目不包含 `repo_size`/`mtime_relative`/relay 字段。 |
+| [Create (Encrypted) library](https://seafile-api.readme.io/reference/post_api2-repos)<br>`POST /api2/repos/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api2-repos) | 响应缺少 `repo_size`、`repo_size_formatted`、`mtime_relative` 与 relay 字段。 |
+| [Get library info](https://seafile-api.readme.io/reference/get_api2-repos-repo-id)<br>`GET /api2/repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id) | 响应没有 `file_count`，也没有库级 `modifier_*` 字段。 |
+| [Rename/Decrypt library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id)<br>`POST /api2/repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api2-repos-repo-id) | 支持 `rename`、`update`、`setpassword`、`checkpassword`；没有解密操作。 |
+| [Delete library](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id)<br>`DELETE /api2/repos/{repo_id}/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api2-repos-repo-id) |  |
 | [Get library owner](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-owner)<br>`GET /api2/repos/{repo_id}/owner/` | 未实现 | — | 没有独立路由；`owner`/`owner_name` 在 `GET /api2/repos/{repo_id}/` 里（v2.1 为 `owner_email`/`owner_name`/`owner_contact_email`）。 |
 | [Transfer library](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-owner)<br>`PUT /api2/repos/{repo_id}/owner/` | 未实现 | — | 没有转让所有权的接口。 |
 | [Get library history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-history)<br>`GET /api/v2.1/repos/{repo_id}/history/` | 未实现 | — | 只有按提交查看变更的接口（`/api2/repo_history_changes/`）。 |
 | [Get library history limit days](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-history-limit)<br>`GET /api2/repos/{repo_id}/history-limit/` | 未实现 | — |  |
 | [Set library history limit days](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-history-limit)<br>`PUT /api2/repos/{repo_id}/history-limit/` | 未实现 | — |  |
-| [Get library trash](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-trash)<br>`GET /api/v2.1/repos/{repo_id}/trash/` | 有差异 | [本地接口](/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash) | 游标结构 `{items, has_more}`，不是 seahub 的 `{data, more, scan_stat}`。 |
-| [Clean library trash](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-trash)<br>`DELETE /api/v2.1/repos/{repo_id}/trash/` | 一致 | [本地接口](/zh/reference/api/history#delete-api-v2-1-repos-repo-id-trash) |  |
+| [Get library trash](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-trash)<br>`GET /api/v2.1/repos/{repo_id}/trash/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-trash) | 游标结构 `{items, has_more}`，不是 seahub 的 `{data, more, scan_stat}`。 |
+| [Clean library trash](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-trash)<br>`DELETE /api/v2.1/repos/{repo_id}/trash/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-trash) |  |
 | [Get library commit info](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-commits-commit-id)<br>`GET /api/v2.1/repos/{repo_id}/commits/{commit_id}/` | 未实现 | — |  |
 
 ### List share
@@ -301,7 +301,7 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List shared users/groups of a library](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir-shared-items)<br>`GET /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api2-repos-repo-id-dir-shared-items) | 返回该库的用户共享裸数组；仅管理员 owner、仅库根（`p=/`），没有群组共享。 |
+| [List shared users/groups of a library](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir-shared-items)<br>`GET /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repos-repo-id-dir-shared-items) | 返回该库的用户共享裸数组；仅管理员 owner、仅库根（`p=/`），没有群组共享。 |
 | [List libraries shared to me](https://seafile-api.readme.io/reference/get_api2-beshared-repos)<br>`GET /api2/beshared-repos/` | 未实现 | — |  |
 
 ### Share to user/group
@@ -310,10 +310,10 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Share a library to user/group](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/sharing#put-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner；仅整库。 |
-| [Unshare a library from user/group](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir-shared-items)<br>`DELETE /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/sharing#delete-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner；移除最后一个成员后回到 private。 |
-| [Update user share permission of a library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir-shared-items)<br>`POST /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/sharing#post-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner。 |
-| [Delete a library shared to me (leave the share)](https://seafile-api.readme.io/reference/delete_api2-beshared-repos-repo-id)<br>`DELETE /api2/beshared-repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/sharing#delete-api2-beshared-repos-repo-id) | 仅个人共享；owner 自己调用会被拒。 |
+| [Share a library to user/group](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner；仅整库。 |
+| [Unshare a library from user/group](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir-shared-items)<br>`DELETE /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner；移除最后一个成员后回到 private。 |
+| [Update user share permission of a library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir-shared-items)<br>`POST /api2/repos/{repo_id}/dir/shared_items/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api2-repos-repo-id-dir-shared-items) | 仅用户共享；仅管理员 owner。 |
+| [Delete a library shared to me (leave the share)](https://seafile-api.readme.io/reference/delete_api2-beshared-repos-repo-id)<br>`DELETE /api2/beshared-repos/{repo_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api2-beshared-repos-repo-id) | 仅个人共享；owner 自己调用会被拒。 |
 | [Batch share libraries to user/group](https://seafile-api.readme.io/reference/post_api-v2-1-repos-batch)<br>`POST /api/v2.1/repos/batch/` | 未实现 | — |  |
 | [Share a folder](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items-p-path)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/p={path}` | 未实现 | — |  |
 | [List shared folders](https://seafile-api.readme.io/reference/get_api-v2-1-shared-folders)<br>`GET /api/v2.1/shared-folders/` | 未实现 | — |  |
@@ -324,19 +324,19 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get server information](https://seafile-api.readme.io/reference/get_api2-server-info)<br>`GET /api2/server-info/` | 一致 | [本地接口](/zh/reference/api/accounts#get-api2-server-info) |  |
+| [Get server information](https://seafile-api.readme.io/reference/get_api2-server-info)<br>`GET /api2/server-info/` | 一致 | [本地接口](/zh/reference/api/operations/get-api2-server-info) |  |
 
 ### Share links
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List all share links](https://seafile-api.readme.io/reference/get_api-v2-1-share-links)<br>`GET /api/v2.1/share-links/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-share-links) | 条目使用旧字段（`created_at`、`expire_at`、`s_type`）；没有 `repo_name`/`username`。 |
-| [Create share link](https://seafile-api.readme.io/reference/post_api-v2-1-share-links)<br>`POST /api/v2.1/share-links/` | 有差异 | [本地接口](/zh/reference/api/sharing#post-api-v2-1-share-links) | 忽略 `permissions`；`repo_name`/`username` 为 null，权限固定为下载。 |
-| [Create multi share links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links)<br>`POST /api/v2.1/multi-share-links/` | 有差异 | [本地接口](/zh/reference/api/sharing#post-api-v2-1-multi-share-links) | 只创建一条链接；不支持 `emails`/`user_scope` 批量创建。 |
+| [List all share links](https://seafile-api.readme.io/reference/get_api-v2-1-share-links)<br>`GET /api/v2.1/share-links/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-share-links) | 条目使用旧字段（`created_at`、`expire_at`、`s_type`）；没有 `repo_name`/`username`。 |
+| [Create share link](https://seafile-api.readme.io/reference/post_api-v2-1-share-links)<br>`POST /api/v2.1/share-links/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-share-links) | 忽略 `permissions`；`repo_name`/`username` 为 null，权限固定为下载。 |
+| [Create multi share links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links)<br>`POST /api/v2.1/multi-share-links/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-multi-share-links) | 只创建一条链接；不支持 `emails`/`user_scope` 批量创建。 |
 | [Batch create shared links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links-batch)<br>`POST /api/v2.1/multi-share-links/batch/` | 未实现 | — |  |
-| [List share links of a library](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-share-links) | 文档里的路径有误；在列表接口上传 `?repo_id=`（和 `?path=`）。 |
-| [List share link of a folder (file)](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id-path-path)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}&path={path}` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-share-links) | 文档里的路径有误；把两者作为查询参数传入。 |
-| [Delete share link](https://seafile-api.readme.io/reference/delete_api-v2-1-share-links-token)<br>`DELETE /api/v2.1/share-links/{token}/` | 一致 | [本地接口](/zh/reference/api/sharing#delete-api-v2-1-share-links-token) |  |
+| [List share links of a library](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-share-links) | 文档里的路径有误；在列表接口上传 `?repo_id=`（和 `?path=`）。 |
+| [List share link of a folder (file)](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id-path-path)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}&path={path}` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-share-links) | 文档里的路径有误；把两者作为查询参数传入。 |
+| [Delete share link](https://seafile-api.readme.io/reference/delete_api-v2-1-share-links-token)<br>`DELETE /api/v2.1/share-links/{token}/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-share-links-token) |  |
 | [Send share link email](https://seafile-api.readme.io/reference/post_api2-send-share-link)<br>`POST /api2/send-share-link/` | 未实现 | — | 不会发送链接邮件；请自行分享链接。 |
 | [List direntry in dir download link](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-token-dirents)<br>`GET /api/v2.1/share-links/{token}/dirents/` | 未实现 | — |  |
 | [List user authorizations](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-link-token-user-auth)<br>`GET /api/v2.1/share-links/{link_token}/user-auth/` | 未实现 | — |  |
@@ -370,9 +370,9 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List starred items](https://seafile-api.readme.io/reference/get_api-v2-1-starred-items)<br>`GET /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-starred-items) |  |
-| [Star a library/folder/file](https://seafile-api.readme.io/reference/post_api-v2-1-starred-items)<br>`POST /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/sharing#post-api-v2-1-starred-items) |  |
-| [Unstar a library/folder/file](https://seafile-api.readme.io/reference/delete_api-v2-1-starred-items)<br>`DELETE /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/sharing#delete-api-v2-1-starred-items) |  |
+| [List starred items](https://seafile-api.readme.io/reference/get_api-v2-1-starred-items)<br>`GET /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-starred-items) |  |
+| [Star a library/folder/file](https://seafile-api.readme.io/reference/post_api-v2-1-starred-items)<br>`POST /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/operations/post-api-v2-1-starred-items) |  |
+| [Unstar a library/folder/file](https://seafile-api.readme.io/reference/delete_api-v2-1-starred-items)<br>`DELETE /api/v2.1/starred-items/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-starred-items) |  |
 
 ### Sub folder permissions
 
@@ -393,11 +393,11 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List upload links](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links)<br>`GET /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-upload-links) | 条目缺少 `repo_name`、`obj_name`、`ctime`、`is_expired`；改用 `expire_at`/`has_password`。 |
-| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/sharing#post-api-v2-1-upload-links) | 即使设置了过期时间，`expire_date` 与 `description` 也总是 null。 |
-| [Delete upload links](https://seafile-api.readme.io/reference/delete_api-v2-1-upload-links-token)<br>`DELETE /api/v2.1/upload-links/{token}/` | 有差异 | [本地接口](/zh/reference/api/sharing#delete-api-v2-1-upload-links-token) | 返回裸值 `true`（Android 客户端的形状），不是 `{success}`。 |
+| [List upload links](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links)<br>`GET /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-upload-links) | 条目缺少 `repo_name`、`obj_name`、`ctime`、`is_expired`；改用 `expire_at`/`has_password`。 |
+| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-upload-links) | 即使设置了过期时间，`expire_date` 与 `description` 也总是 null。 |
+| [Delete upload links](https://seafile-api.readme.io/reference/delete_api-v2-1-upload-links-token)<br>`DELETE /api/v2.1/upload-links/{token}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-upload-links-token) | 返回裸值 `true`（Android 客户端的形状），不是 `{success}`。 |
 | [Send upload link email](https://seafile-api.readme.io/reference/post_api2-send-upload-link)<br>`POST /api2/send-upload-link/` | 未实现 | — | 不会发送链接邮件；请自行分享链接。 |
-| [Get shared upload link](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links-token-upload)<br>`GET /api/v2.1/upload-links/{token}/upload/` | 一致 | [本地接口](/zh/reference/api/sharing#get-api-v2-1-upload-links-token-upload) |  |
+| [Get shared upload link](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links-token-upload)<br>`GET /api/v2.1/upload-links/{token}/upload/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-upload-links-token-upload) |  |
 
 ### User profile
 
@@ -414,7 +414,7 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Search user](https://seafile-api.readme.io/reference/get_api2-search-user)<br>`GET /api2/search-user/` | 有差异 | [本地接口](/zh/reference/api/sharing#get-api2-search-user) | 仅管理员；按邮箱子串匹配启用账号，最多 50 条，不含联系人。 |
+| [Search user](https://seafile-api.readme.io/reference/get_api2-search-user)<br>`GET /api2/search-user/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-search-user) | 仅管理员；按邮箱子串匹配启用账号，最多 50 条，不含联系人。 |
 
 ### Wiki
 
@@ -449,12 +449,12 @@ Nanofile 没有 Wiki。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [List all users' info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users)<br>`GET /api/v2.1/admin/users/` | 有差异 | [本地接口](/zh/reference/api/accounts#get-api-v2-1-admin-users) | 没有 LDAP source 与自定义角色；`login_id` 为空，`contact_email` 等于 `email`，`role` 永远是 `default`，`social_auth` 为空。 |
-| [Add user](https://seafile-api.readme.io/reference/post_api-v2-1-admin-users)<br>`POST /api/v2.1/admin/users/` | 有差异 | [本地接口](/zh/reference/api/accounts#post-api-v2-1-admin-users) | 只支持 `role=default`；`quota_total` 请求里是 MB、响应里是字节；不发通知邮件。 |
+| [List all users' info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users)<br>`GET /api/v2.1/admin/users/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-admin-users) | 没有 LDAP source 与自定义角色；`login_id` 为空，`contact_email` 等于 `email`，`role` 永远是 `default`，`social_auth` 为空。 |
+| [Add user](https://seafile-api.readme.io/reference/post_api-v2-1-admin-users)<br>`POST /api/v2.1/admin/users/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-admin-users) | 只支持 `role=default`；`quota_total` 请求里是 MB、响应里是字节；不发通知邮件。 |
 | [Search user](https://seafile-api.readme.io/reference/get_api-v2-1-admin-search-user)<br>`GET /api/v2.1/admin/search-user/` | 未实现 | — |  |
-| [Get a user's info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users-user-id)<br>`GET /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/accounts#get-api-v2-1-admin-users-user-id) | 路径段是账号邮箱。 |
-| [Update user info](https://seafile-api.readme.io/reference/put_api-v2-1-admin-users-user-id)<br>`PUT /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/accounts#put-api-v2-1-admin-users-user-id) | 路径段是账号邮箱；`login_id`/`contact_email`/`institution`/限速字段被忽略；不读取 `keep_sharing`。 |
-| [Delete user](https://seafile-api.readme.io/reference/delete_api-v2-1-admin-users-user-id)<br>`DELETE /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/accounts#delete-api-v2-1-admin-users-user-id) | 路径段是账号邮箱；拥有共享/公开资料库的账号在撤销共享前拒绝删除（`400`）。 |
+| [Get a user's info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users-user-id)<br>`GET /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-admin-users-user-id) | 路径段是账号邮箱。 |
+| [Update user info](https://seafile-api.readme.io/reference/put_api-v2-1-admin-users-user-id)<br>`PUT /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-admin-users-user-id) | 路径段是账号邮箱；`login_id`/`contact_email`/`institution`/限速字段被忽略；不读取 `keep_sharing`。 |
+| [Delete user](https://seafile-api.readme.io/reference/delete_api-v2-1-admin-users-user-id)<br>`DELETE /api/v2.1/admin/users/{user_id}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-admin-users-user-id) | 路径段是账号邮箱；拥有共享/公开资料库的账号在撤销共享前拒绝删除（`400`）。 |
 
 ### Departments
 
@@ -546,7 +546,7 @@ Nanofile 没有 Wiki。
 
 ### Share
 
-管理员共享管理的页面尚未实现；用户级共享本身见[分享](/zh/reference/api/sharing#library-sharing)。
+管理员共享管理的页面尚未实现；用户级共享本身见[分享](/zh/reference/api/#library-sharing)。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
@@ -574,9 +574,9 @@ Nanofile 没有 Wiki。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Get metadata enabled status](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata)<br>`GET /api/v2.1/repos/{repo_id}/metadata/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata) | 返回 `face_recognition_enabled`/`summary_enabled`；没有 `ocr_enabled` 与 `tags_lang`。 |
-| [Enabled metadata](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/` | 一致 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata) |  |
-| [Disable metadata](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata) | 用 `PUT {"enabled": false}` 关闭元数据。 |
+| [Get metadata enabled status](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata)<br>`GET /api/v2.1/repos/{repo_id}/metadata/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata) | 返回 `face_recognition_enabled`/`summary_enabled`；没有 `ocr_enabled` 与 `tags_lang`。 |
+| [Enabled metadata](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/` | 一致 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata) |  |
+| [Disable metadata](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata) | 用 `PUT {"enabled": false}` 关闭元数据。 |
 | [Details settings](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-details-settings)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/details-settings/` | 未实现 | — | `details_settings` 永远是 `"{}"`。 |
 | [Extract file details](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-extract-file-details)<br>`POST /api/v2.1/repos/{repo_id}/metadata/extract-file-details/` | 未实现 | — |  |
 
@@ -586,8 +586,8 @@ Nanofile 没有 Wiki。
 | --- | --- | --- | --- |
 | [List metadata records](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-records)<br>`GET /api/v2.1/repos/{repo_id}/metadata/records/` | 未实现 | — | 只能读取单条记录（`/metadata/record/`）。 |
 | [Update metadata records](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-records)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/records/` | 未实现 | — | 通过 `/metadata/record/` 逐条更新。 |
-| [Get metadata record](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-record)<br>`GET /api/v2.1/repos/{repo_id}/metadata/record/` | 有差异 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-record) | 返回相同的 `{metadata, results}` 信封；差异是 `results` 只有一条记录、`metadata` 只含内置系统列。 |
-| [Update metadata record](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-record)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/record/` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-record) | 用 `record_id` 定位文件；不读取官方的 `parent_dir`/`file_name` 请求体。 |
+| [Get metadata record](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-record)<br>`GET /api/v2.1/repos/{repo_id}/metadata/record/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-record) | 返回相同的 `{metadata, results}` 信封；差异是 `results` 只有一条记录、`metadata` 只含内置系统列。 |
+| [Update metadata record](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-record)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/record/` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-record) | 用 `record_id` 定位文件；不读取官方的 `parent_dir`/`file_name` 请求体。 |
 | [Add column](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-columns)<br>`POST /api/v2.1/repos/{repo_id}/metadata/columns/` | 未实现 | — | 没有列模型；记录保存自由格式 JSON。 |
 
 ### Metadata views
@@ -608,14 +608,14 @@ Nanofile 没有 Wiki。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Turn on tags feature](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-status)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/` | 一致 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags-status) |  |
-| [Turn off tags feature](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags-status)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/` | 一致 | [本地接口](/zh/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags-status) |  |
-| [List tags](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tags)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Add tags](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/metadata#post-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Update tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Delete tags](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Update file tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-file-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/file-tags` | 有差异 | [本地接口](/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | 返回 `{success: true}`；不产出官方的 `{success, fail}` id 列表。 |
-| [List tag files](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tag-files-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/` | 一致 | [本地接口](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) |  |
+| [Turn on tags feature](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-status)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/` | 一致 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags-status) |  |
+| [Turn off tags feature](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags-status)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags-status) |  |
+| [List tags](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tags)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Add tags](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Update tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Delete tags](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags/` | 一致 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Update file tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-file-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/file-tags` | 有差异 | [本地接口](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | 返回 `{success: true}`；不产出官方的 `{success, fail}` id 列表。 |
+| [List tag files](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tag-files-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) |  |
 | [List tags files](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags-files)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags-files/` | 未实现 | — |  |
 | [Add tags links](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags-links)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags-links/` | 未实现 | — |  |
 | [Update tags links](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-links)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-links/` | 未实现 | — |  |
@@ -652,60 +652,60 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 
 | 接口 | 文档位置 |
 | --- | --- |
-| `GET /api2/auth/ping/` | [docs](/zh/reference/api/authentication#get-api2-auth-ping) |
-| `POST /api2/logout-device/` | [docs](/zh/reference/api/authentication#post-api2-logout-device) |
-| `GET /api2/ping/` | [docs](/zh/reference/api/accounts#get-api2-ping) |
-| `POST /api2/device-wiped/` | [docs](/zh/reference/api/authentication#post-api2-device-wiped) |
-| `POST /api2/client-sso-link/` | [docs](/zh/reference/api/authentication#post-api2-client-sso-link) |
-| `GET /api2/client-sso-link/{token}/` | [docs](/zh/reference/api/authentication#get-api2-client-sso-link-token) |
-| `PUT /api2/account/info/` | [docs](/zh/reference/api/accounts#put-api2-account-info) |
-| `GET /api2/unseen_messages/` | [docs](/zh/reference/api/accounts#get-api2-unseen-messages) |
-| `GET /api/v2.1/repos/` | [docs](/zh/reference/api/libraries#get-api-v2-1-repos) |
-| `GET /api/v2.1/repos/{repo_id}/` | [docs](/zh/reference/api/libraries#get-api-v2-1-repos-repo-id) |
-| `DELETE /api/v2.1/repos/{repo_id}/` | [docs](/zh/reference/api/libraries#delete-api-v2-1-repos-repo-id) |
-| `GET /api2/repos/{repo_id}/dir/sub_repo/` | [docs](/zh/reference/api/directories#get-api2-repos-repo-id-dir-sub-repo) |
-| `POST /api/v2.1/repos/{repo_id}/set-password/` | [docs](/zh/reference/api/libraries#post-api-v2-1-repos-repo-id-set-password) |
-| `PUT /api/v2.1/repos/{repo_id}/set-password/` | [docs](/zh/reference/api/libraries#put-api-v2-1-repos-repo-id-set-password) |
-| `GET /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/history#get-api-v2-1-deleted-repos) |
-| `POST /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/history#post-api-v2-1-deleted-repos) |
-| `DELETE /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/history#delete-api-v2-1-deleted-repos) |
-| `DELETE /api/v2.1/deleted-repos/{repo_id}/` | [docs](/zh/reference/api/history#delete-api-v2-1-deleted-repos-repo-id) |
-| `GET /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/directories#get-api-v2-1-repos-repo-id-dir) |
-| `POST /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/directories#post-api-v2-1-repos-repo-id-dir) |
-| `DELETE /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/directories#delete-api-v2-1-repos-repo-id-dir) |
-| `POST /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/files#post-api2-repos-repo-id-file) |
-| `DELETE /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/files#delete-api2-repos-repo-id-file) |
-| `GET /api2/repos/{repo_id}/thumbnail/` | [docs](/zh/reference/api/files#get-api2-repos-repo-id-thumbnail) |
-| `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/` | [docs](/zh/reference/api/transfers#get-api-v2-1-repos-repo-id-file-uploaded-bytes) |
-| `GET /repos/{repo_id}/files/{*path}` | [docs](/zh/reference/api/transfers#get-repos-repo-id-files-path) |
+| `GET /api2/auth/ping/` | [docs](/zh/reference/api/operations/get-api2-auth-ping) |
+| `POST /api2/logout-device/` | [docs](/zh/reference/api/operations/post-api2-logout-device) |
+| `GET /api2/ping/` | [docs](/zh/reference/api/operations/get-api2-ping) |
+| `POST /api2/device-wiped/` | [docs](/zh/reference/api/operations/post-api2-device-wiped) |
+| `POST /api2/client-sso-link/` | [docs](/zh/reference/api/operations/post-api2-client-sso-link) |
+| `GET /api2/client-sso-link/{token}/` | [docs](/zh/reference/api/operations/get-api2-client-sso-link-token) |
+| `PUT /api2/account/info/` | [docs](/zh/reference/api/operations/put-api2-account-info) |
+| `GET /api2/unseen_messages/` | [docs](/zh/reference/api/operations/get-api2-unseen-messages) |
+| `GET /api/v2.1/repos/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos) |
+| `GET /api/v2.1/repos/{repo_id}/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id) |
+| `DELETE /api/v2.1/repos/{repo_id}/` | [docs](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id) |
+| `GET /api2/repos/{repo_id}/dir/sub_repo/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-dir-sub-repo) |
+| `POST /api/v2.1/repos/{repo_id}/set-password/` | [docs](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-set-password) |
+| `PUT /api/v2.1/repos/{repo_id}/set-password/` | [docs](/zh/reference/api/operations/put-api-v2-1-repos-repo-id-set-password) |
+| `GET /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/operations/get-api-v2-1-deleted-repos) |
+| `POST /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/operations/post-api-v2-1-deleted-repos) |
+| `DELETE /api/v2.1/deleted-repos/` | [docs](/zh/reference/api/operations/delete-api-v2-1-deleted-repos) |
+| `DELETE /api/v2.1/deleted-repos/{repo_id}/` | [docs](/zh/reference/api/operations/delete-api-v2-1-deleted-repos-repo-id) |
+| `GET /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-dir) |
+| `POST /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-dir) |
+| `DELETE /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-dir) |
+| `POST /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-file) |
+| `DELETE /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/operations/delete-api2-repos-repo-id-file) |
+| `GET /api2/repos/{repo_id}/thumbnail/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-thumbnail) |
+| `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes) |
+| `GET /repos/{repo_id}/files/{*path}` | [docs](/zh/reference/api/operations/get-repos-repo-id-files-path) |
 | `GET /blks/{token}/{block_id}` | [docs](/zh/reference/api/transfers#get-blks-token-block-id) |
 | `GET /files/{token}/{filename}` | [docs](/zh/reference/api/transfers#get-files-token-filename) |
-| `GET /api2/repos/{repo_id}/upload-blks-link/` | [docs](/zh/reference/api/libraries#get-api2-repos-repo-id-upload-blks-link) |
-| `POST /api2/repos/{repo_id}/upload-blks-link/` | [docs](/zh/reference/api/libraries#post-api2-repos-repo-id-upload-blks-link) |
-| `GET /api2/repos/{repo_id}/update-blks-link/` | [docs](/zh/reference/api/libraries#get-api2-repos-repo-id-update-blks-link) |
-| `GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/` | [docs](/zh/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) |
-| `POST /api2/repos/{repo_id}/fileops/delete/` | [docs](/zh/reference/api/files#post-api2-repos-repo-id-fileops-delete) |
-| `POST /api2/repos/{repo_id}/fileops/copy/` | [docs](/zh/reference/api/files#post-api2-repos-repo-id-fileops-copy) |
-| `POST /api2/repos/{repo_id}/fileops/move/` | [docs](/zh/reference/api/files#post-api2-repos-repo-id-fileops-move) |
-| `POST /api/v2.1/copy-move-task/` | [docs](/zh/reference/api/files#post-api-v2-1-copy-move-task) |
-| `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/` | [docs](/zh/reference/api/history#post-api-v2-1-repos-repo-id-trash-revert-dirents) |
-| `GET /api/v2.1/repos/{repo_id}/trash2/` | [docs](/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash2) |
-| `GET /api/v2.1/repos/{repo_id}/trash2/search/` | [docs](/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash2-search) |
-| `POST /api/v2.1/repos/{repo_id}/trash2/revert/` | [docs](/zh/reference/api/history#post-api-v2-1-repos-repo-id-trash2-revert) |
-| `GET /api2/repo_history_changes/{repo_id}/` | [docs](/zh/reference/api/history#get-api2-repo-history-changes-repo-id) |
-| `GET /api2/shared-links/` | [docs](/zh/reference/api/sharing#get-api2-shared-links) |
-| `POST /api2/shared-links/` | [docs](/zh/reference/api/sharing#post-api2-shared-links) |
-| `GET /api/v2.1/share-links/{token}/` | [docs](/zh/reference/api/sharing#get-api-v2-1-share-links-token) |
-| `PUT /api/v2.1/share-links/{token}/` | [docs](/zh/reference/api/sharing#put-api-v2-1-share-links-token) |
-| `DELETE /api/v2.1/upload-links/clean-invalid/` | [docs](/zh/reference/api/sharing#delete-api-v2-1-upload-links-clean-invalid) |
-| `GET /api/v2.1/upload-links/{token}/` | [docs](/zh/reference/api/sharing#get-api-v2-1-upload-links-token) |
-| `PUT /api/v2.1/upload-links/{token}/` | [docs](/zh/reference/api/sharing#put-api-v2-1-upload-links-token) |
-| `GET /api/v2.1/repos/{repo_id}/upload-links/` | [docs](/zh/reference/api/sharing#get-api-v2-1-repos-repo-id-upload-links) |
-| `GET /api/v2.1/groups/` | [docs](/zh/reference/api/sharing#get-api-v2-1-groups) |
-| `GET /api/v2.1/repos/{repo_id}/related-users/` | [docs](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-related-users) |
-| `GET /api/v2.1/repos/{repo_id}/metadata/tags-status/` | [docs](/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags-status) |
-| `GET /api2/starredfiles/` | [docs](/zh/reference/api/sharing#get-api2-starredfiles) |
-| `GET /api2/repos/{repo_id}/download-info/` | [docs](/zh/reference/api/libraries#get-api2-repos-repo-id-download-info) |
+| `GET /api2/repos/{repo_id}/upload-blks-link/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-upload-blks-link) |
+| `POST /api2/repos/{repo_id}/upload-blks-link/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-upload-blks-link) |
+| `GET /api2/repos/{repo_id}/update-blks-link/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-update-blks-link) |
+| `GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) |
+| `POST /api2/repos/{repo_id}/fileops/delete/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-fileops-delete) |
+| `POST /api2/repos/{repo_id}/fileops/copy/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-fileops-copy) |
+| `POST /api2/repos/{repo_id}/fileops/move/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-fileops-move) |
+| `POST /api/v2.1/copy-move-task/` | [docs](/zh/reference/api/operations/post-api-v2-1-copy-move-task) |
+| `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/` | [docs](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-trash-revert-dirents) |
+| `GET /api/v2.1/repos/{repo_id}/trash2/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-trash2) |
+| `GET /api/v2.1/repos/{repo_id}/trash2/search/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-trash2-search) |
+| `POST /api/v2.1/repos/{repo_id}/trash2/revert/` | [docs](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-trash2-revert) |
+| `GET /api2/repo_history_changes/{repo_id}/` | [docs](/zh/reference/api/operations/get-api2-repo-history-changes-repo-id) |
+| `GET /api2/shared-links/` | [docs](/zh/reference/api/operations/get-api2-shared-links) |
+| `POST /api2/shared-links/` | [docs](/zh/reference/api/operations/post-api2-shared-links) |
+| `GET /api/v2.1/share-links/{token}/` | [docs](/zh/reference/api/operations/get-api-v2-1-share-links-token) |
+| `PUT /api/v2.1/share-links/{token}/` | [docs](/zh/reference/api/operations/put-api-v2-1-share-links-token) |
+| `DELETE /api/v2.1/upload-links/clean-invalid/` | [docs](/zh/reference/api/operations/delete-api-v2-1-upload-links-clean-invalid) |
+| `GET /api/v2.1/upload-links/{token}/` | [docs](/zh/reference/api/operations/get-api-v2-1-upload-links-token) |
+| `PUT /api/v2.1/upload-links/{token}/` | [docs](/zh/reference/api/operations/put-api-v2-1-upload-links-token) |
+| `GET /api/v2.1/repos/{repo_id}/upload-links/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-upload-links) |
+| `GET /api/v2.1/groups/` | [docs](/zh/reference/api/operations/get-api-v2-1-groups) |
+| `GET /api/v2.1/repos/{repo_id}/related-users/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-related-users) |
+| `GET /api/v2.1/repos/{repo_id}/metadata/tags-status/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags-status) |
+| `GET /api2/starredfiles/` | [docs](/zh/reference/api/operations/get-api2-starredfiles) |
+| `GET /api2/repos/{repo_id}/download-info/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-download-info) |
 
 ## 行为差异 {#behaviour}
 

@@ -1,9 +1,5 @@
 # 文件与批量操作
 
-文件元数据、单文件操作、批量复制/移动/删除，以及异步任务接口。字节的上传下载见 [上传与下载](/zh/reference/api/transfers)，目录列表见 [目录](/zh/reference/api/directories)。
-
-源码：`server/src/handler/file.rs`、`server/src/handler/fileops.rs`、`server/src/handler/batch.rs`、`server/src/handler/async_batch.rs`、`server/src/handler/thumbnail.rs`、`server/src/handler/exif.rs`、`server/src/service/fs/file.rs`；测试：`server/tests/client_compat_test.rs`、`server/tests/api_v21_test.rs`。
-
 ## 下载文件 {#get-api2-repos-repo-id-file}
 
 `GET /api2/repos/{repo_id}/file/?p=<path>&op=<download|view|downloadblks>`

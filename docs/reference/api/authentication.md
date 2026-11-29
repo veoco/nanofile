@@ -1,8 +1,12 @@
-# Authentication
+---
+description: The credentials Nanofile accepts, two-factor authentication, sessions and the API-key capability model.
+---
 
-Credentials, login and the endpoints a client uses to obtain and discard them.
-See the [overview](/reference/api/#authentication) for the four credential types
-and which surfaces accept them.
+# Authentication and credentials
+
+Nanofile accepts four credentials. The [overview](/reference/api/#authentication)
+lists which surface accepts which; this page explains how each one is obtained,
+scoped and revoked.
 
 ::: tip Trying these requests
 Use the [interactive reference](/reference/api/interactive) to send them from the
@@ -10,29 +14,25 @@ browser. There, authenticate with an API key, not a password: a key needs no OTP
 code and does not depend on a browser session.
 :::
 
-Source: `server/src/handler/login.rs`, `server/src/handler/client_login.rs`,
-`server/src/handler/sso.rs`, `server/src/handler/device_wipe.rs`;
-tests: `server/tests/auth_test.rs`, `server/tests/client_compat_test.rs`.
+## Account tokens
 
-## Obtain an account token {#post-api2-auth-token}
+An account token is minted by
+[`POST /api2/auth-token/`](/reference/api/operations/post-api2-auth-token) with the
+account's username and password, and sent as `Authorization: Bearer <token>` (the
+legacy `Authorization: Token <token>` works too) on every API surface. A token
+lives until it is revoked; it does not expire on its own.
 
-`POST /api2/auth-token/`
+The login endpoint accepts a `multipart/form-data` body and device metadata
+(`platform`, `device_id`, `device_name`, `client_version`), which the sessions
+list displays. `GET /api2/auth/ping/` answers `"pong"` for any valid credential
+and is the cheapest way to check one.
+[`POST /api2/logout-device/`](/reference/api/operations/post-api2-logout-device)
+revokes the token it was called with; a session cookie alone cannot name the
+token to revoke.
 
-Exchanges an account's username and password for an account token. The token is
-accepted as `Authorization: Bearer <token>` (or the legacy
-`Authorization: Token <token>`) on every API surface.
+### Two-factor authentication
 
-**Body** — URL-encoded form by default; JSON and `multipart/form-data` are also
-accepted, chosen by `Content-Type`.
-
-| Field | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `username` | string | yes | The account's email address. |
-| `password` | string | yes | The password. |
-| `platform`, `device_id`, `device_name`, `client_version` | string | no | Device metadata recorded with the token and shown under sessions. |
-
-**Two-factor authentication** — the OTP is not part of the body; it travels in
-headers, matching seahub:
+The OTP is not part of the body; it travels in headers, matching seahub:
 
 | Header | Meaning |
 | --- | --- |
@@ -40,120 +40,136 @@ headers, matching seahub:
 | `X-SEAFILE-S2FA` | A session token returned by a previous successful login, when the account has 2FA enabled. |
 | `X-SEAFILE-2FA-TRUST-DEVICE` | `1` to trust this device for 90 days. |
 
-**Response `200`**
-
-```json
-{ "token": "…" }
-```
-
-When the request asked to trust the device
-(`X-SEAFILE-2FA-TRUST-DEVICE: 1`) and the OTP was valid, the response also
-carries an `X-Seafile-S2FA` header. Store that value and send it as
+A login that asks to trust the device and sends a valid code also receives an
+`X-Seafile-S2FA` response header. Store that value and send it as
 `X-SEAFILE-S2FA` on the next login from the same device to skip the code.
 
-**Errors** — `400` with DRF's serializer shape:
+A refused login answers `400` with DRF's serializer shape
+(`{"non_field_errors": ["…"]}`). The messages cover a disabled account, an
+unverified email address, too many attempts, a missing OTP (with an
+`X-Seafile-OTP: required` header) and an invalid OTP. Repeated failures lock the
+client address out for `auth.lockout_duration_secs`.
 
-```json
-{ "non_field_errors": ["Unable to login with provided credentials."] }
-```
+### Client sign-in
 
-Other messages cover a disabled account, an unverified email address, too many
-attempts, a missing OTP (`X-Seafile-OTP: required` header is set) and an invalid
-OTP. Repeated failures lock the client address out for
-`auth.lockout_duration_secs`.
+The official clients have two browser flows on top of the token API:
 
-**Seafile** — same route and same token contract. Nanofile additionally accepts
-JSON and multipart bodies (the Android client posts multipart).
+- **Open in browser** — `POST /api2/client-login/` mints a single-use token; the
+  client opens `{site_url}/client-login/?token=…`, which shows a confirmation
+  form. The browser is signed in only after the reader submits it (a cross-site
+  navigation can never silently replace an existing session). The token expires
+  after 30 seconds and requires an account credential, not an API key.
+- **Single sign-on** — `POST /api2/client-sso-link/` starts the flow the mobile
+  and desktop clients use. The creation call is anonymous by protocol; it
+  returns a link on the configured `server.site_url` (never the request's `Host`)
+  and is rate limited per client address (`auth.sso_link_max_per_hour`).
+  `GET /api2/client-sso-link/{token}/` polls it: `waiting`, then `success` with
+  the account name and an `apiToken`, or `error`. Once the browser completes the
+  flow, every poll during the following 300 seconds returns the same `apiToken`;
+  the client stores it as its account token.
 
-## Authenticated ping {#get-api2-auth-ping}
+A client that was wiped remotely reports itself to
+[`POST /api2/device-wiped/`](/reference/api/operations/post-api2-device-wiped),
+which revokes that device's sessions and every outstanding capability URL of the
+account. The call is public by protocol — the token being revoked authenticates
+it, in the `Authorization` header or in a form field — and refuses a token
+without device metadata (`400`, `token has no device`) or one still pending
+two-factor verification.
 
-`GET /api2/auth/ping/`
+## Sessions
 
-Checks that the credential works. Any valid credential is accepted; the body is
-the JSON string `"pong"`.
+Signing in at `/accounts/login/` sets the `seahub-session` cookie. A
+state-changing request must also send `X-CSRFToken` matching the `sfcsrftoken`
+cookie. The key-management operations accept only an account session (this
+cookie, or an account token) — never an API key or a sync token.
 
-## Log out the current token {#post-api2-logout-device}
+## API keys
 
-`POST /api2/logout-device/`
+An API key is Nanofile's own credential for scripts and third-party tools: a set
+of independently grantable capabilities plus a library scope. None of this is
+part of Seafile's API and the official clients do not use it. A key is sent as
+`Authorization: Bearer <key>`, like an account token, and it is limited to the
+operations its capabilities cover and to the libraries in its scope.
 
-Invalidates the account token used for the request. The credential must be
-presented in the `Authorization` header; a session cookie alone cannot name the
-token to revoke.
+### Capabilities {#capabilities}
 
-**Response `200`** — `{"success": true}`.
+Capabilities are grouped by domain:
 
-## One-time browser login token {#post-api2-client-login}
-
-`POST /api2/client-login/`
-
-Mints a token for the desktop client's "open in browser" action. The client then
-opens `{site_url}/client-login/?token=…`, which shows a confirmation page; the
-browser is signed in only after the reader submits that form (a cross-site
-navigation can never silently replace an existing session). The token is
-single-use and expires after 30 seconds.
-
-**Response `200`** — `{"token": "…"}`. Requires an account credential (session or
-account token); API keys are rejected.
-
-## Create a client SSO link {#post-api2-client-sso-link}
-
-`POST /api2/client-sso-link/`
-
-Starts the browser-based single sign-on flow used by the official clients. This
-endpoint is anonymous by protocol: the mobile clients post no body and no
-credential, the desktop client passes its device details as query parameters.
-
-| Query parameter | Meaning |
+| Domain | Capability ids |
 | --- | --- |
-| `shib_platform` | Client platform, at most 128 characters. |
-| `shib_device_id` | Device id. |
-| `shib_device_name` | Display name shown on the confirmation page. |
-| `shib_client_version` | Client version. |
+| account | `account.read`, `account.write` |
+| device | `device.read`, `device.write` |
+| library | `library.read`, `library.create`, `library.update`, `library.delete`, `library.password` |
+| file | `file.read`, `file.write`, `file.delete` |
+| trash | `trash.read`, `trash.write` |
+| history | `history.read` |
+| sharing | `share_link.read`, `share_link.write`, `upload_link.read`, `upload_link.write` |
+| metadata | `metadata.read`, `metadata.write`, `tag.read`, `tag.write` |
+| discovery | `star.read`, `star.write`, `activity.read`, `search.read`, `search.write`, `search.reindex` |
+| sync | `sync.read`, `sync.write`, `sync.token` |
+| notification | `notification.read` |
+| webdav | `webdav.read`, `webdav.write` |
+| admin | `admin.user.read`, `admin.user.write` |
+| key | `key.read`, `key.write` (reserved: never granted, because key management is session-only) |
 
-**Response `200`**
+A write capability implies the matching read capability; `sync.token` also
+implies `sync.write` and `sync.read`. Unknown ids are rejected. Every operation
+page names the capability it needs. The live list is
+[`GET /api/keys/catalog/`](/reference/api/operations/get-api-keys-catalog), which
+also returns each capability's `enforced_by` routes and the presets.
 
-```json
-{ "link": "https://files.example.com/client-sso/<token>/" }
-```
+### Presets
 
-The link always uses the configured `server.site_url`, never the request's
-`Host` header. Creation is rate limited per client address
-(`auth.sso_link_max_per_hour`).
+The catalog exposes presets; they expand to ordinary capability sets and can be
+edited before saving.
 
-## Poll a client SSO link {#get-api2-client-sso-link-token}
+| Preset | Purpose |
+| --- | --- |
+| `sync_client_rw`, `sync_client_ro` | A third-party sync client |
+| `webdav_rw`, `webdav_ro` | A WebDAV client |
+| `ci_upload` | Upload into one library without deleting |
+| `readonly_all` | Read-only across the user surface |
+| `full` | Everything except the reserved `key.*` |
 
-`GET /api2/client-sso-link/{token}/`
+### Lifetime and scope
 
-Polls the state of an SSO link. Public, like the creation call.
+Exactly one lifetime field is required when a key is created: `expires_in_days`,
+`expires_at` (Unix seconds) or `never`. The server may cap it
+(`auth.api_key_max_ttl_days`). A key is either account-wide (`all_repos: true`)
+or scoped to an explicit `repo_permissions` list of
+`{"repo_id": "…", "permission": "r" | "rw"}`; a scoped key needs at least one
+entry and the two forms cannot be combined.
 
-**Response `200`** — one of:
+The secret is returned once, at creation. Listing and reading keys expose only
+the first 8 characters (`key_prefix`), never the secret.
 
-```json
-{ "status": "waiting" }
-{ "status": "success", "username": "user@example.com", "apiToken": "…" }
-{ "status": "error" }
-```
+### Key management is session-only
 
-Unknown tokens answer `404`. Once the browser completes the flow, every poll
-during the following 300 seconds returns the same `success` and `apiToken`; the
-client stores `apiToken` as its account token.
+The operations under `/api/keys/` accept a browser session but never an API key:
+a key that could mint or read another key could widen its own access. They are
+listed in the reference with a session-cookie security requirement instead of a
+bearer token, and the Playground cannot call them.
 
-## Report a wiped device {#post-api2-device-wiped}
+### Credential inventory and devices
 
-`POST /api2/device-wiped/`
+Two read surfaces complete the picture. `GET /api/credentials/` lists every
+long-lived credential the account holds — sessions, browser logins, keys and
+sync tokens — with the metadata needed to revoke one;
+`DELETE /api/credentials/{kind}/{id}/` revokes it. `GET /api2/devices/` is the
+Seafile-compatible device list and `DELETE /api2/devices/` unlinks a device
+(either by its id or by its token), revoking the credentials behind it.
 
-A client that was wiped remotely reports itself so the server can drop the
-credentials it holds. Public by protocol, authenticated by the token being
-revoked: either `Authorization: Bearer <token>`/`Token <token>`, or the token in
-a URL-encoded `token` form field (what the desktop client sends).
+## Sync tokens
 
-**Response `200`** — `{"success": true}`.
+A library sync token is bound to one library and accepted only by `/seafhttp/`.
+The official clients obtain it from the library's download-info operation; an API
+key carrying `sync.read`/`sync.write` can call the sync protocol instead, within
+the same library scope. Clients that need long-lived sync access without an
+account password should use a key rather than mint a per-library token.
 
-The token must be a full, unexpired account token that was issued with device
-information (`device_id`) at login; a plain `POST /api2/auth-token/` token
-without it answers `400` with `token has no device`. A pending 2FA token is
-refused. The call revokes the token's device sessions and every outstanding
-capability URL (upload/download links) for that account.
+## Where the operations are
 
-**Seafile** — same route; both the desktop's form field and Android's
-authorization header shapes are accepted.
+The credential endpoints are in the **Authentication** and **API keys and
+credentials** groups of the [interactive reference](/reference/api/interactive),
+and the account and device endpoints in **Accounts and administration**. Each has
+its own page in the sidebar.

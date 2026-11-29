@@ -149,7 +149,7 @@
 
 `PUT /seafhttp/repo/{repo_id}/lock-file?p=<path>`
 
-**响应 `200`** —— `{"success": true}`。需要写权限。锁是排他的：他人持有的路径不能加锁也不能解锁（`403`），见 [文件](/zh/reference/api/files#put-api2-repos-repo-id-file)。
+**响应 `200`** —— `{"success": true}`。需要写权限。锁是排他的：他人持有的路径不能加锁也不能解锁（`403`），见 [文件](/zh/reference/api/operations/put-api2-repos-repo-id-file)。
 
 ## 解锁文件 {#put-seafhttp-repo-repo-id-unlock-file}
 

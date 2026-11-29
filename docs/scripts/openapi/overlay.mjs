@@ -1,9 +1,9 @@
 // Hand-curated overrides for the generated OpenAPI operations.
 //
-// Most operations take their summary from the reference page's section
-// heading. A section that documents two operations on the same route needs a
-// distinct summary per operation, which the headings cannot provide; those live
-// here. Keys are `method + path shape` (see `shapeKey` in `lib.mjs`): literal
+// Most operations take their summary from the source section's heading. A
+// section that documents two operations on the same route needs a distinct
+// summary per operation, which the heading cannot provide; those live here.
+// Keys are `method + path shape` (see `shapeKey` in `lib.mjs`): literal
 // segments lowercased, path parameters written as `*`.
 //
 // `check.mjs` fails when a key stops matching a generated operation, so a

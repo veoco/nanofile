@@ -6,12 +6,13 @@ outline: false
 
 # 交互式 API 参考
 
-本页渲染由其余参考页生成的 OpenAPI 3.1 文档：`/api2/`、`/api/v2.1/` 与
-`/api/` 上的全部 REST 接口，以及它们的参数、鉴权与响应。每个接口末尾都有
-Playground，可以向你自己选择的服务器发起真实请求。
+本页渲染一份 OpenAPI 3.1 文档，描述 `/api2/`、`/api/v2.1/` 与 `/api/` 上的全部
+REST 接口：参数、鉴权与响应。每个接口末尾都有 Playground，可以向你自己选择的
+服务器发起真实请求。
 
-[手写参考](/zh/reference/api/) 是本页的来源，并用文字解释与 Seafile 的差异。每个接口也有
-自己的页面：侧边栏的 **API 接口** 分组按 tag 列出全部接口，并带方法徽章。
+参考里的每个接口只描述一次，本页与接口自己的页面显示同一段描述。侧边栏的
+**API 接口** 分组列出全部接口，按 tag 分组并带方法徽章。同步协议、WebDAV、通知
+WebSocket 与传输 URL 是协议而不是 REST 资源，它们在 **协议** 分组下各自成页。
 
 ## 开始之前
 
@@ -35,7 +36,8 @@ Playground，可以向你自己选择的服务器发起真实请求。
 
 ## 完整规范
 
-- [OpenAPI 3.1 文档（JSON）](/nanofile/openapi.zh.json)
+- [OpenAPI 3.1 文档（英文，JSON）](/nanofile/openapi.json)
+- [OpenAPI 3.1 文档（中文，JSON）](/nanofile/openapi.zh.json)
 
 <script setup lang="ts">
 import { useData } from 'vitepress'
@@ -49,6 +51,10 @@ useTheme({
     fallbackLocale: 'en',
   },
   server: { allowCustomServer: true },
+  markdown: {
+    // 描述在源文件里是硬折行的；软换行应渲染成空格而不是 <br>。
+    config: (md) => md.set({ breaks: false }),
+  },
 })
 </script>
 

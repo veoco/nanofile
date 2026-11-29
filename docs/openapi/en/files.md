@@ -1,10 +1,5 @@
 # Files and batch operations
 
-File metadata, single-file operations, the batch copy/move/delete APIs and the
-asynchronous task endpoints. Uploading and downloading bytes is on
-[Uploads and downloads](/reference/api/transfers); directory listings are on
-[Directories](/reference/api/directories).
-
 Source: `server/src/handler/file.rs`, `server/src/handler/fileops.rs`,
 `server/src/handler/batch.rs`, `server/src/handler/async_batch.rs`,
 `server/src/handler/thumbnail.rs`, `server/src/handler/exif.rs`,

@@ -3,7 +3,7 @@
   "info": {
     "title": "Nanofile API",
     "version": "0.1.24",
-    "description": "本服务器在 `/api2/`、`/api/v2.1/` 与 `/api/` 上提供的全部 REST 接口。同步协议、WebDAV 与通知 WebSocket 另有文档。"
+    "description": "本服务器在 `/api2/`、`/api/v2.1/` 与 `/api/` 上提供的、全部经过能力表分类的 REST 接口，即 API 密钥或账户令牌可以调用的表面。同步协议、WebDAV、通知 WebSocket 与传输 URL 在参考区的其他页面单独说明。"
   },
   "servers": [
     {
@@ -14,43 +14,43 @@
   "tags": [
     {
       "name": "认证",
-      "description": "登录、获取令牌与管理客户端登录。"
+      "description": "登录、获取与注销令牌。账户令牌、会话、API 密钥与同步令牌这套凭据模型见[认证与凭据](/nanofile/zh/reference/api/authentication)。"
     },
     {
       "name": "API 密钥与凭据",
-      "description": "带能力与资料库范围的 API 密钥，以及账号凭据清单。"
+      "description": "带能力与资料库范围的 API 密钥，以及账号持有的全部长期凭据。密钥管理只接受会话：API 密钥不能创建或读取其他密钥。能力清单与预设见[认证与凭据](/nanofile/zh/reference/api/authentication#capabilities)。"
     },
     {
       "name": "账号与管理",
-      "description": "账号信息与管理员用户接口。"
+      "description": "账号自身的资料与头像、管理员用户接口，以及公开的服务器信息接口。"
     },
     {
       "name": "资料库",
-      "description": "创建、查看与管理资料库。"
+      "description": "资料库（Seafile 的 `repo`）是用户同步与分享的顶层目录树：创建、查看、删除，签发传输链接，以及设置加密库的密码。目录与文件内容见 **目录** 与 **文件与批量操作**。"
     },
     {
       "name": "目录",
-      "description": "遍历、创建、重命名与删除目录。"
+      "description": "遍历、创建、重命名、移动、提升与删除目录。目录列表是 Seafile 客户端最敏感之处：旧接口的响应带 `oid` 与 `dir_perm` 头，每个条目带调用者的 `permission`，原因见[与 Seafile 的兼容性](/nanofile/zh/dev/protocol#listing-responses)。"
     },
     {
       "name": "文件与批量操作",
-      "description": "文件元数据、单文件操作与批量任务。"
+      "description": "文件元数据、单文件操作、批量复制/移动/删除接口与异步任务接口。字节的上传与下载见[传输 URL](/nanofile/zh/reference/api/transfers)。"
     },
     {
       "name": "上传与下载",
-      "description": "API 返回的、用于传输字节的 URL。"
+      "description": "传输字节背后的 REST 接口：块下载、断点续传状态与 ZIP 归档任务。这些接口签发的 capability URL（`/files/`、`/blks/`、`/upload-api/` 等）属于另一套协议，见[传输 URL](/nanofile/zh/reference/api/transfers)。"
     },
     {
       "name": "历史、版本与回收站",
-      "description": "提交、文件历史、版本与已删除内容。"
+      "description": "文件的版本历史与版本下载，以及两套回收站接口：seahub 的游标式 `/trash/` 与分页的 `/trash2/`。"
     },
     {
       "name": "分享",
-      "description": "分享链接、上传链接与资料库共享。"
+      "description": "分享链接、上传链接、管理员维护的资料库共享、收藏与活动流。Nanofile 没有群组：群组接口是官方客户端加载链路上的无状态桩。"
     },
     {
       "name": "元数据与搜索",
-      "description": "标签、元数据记录、搜索与全文索引。"
+      "description": "Nanofile 实现的 Seafile 元数据服务、标签接口、两套搜索接口与索引控制。元数据在上游是 Pro 功能；这里始终可用，只存标签与单文件的键值记录。"
     }
   ],
   "components": {
@@ -72,7 +72,7 @@
     "/api/credentials/": {
       "get": {
         "summary": "列出凭据",
-        "description": "账号持有的全部长期凭据：客户端会话、浏览器会话、同步令牌、受信设备，以及 API 密钥数量（内容只能通过仅限会话的密钥接口读取）。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#get-api2-credentials)",
+        "description": "账号持有的全部长期凭据：客户端会话、浏览器会话、同步令牌、受信设备，以及 API 密钥数量（内容只能通过仅限会话的密钥接口读取）。\n\n**响应 `200`**\n\n```json\n{\n  \"client_sessions\": [\n    { \"platform\": \"linux\", \"platform_display\": \"Linux\", \"device_id\": \"…\", \"device_name\": \"laptop\", \"client_version\": \"9.0.0\", \"created_at\": 1760000000, \"is_desktop_client\": true }\n  ],\n  \"browser_sessions\": [{ \"id\": 1, \"source\": \"web\", \"client\": \"…\", \"created_at\": 1760000000 }],\n  \"sync_tokens\": [{ \"id\": 1, \"repo_id\": \"…\", \"repo_name\": \"Docs\", \"device_name\": \"laptop\", \"peer_ip\": \"192.0.2.10\", \"client_version\": \"9.0.0\", \"created_at\": 1760000000, \"last_sync_at\": 1760000000, \"expires_at\": null }],\n  \"device_trusts\": [{ \"id\": 1, \"device_id\": \"…\", \"device_name\": \"phone\", \"created_at\": 1760000000, \"expires_at\": 1762592000 }],\n  \"api_key_count\": 2\n}\n```\n\n不包含令牌本体。需要 `device.read`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-credentials",
         "tags": [
           "API 密钥与凭据"
@@ -125,7 +125,7 @@
     "/api/credentials/{kind}/{id}/": {
       "delete": {
         "summary": "吊销单个凭据",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#delete-api2-credentials-kind-id)",
+        "description": "`kind` 是 `browser_session`、`sync_token` 或 `device_trust`；`id` 是清单里的行 id。客户端设备要整台吊销，走 [`DELETE /api2/devices/`](/nanofile/zh/reference/api/operations/delete-api2-devices)，因为一台设备持有多个凭据。需要 `device.write`。\n\n**响应 `200`** —— `{\"revoked\": \"sync_token\", \"id\": 1}`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "delete-api-credentials-kind-id",
         "tags": [
           "API 密钥与凭据"
@@ -197,7 +197,7 @@
     "/api/index-file-text/": {
       "post": {
         "summary": "更新文件的索引文本",
-        "description": "直接设置某个文件的全文索引内容，跳过提取。供转换服务使用。\n\n[完整参考](/nanofile/zh/reference/api/metadata#post-api2-index-file-text)",
+        "description": "直接设置某个文件的全文索引内容，跳过提取。供转换服务使用。\n\n**请求体**（JSON）—— `{\"repo_id\": \"…\", \"path\": \"/a.pdf\", \"text\": \"…\"}`。\n\n**响应 `200`** —— `{\"status\": \"ok\"}`。仅资料库所有者或管理员；需要 `search.write`，且全文索引开启。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-index-file-text",
         "tags": [
           "元数据与搜索"
@@ -205,7 +205,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -262,7 +262,7 @@
     "/api/keys/": {
       "get": {
         "summary": "列出 API 密钥",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#get-api2-api-keys)",
+        "description": "**响应 `200`**\n\n```json\n{\n  \"keys\": [\n    {\n      \"id\": 1,\n      \"name\": \"backup script\",\n      \"key_prefix\": \"a1b2c3d4\",\n      \"capabilities\": [\"library.read\", \"file.read\"],\n      \"all_repos\": false,\n      \"repos\": [{ \"repo_id\": \"…\", \"permission\": \"r\" }],\n      \"created_at\": 1760000000,\n      \"expires_at\": 1762592000,\n      \"last_used_at\": null\n    }\n  ]\n}\n```\n\n这里永远不返回密钥本体，只保留前 8 个字符用于显示。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-keys",
         "tags": [
           "API 密钥与凭据"
@@ -313,7 +313,7 @@
       },
       "post": {
         "summary": "创建 API 密钥",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#post-api2-api-keys)",
+        "description": "**请求体**（JSON）\n\n| 字段 | 类型 | 必填 | 含义 |\n| --- | --- | --- | --- |\n| `name` | string | 否 | 显示名，最长 255 字符。 |\n| `capabilities` | string[] | 是 | 能力 id。 |\n| `all_repos` | bool | 否 | 适用于账号可见的所有资料库，默认 `false`。 |\n| `repo_permissions` | array | `all_repos` 为 `false` 时必填；为 `true` 时必须省略 | `[{\"repo_id\": \"…\", \"permission\": \"r\" \\| \"rw\"}]`，受限密钥可访问的资料库。非全库密钥至少要给一项，且不能与 `all_repos: true` 同时出现。 |\n| `expires_in_days` | integer | 三选一 | 有效天数。 |\n| `expires_at` | integer | 三选一 | 绝对过期时间，Unix 秒。 |\n| `never` | bool | 三选一 | 永不过期。 |\n\n必须且只能给一个有效期字段。有效期不能超过 `auth.api_key_max_ttl_days`（0 表示不设上限）。库范围也必须合法：`all_repos: false` 的密钥至少要有一项 `repo_permissions`，`all_repos: true` 则不能带任何项。最小合法受限请求体：\n\n```json\n{\"name\":\"ci\",\"capabilities\":[\"library.read\"],\"all_repos\":false,\"repo_permissions\":[{\"repo_id\":\"<uuid>\",\"permission\":\"r\"}],\"never\":true}\n```\n\n**响应 `200`** —— 密钥视图外加一个 `key` 字段。明文只返回**一次**，服务端只存哈希。\n\n创建成功会给所有者发一封尽力而为的通知邮件。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-keys",
         "tags": [
           "API 密钥与凭据"
@@ -321,7 +321,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -378,7 +378,7 @@
     "/api/keys/{id}/": {
       "get": {
         "summary": "获取单个 API 密钥",
-        "description": "返回一个密钥的视图（与列表项相同）。未知 id 或别人的密钥返回 `404`。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#get-api2-api-keys-id)",
+        "description": "返回一个密钥的视图（与列表项相同）。未知 id 或别人的密钥返回 `404`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-keys-id",
         "tags": [
           "API 密钥与凭据"
@@ -450,7 +450,7 @@
       },
       "put": {
         "summary": "更新 API 密钥",
-        "description": "接受 `name`、`capabilities`、`all_repos`、`repo_permissions`、`expires_in_days`、`expires_at`、`never` 的任意子集，但最终状态必须合法。`all_repos: true` 把密钥改为全库，不能带绑定（只给 `all_repos: true` 会清掉已存的绑定）；`all_repos: false` 要求非空的 `repo_permissions`，所以把全库密钥改回受限范围却不给绑定会返回 `400`。省略的字段保持不变；三个有效期字段都省略时保留当前过期时间；出现时必须只有一个。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#put-api2-api-keys-id)",
+        "description": "接受 `name`、`capabilities`、`all_repos`、`repo_permissions`、`expires_in_days`、`expires_at`、`never` 的任意子集，但最终状态必须合法。`all_repos: true` 把密钥改为全库，不能带绑定（只给 `all_repos: true` 会清掉已存的绑定）；`all_repos: false` 要求非空的 `repo_permissions`，所以把全库密钥改回受限范围却不给绑定会返回 `400`。省略的字段保持不变；三个有效期字段都省略时保留当前过期时间；出现时必须只有一个。\n\n**响应 `200`** —— 更新后的视图。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "put-api-keys-id",
         "tags": [
           "API 密钥与凭据"
@@ -468,7 +468,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -534,7 +534,7 @@
       },
       "delete": {
         "summary": "删除 API 密钥",
-        "description": "立即吊销。**响应 `200`** —— `{\"success\": true}`。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#delete-api2-api-keys-id)",
+        "description": "立即吊销。**响应 `200`** —— `{\"success\": true}`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "delete-api-keys-id",
         "tags": [
           "API 密钥与凭据"
@@ -597,7 +597,7 @@
     "/api/keys/catalog/": {
       "get": {
         "summary": "获取能力目录",
-        "description": "返回能力、预设与有效期选项，客户端可渲染与设置页相同的选择器。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#get-api2-api-keys-catalog)",
+        "description": "返回能力、预设与有效期选项，客户端可渲染与设置页相同的选择器。\n\n**响应 `200`**\n\n```json\n{\n  \"capabilities\": [\n    { \"id\": \"file.read\", \"domain\": \"file\", \"write\": false, \"enforced_by\": [\"GET /api2/repos/{repo_id}/file/\"] }\n  ],\n  \"presets\": [{ \"id\": \"readonly_all\", \"capabilities\": [\"account.read\"] }],\n  \"ttl_presets_days\": [7, 30, 90, 180, 365],\n  \"max_ttl_days\": 0\n}\n```\n\n返回的能力集合取决于调用者是否为管理员：`admin.*` 只提供给管理员。`max_ttl_days` 为 `0` 表示服务器不设上限。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-keys-catalog",
         "tags": [
           "API 密钥与凭据"
@@ -650,7 +650,7 @@
     "/api/reindex-progress/": {
       "get": {
         "summary": "重建进度",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api2-reindex-progress)",
+        "description": "**响应 `200`**\n\n```json\n{\n  \"state\": \"running\",\n  \"repo_id\": \"…\",\n  \"done_count\": 4,\n  \"total\": 10,\n  \"indexed\": 0,\n  \"skipped\": 0,\n  \"error\": null,\n  \"finished_at\": null,\n  \"creator_id\": 7\n}\n```\n\n`state` 是 `running`、`completed` 或 `failed`。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。\n\n**Seafile** —— 元数据配置、标签、标签文件、文件标签、记录与 related-users 都是官方记录的上游路由。元数据的视图、列、标签链接、标签合并、Seafile 的 OCR 接口与人脸识别接口没有实现。Nanofile 可选的 `[ocr]` 服务于自己的全文索引，不是这套 API。搜索接口与参考一致；索引控制是 Nanofile 自己 `/api/` 下的路由。",
         "operationId": "get-api-reindex-progress",
         "tags": [
           "元数据与搜索"
@@ -724,7 +724,7 @@
     "/api/reindex/": {
       "post": {
         "summary": "重建资料库索引",
-        "description": "启动后台全文重建。\n\n[完整参考](/nanofile/zh/reference/api/metadata#post-api2-reindex)",
+        "description": "启动后台全文重建。\n\n**请求体**（JSON）—— `{\"repo_id\": \"…\"}`。\n\n**响应 `200`** —— `{\"status\": \"ok\", \"task_id\": \"…\"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务；请求按用户每小时限流（`auth.reindex_max_per_hour`）。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-reindex",
         "tags": [
           "元数据与搜索"
@@ -732,7 +732,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -789,7 +789,7 @@
     "/api/repos/{repo_id}/file/exif/": {
       "get": {
         "summary": "EXIF 元数据",
-        "description": "返回图片的 EXIF 标签对象，没有时返回 `null`（非图片，或沙盒无法解析）。\n\n[完整参考](/nanofile/zh/reference/api/files#get-api2-repos-repo-id-file-exif)",
+        "description": "返回图片的 EXIF 标签对象，没有时返回 `null`（非图片，或沙盒无法解析）。\n\n需要 `file.read`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-repos-repo-id-file-exif",
         "tags": [
           "文件与批量操作"
@@ -861,7 +861,7 @@
     "/api/repos/{repo_id}/file/index-text/": {
       "get": {
         "summary": "读取文件的索引文本",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api2-repos-repo-id-file-index-text)",
+        "description": "**响应 `200`** —— `{\"content\": \"…\"}`；文件未索引时 `content` 为 `null`。需要 `file.read`，且全文索引开启。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "get-api-repos-repo-id-file-index-text",
         "tags": [
           "元数据与搜索"
@@ -933,7 +933,7 @@
     "/api/repos/{repo_id}/file/reindex/": {
       "post": {
         "summary": "重建单个文件的索引",
-        "description": "同步重建一个文件的索引。\n\n[完整参考](/nanofile/zh/reference/api/metadata#post-api2-repos-repo-id-file-reindex)",
+        "description": "同步重建一个文件的索引。\n\n**请求体**（JSON）—— `{\"p\": \"/notes.txt\"}`。\n\n**响应 `200`** —— `{\"status\": \"ok\", \"indexed\": true}`。需要该资料库的写权限与 `search.reindex`，不要求资料库所有者或管理员。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-repos-repo-id-file-reindex",
         "tags": [
           "元数据与搜索"
@@ -951,7 +951,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1008,7 +1008,7 @@
     "/api/repos/{repo_id}/visibility/": {
       "put": {
         "summary": "设置资料库可见性",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#put-api-v2-1-repos-repo-id-visibility)",
+        "description": "body（JSON 或表单）：`{\"visibility\": \"private\" | \"shared\" | \"public\"}`。\n\n`private` 与 `public` 会在同一操作中清空已列用户；`shared` 保留（允许空列表）。加密库只能是 `private`。需要 `library.update` 与管理员的 owner 身份。这是 Nanofile 扩展，官方客户端没有对应接口。\n\n**响应 `200`** —— `{\"success\": true}`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "put-api-repos-repo-id-visibility",
         "tags": [
           "分享"
@@ -1026,7 +1026,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1083,7 +1083,7 @@
     "/api/transfers/blks/{token}/{file_id}/{block_id}": {
       "get": {
         "summary": "下载单个数据块（旧 URL）",
-        "description": "带文件 id 的自包含旧拼写仍然可用（位于 Nanofile 命名空间），供变更前签发出去的链接使用：\n\n[完整参考](/nanofile/zh/reference/api/transfers#get-blks-token-block-id)",
+        "description": "块下载 URL 的自包含旧拼写，文件 id 在路径里。为了让变更前签发出去的链接继续可用，它仍由 Nanofile 命名空间提供。令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/nanofile/zh/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，记下它可服务的文件；接口仍会校验所请求的块属于该文件。块按内容寻址且不可变，因此响应带 `Cache-Control: max-age=3600`。\n\n**Nanofile** —— 这个拼写不属于 Seafile 的 API；fileserver 的形状 `/blks/{token}/{block_id}` 见[传输 URL](/nanofile/zh/reference/api/transfers#get-blks-token-block-id)。",
         "operationId": "get-api-transfers-blks-token-file-id-block-id",
         "tags": [
           "上传与下载"
@@ -1149,7 +1149,7 @@
     "/api/v2.1/activities/": {
       "get": {
         "summary": "动态流",
-        "description": "调用者可见的文件与资料库事件。`page` 默认 1，`per_page` 默认 25（上限 100）；`repo_id` 与 `op_user` 过滤事件流。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-activities)",
+        "description": "调用者可见的文件与资料库事件。`page` 默认 1，`per_page` 默认 25（上限 100）；`repo_id` 与 `op_user` 过滤事件流。\n\n**响应 `200`**\n\n```json\n{\n  \"events\": [\n    {\n      \"id\": 1,\n      \"op_type\": \"create\",\n      \"obj_type\": \"file\",\n      \"repo_id\": \"…\",\n      \"repo_name\": \"Docs\",\n      \"path\": \"/notes.txt\",\n      \"old_path\": null,\n      \"commit_id\": \"…\",\n      \"name\": \"notes.txt\",\n      \"old_name\": null,\n      \"author_email\": \"user@example.com\",\n      \"author_name\": \"User\",\n      \"author_contact_email\": \"user@example.com\",\n      \"login_id\": \"\",\n      \"avatar_url\": \"https://files.example.com/avatar/render_primary/user@example.com/256/\",\n      \"user_name\": \"User\",\n      \"user_email\": \"user@example.com\",\n      \"details\": [{ \"repo_name\": \"Docs\" }],\n      \"count\": 1,\n      \"old_repo_name\": null,\n      \"time\": \"2026-10-24T09:00:00+00:00\"\n    }\n  ],\n  \"total_count\": 1\n}\n```\n\n头像 URL 是绝对地址，因为 Android 客户端直接加载它。`old_path`、`old_name`、`old_repo_name` 每个事件都发（seahub 按条件发）；Android 客户端要求重命名事件一定有 `old_name`。需要 `activity.read`。\n\n一次同步提交算一个事件：其中的 `create`/`delete` 按对象类型分组，组内多于一个对象时用 `batch_create`/`batch_delete`，只有一个时用 `create`/`delete`。`count` 是本次操作的对象总数，而 `details` 最多返回 200 条，因此 `count` 可能大于 `details.length`。\n\n**Seafile** —— 路由与外层结构相同。Nanofile 不记录评论或分享事件，动态里只有文件与资料库操作。",
         "operationId": "get-api-v2-1-activities",
         "tags": [
           "分享"
@@ -1239,7 +1239,7 @@
     "/api/v2.1/admin/users/": {
       "get": {
         "summary": "列出所有用户信息",
-        "description": "仅管理员。以 seahub 的信封返回账号：\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api-v2-1-admin-users)",
+        "description": "仅管理员。以 seahub 的信封返回账号：\n\n```json\n{\n  \"data\": [\n    {\n      \"avatar_url\": \"https://files.example.com/avatar/render_primary/user@example.com/80/\",\n      \"email\": \"user@example.com\",\n      \"name\": \"user\",\n      \"contact_email\": \"user@example.com\",\n      \"login_id\": \"\",\n      \"is_staff\": false,\n      \"is_active\": true,\n      \"quota_usage\": 22020651,\n      \"quota_total\": 30000000,\n      \"role\": \"default\",\n      \"create_time\": \"2026-10-24T09:00:00+00:00\",\n      \"last_login\": \"2026-10-24T09:00:00+00:00\",\n      \"last_access_time\": \"2026-10-24T09:00:00+00:00\",\n      \"social_auth\": []\n    }\n  ],\n  \"total_count\": 1\n}\n```\n\n`page` 默认 1，`per_page` 默认 25（上限 500）。`is_active` 接受 `1` 或 `0`。`source` 接受 `db`（默认）与 `ldapimport`（永远返回空页：没有 LDAP 后端）。`role` 接受 `default`；其他值匹配不到账号。`order_by=quota_usage` 配 `direction=asc|desc` 按用量排序，账号超过 500 个时拒绝排序。\n\n列表项字段照 seahub 的 `get_user_info()` 再加 `avatar_url`；差异：`login_id` 永远为空、`contact_email` 等于 `email`、`role` 永远是 `default`、`social_auth` 永远为空。`quota_total` 是字节数（`-1` 表示不限），`quota_usage` 是已用字节，时间戳是 ISO 8601。\n\n需要 `admin.user.read`。\n\n**Seafile** —— 路由与信封相同；差异即上面列出的字段取值。",
         "operationId": "get-api-v2-1-admin-users",
         "tags": [
           "账号与管理"
@@ -1354,7 +1354,7 @@
       },
       "post": {
         "summary": "添加用户",
-        "description": "仅管理员。接受 JSON 或 `application/x-www-form-urlencoded`（seahub 的 DRF 视图两种都收）。\n\n[完整参考](/nanofile/zh/reference/api/accounts#post-api-v2-1-admin-users)",
+        "description": "仅管理员。接受 JSON 或 `application/x-www-form-urlencoded`（seahub 的 DRF 视图两种都收）。\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `email` | 是 | 登录地址，必须合法且唯一。 |\n| `password` | 是 | 必须满足 `auth.password_min_length` 与 `require_strong_password`，与其他建号路径一致。 |\n| `is_staff` | 否 | 默认 `false`；存为账号的管理员标记。 |\n| `is_active` | 否 | 默认 `true`。 |\n| `name` | 否 | 昵称，最多 64 字符且不能含 `/`。 |\n| `quota_total` | 否 | 兆字节；`0` 表示不限，省略则用服务器默认值。 |\n| `role` | 否 | 只接受 `\"\"` 或 `default`；Nanofile 没有自定义角色。 |\n\n**响应 `200`** —— 创建出的账号，形状同列表项。\n\n邮箱非法、账号已存在（`User <email> already exists.`）或密码不合策略时返回 `400`。需要 `admin.user.write`。\n\n自助注册是独立的网页流程（`/accounts/register/`）：它处理注册模式、邀请码、邮箱验证与限流。\n\n**Seafile** —— 路由、请求体字段与响应相同；`role` 按上文限制。",
         "operationId": "post-api-v2-1-admin-users",
         "tags": [
           "账号与管理"
@@ -1362,7 +1362,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1430,7 +1430,7 @@
     "/api/v2.1/admin/users/{user_id}/": {
       "get": {
         "summary": "获取某个用户的信息",
-        "description": "仅管理员。路径段是账号的**邮箱**：seahub 的 URL 正则在这里匹配邮箱，虽然参考文档把参数写作 `{user_id}`。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api-v2-1-admin-users-user-id)",
+        "description": "仅管理员。路径段是账号的**邮箱**：seahub 的 URL 正则在这里匹配邮箱，虽然参考文档把参数写作 `{user_id}`。\n\n**响应 `200`** —— 一个列表项（含 `last_login`、`last_access_time` 与 `social_auth`）。账号不存在返回 `404`（`User <email> not found.`）。需要 `admin.user.read`。",
         "operationId": "get-api-v2-1-admin-users-user-id",
         "tags": [
           "账号与管理"
@@ -1502,7 +1502,7 @@
       },
       "put": {
         "summary": "更新用户信息",
-        "description": "仅管理员；路径段是邮箱。**部分更新**：未给的字段保持当前值。\n\n[完整参考](/nanofile/zh/reference/api/accounts#put-api-v2-1-admin-users-user-id)",
+        "description": "仅管理员；路径段是邮箱。**部分更新**：未给的字段保持当前值。\n\n| 字段 | 含义 |\n| --- | --- |\n| `is_staff` | 管理员标记。 |\n| `is_active` | 停用会立即撤销该账号的会话、同步令牌、API 密钥与未到期的能力 URL。 |\n| `quota_total` | 兆字节；`0` 表示不限。 |\n| `name` | 昵称；空字符串清除。 |\n| `password` | 新密码，须符合配置的策略。 |\n| `role` | 只接受 `\"\"` 或 `default`。 |\n\n**响应 `200`** —— 更新后的列表项，另带 `\"update_status_tip\": \"\"`（本服务不发通知邮件）。需要 `admin.user.write`。\n\n`login_id`、`contact_email`、`institution` 与 Pro 的限速字段在本服务没有存储，会被忽略；没有 `keep_sharing` 开关（停用会保留分享，与 seahub 默认模式一致）。",
         "operationId": "put-api-v2-1-admin-users-user-id",
         "tags": [
           "账号与管理"
@@ -1520,7 +1520,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1575,7 +1575,7 @@
       },
       "delete": {
         "summary": "删除用户",
-        "description": "仅管理员；路径段是邮箱。删除账号及其数据。**响应 `200`** —— `{\"success\": true}`。需要 `admin.user.write`。\n\n[完整参考](/nanofile/zh/reference/api/accounts#delete-api-v2-1-admin-users-user-id)",
+        "description": "仅管理员；路径段是邮箱。删除账号及其数据。**响应 `200`** —— `{\"success\": true}`。需要 `admin.user.write`。\n\n拥有共享或公开资料库的账号在把资料库恢复为私有前不能删除（返回 `400`）；本服务宁可拒绝，也不静默撤销所有接收者的访问。",
         "operationId": "delete-api-v2-1-admin-users-user-id",
         "tags": [
           "账号与管理"
@@ -1649,7 +1649,7 @@
     "/api/v2.1/copy-move-task/": {
       "post": {
         "summary": "复制或移动任务",
-        "description": "桌面端的合并入口。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-copy-move-task)",
+        "description": "桌面端的合并入口。\n\n**请求体**（JSON）—— 批量请求体加 `\"operation\": \"copy\"`（默认）或 `\"move\"`。`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。\n\n**响应 `200`** —— `{\"task_id\": \"…\"}`。需要 `file.write`。",
         "operationId": "post-api-v2-1-copy-move-task",
         "tags": [
           "文件与批量操作"
@@ -1657,7 +1657,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1725,7 +1725,7 @@
     "/api/v2.1/deleted-repos/": {
       "get": {
         "summary": "列出已删除资料库",
-        "description": "调用者回收站里的资料库。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api-v2-1-deleted-repos)",
+        "description": "调用者回收站里的资料库。\n\n**响应 `200`**\n\n```json\n[\n  {\n    \"repo_id\": \"…\",\n    \"repo_name\": \"Old library\",\n    \"owner_email\": \"user@example.com\",\n    \"owner_name\": \"User\",\n    \"owner_contact_email\": \"user@example.com\",\n    \"head_commit_id\": \"…\",\n    \"size\": 1204,\n    \"del_time\": \"2026-10-24T09:00:00+00:00\",\n    \"org_id\": -1,\n    \"encrypted\": false\n  }\n]\n```\n\n需要 `library.read`。",
         "operationId": "get-api-v2-1-deleted-repos",
         "tags": [
           "历史、版本与回收站"
@@ -1776,7 +1776,7 @@
       },
       "post": {
         "summary": "恢复已删除资料库",
-        "description": "从回收站恢复资料库。请求体是 URL 编码表单（`repo_id=…`）或 JSON `{\"repo_id\": \"…\"}`。\n\n[完整参考](/nanofile/zh/reference/api/history#post-api-v2-1-deleted-repos)",
+        "description": "从回收站恢复资料库。请求体是 URL 编码表单（`repo_id=…`）或 JSON `{\"repo_id\": \"…\"}`。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `library.delete`。",
         "operationId": "post-api-v2-1-deleted-repos",
         "tags": [
           "历史、版本与回收站"
@@ -1784,7 +1784,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -1839,7 +1839,7 @@
       },
       "delete": {
         "summary": "清空资料库回收站",
-        "description": "永久删除调用者回收站里的所有资料库并回收其块。\n\n[完整参考](/nanofile/zh/reference/api/history#delete-api-v2-1-deleted-repos)",
+        "description": "永久删除调用者回收站里的所有资料库并回收其块。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `library.delete`。",
         "operationId": "delete-api-v2-1-deleted-repos",
         "tags": [
           "历史、版本与回收站"
@@ -1892,7 +1892,7 @@
     "/api/v2.1/deleted-repos/{repo_id}/": {
       "delete": {
         "summary": "清除一个已删除资料库",
-        "description": "永久删除回收站里的一个资料库。\n\n[完整参考](/nanofile/zh/reference/api/history#delete-api-v2-1-deleted-repos-repo-id)",
+        "description": "永久删除回收站里的一个资料库。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `library.delete`。\n\n**Seafile** —— 官方参考用 seahub 的 path/`scan_stat` 形状记录 `GET /api/v2.1/repos/{repo_id}/trash/`。Nanofile 的版本按游标分页，返回的条目集不同（没有 `scan_stat`，但有 `deleted_time_ts`、`repo_id`、`repo_name`）。分页的 `/trash2/` 是 seahub 有、参考没写的接口。资料库级历史（`/api/v2.1/repos/{repo_id}/history/`）与快照相关接口没有实现。",
         "operationId": "delete-api-v2-1-deleted-repos-repo-id",
         "tags": [
           "历史、版本与回收站"
@@ -1955,7 +1955,7 @@
     "/api/v2.1/groups/": {
       "get": {
         "summary": "列出群组（v2.1）",
-        "description": "Android 的库列表加载链在列出资料库前会调用它；`404` 会让整条链失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。需要 `library.read`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-groups)",
+        "description": "Android 的库列表加载链在列出资料库前会调用它；`404` 会让整条链失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。需要 `library.read`。",
         "operationId": "get-api-v2-1-groups",
         "tags": [
           "分享"
@@ -1965,7 +1965,7 @@
             "name": "with_repos",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`0`、`1`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -2044,7 +2044,7 @@
     "/api/v2.1/multi-share-links/": {
       "post": {
         "summary": "创建多条分享链接",
-        "description": "与 `POST /api/v2.1/share-links/` 相同；Android 客户端向这里发送。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api-v2-1-multi-share-links)",
+        "description": "与 `POST /api/v2.1/share-links/` 相同；Android 客户端向这里发送。",
         "operationId": "post-api-v2-1-multi-share-links",
         "tags": [
           "分享"
@@ -2052,7 +2052,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -2109,7 +2109,7 @@
     "/api/v2.1/query-copy-move-progress/": {
       "get": {
         "summary": "查询复制/移动进度",
-        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n[完整参考](/nanofile/zh/reference/api/files#get-api-v2-1-query-copy-move-progress)",
+        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n**响应 `200`**\n\n```json\n{\n  \"state\": \"processing\",\n  \"done\": false,\n  \"failed\": false,\n  \"successful\": false,\n  \"description\": \"\",\n  \"total\": 3,\n  \"done_count\": 1,\n  \"failed_count\": 0,\n  \"cancelable\": false\n}\n```\n\n`state` 是 `processing`、`completed` 或 `failed`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。\n\n**Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。",
         "operationId": "get-api-v2-1-query-copy-move-progress",
         "tags": [
           "文件与批量操作"
@@ -2183,7 +2183,7 @@
     "/api/v2.1/repos/": {
       "get": {
         "summary": "列出资料库（v2.1）",
-        "description": "移动端与网页界面使用的 v2.1 形状。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api-v2-1-repos)",
+        "description": "移动端与网页界面使用的 v2.1 形状。\n\n**响应 `200`**\n\n```json\n{\n  \"repos\": [\n    {\n      \"repo_id\": \"…\",\n      \"repo_name\": \"Docs\",\n      \"repo_desc\": \"\",\n      \"permission\": \"rw\",\n      \"encrypted\": false,\n      \"type\": \"mine\",\n      \"size\": 22020651,\n      \"last_modified\": \"2026-10-24T09:00:00+00:00\",\n      \"mtime\": 1760000000,\n      \"owner_email\": \"user@example.com\",\n      \"owner_name\": \"User\",\n      \"owner_contact_email\": \"user@example.com\"\n    }\n  ]\n}\n```\n\n`type` 对调用者自己拥有的资料库是 `mine`，共享给调用者的是 `shared`，管理员公开给所有账号的是 `public`（只读）。`last_modified` 是 RFC 3339；`mtime` 是同一时刻的 Unix 秒。`enc_version` 为 3 或 4 的加密资料库还会带 `salt`，客户端用它派生密钥；其他资料库不含这个键。需要 `library.read`。",
         "operationId": "get-api-v2-1-repos",
         "tags": [
           "资料库"
@@ -2236,7 +2236,7 @@
     "/api/v2.1/repos/{repo_id}/": {
       "get": {
         "summary": "获取资料库（v2.1）",
-        "description": "上表形状中的一项。需要 `library.read`。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api-v2-1-repos-repo-id)",
+        "description": "形状同列表项的单个资料库。需要 `library.read`。",
         "operationId": "get-api-v2-1-repos-repo-id",
         "tags": [
           "资料库"
@@ -2297,7 +2297,7 @@
       },
       "delete": {
         "summary": "删除资料库（v2.1）",
-        "description": "与旧路径同一操作。**响应 `200`** —— `\"success\"`。需要 `library.delete`。\n\n[完整参考](/nanofile/zh/reference/api/libraries#delete-api-v2-1-repos-repo-id)",
+        "description": "与旧路径同一操作。**响应 `200`** —— `\"success\"`。需要 `library.delete`。",
         "operationId": "delete-api-v2-1-repos-repo-id",
         "tags": [
           "资料库"
@@ -2360,7 +2360,7 @@
     "/api/v2.1/repos/{repo_id}/dir/": {
       "get": {
         "summary": "列出目录内容（v2.1）",
-        "description": "移动端与网页界面使用的列表形状。\n\n[完整参考](/nanofile/zh/reference/api/directories#get-api-v2-1-repos-repo-id-dir)",
+        "description": "移动端与网页界面使用的列表形状。\n\n**响应 `200`**\n\n```json\n{\n  \"user_perm\": \"rw\",\n  \"dir_id\": \"…\",\n  \"dirent_list\": [\n    {\n      \"type\": \"dir\",\n      \"id\": \"…\",\n      \"name\": \"photos\",\n      \"mtime\": 1760000000,\n      \"permission\": \"rw\",\n      \"parent_dir\": \"/\",\n      \"starred\": false\n    },\n    {\n      \"type\": \"file\",\n      \"id\": \"…\",\n      \"name\": \"notes.txt\",\n      \"size\": 1204,\n      \"mtime\": 1760000000,\n      \"permission\": \"rw\",\n      \"parent_dir\": \"/\",\n      \"starred\": true,\n      \"modifier_email\": \"user@example.com\",\n      \"modifier_name\": \"User\",\n      \"modifier_contact_email\": \"user@example.com\"\n    }\n  ]\n}\n```\n\n`user_perm` 等于每个条目的 `permission`（Nanofile 没有目录级分享）。带 `with_thumbnail=true` 时每个文件条目多一个 `encoded_thumbnail_src`，永远是空字符串；客户端把它当作「自己拼缩略图 URL」的信号。递归形状并不相同：条目不带 `starred`，`with_thumbnail` 对它也不生效。被锁定的文件与旧版列表一样带那五个锁字段。这里也设置 `oid`/`dir_perm` 头，无提交资料库的 `dir_id` 用全零哨兵。\n\n需要读权限与 `file.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -2388,7 +2388,7 @@
             "name": "t",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`f`、`d`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -2401,7 +2401,7 @@
             "name": "recursive",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`0`、`1`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -2465,7 +2465,7 @@
       },
       "post": {
         "summary": "创建目录（v2.1）",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/directories#post-api-v2-1-repos-repo-id-dir)",
+        "description": "**请求体**（JSON）—— `{\"p\": \"/new/folder\"}`。必须给 JSON 体，只把 `p` 放在查询参数不会被读取。\n\n**响应 `200`** —— `{\"success\": true}`。需要写权限与 `file.write`。",
         "operationId": "post-api-v2-1-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -2483,7 +2483,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -2538,7 +2538,7 @@
       },
       "delete": {
         "summary": "删除目录（v2.1）",
-        "description": "与旧路径同一操作与响应，包括 `reloaddir=true`。需要 `file.delete`。\n\n[完整参考](/nanofile/zh/reference/api/directories#delete-api-v2-1-repos-repo-id-dir)",
+        "description": "与旧路径同一操作与响应，包括 `reloaddir=true`。需要 `file.delete`。",
         "operationId": "delete-api-v2-1-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -2610,7 +2610,7 @@
     "/api/v2.1/repos/{repo_id}/dir/detail/": {
       "get": {
         "summary": "目录详情",
-        "description": "一个目录的元数据。参数是 `path` 而不是 `p`，不接受根目录。\n\n[完整参考](/nanofile/zh/reference/api/directories#get-api-v2-1-repos-repo-id-dir-detail)",
+        "description": "一个目录的元数据。参数是 `path` 而不是 `p`，不接受根目录。\n\n**响应 `200`**\n\n```json\n{ \"repo_id\": \"…\", \"path\": \"/photos\", \"name\": \"photos\", \"mtime\": 1760000000, \"permission\": \"rw\" }\n```\n\n`mtime` 是 Unix 秒（数字）。需要 `file.read`。\n\n**Seafile** —— 路由相同；seahub 的 `mtime` 是 ISO 8601 字符串。Android 模型把它声明为数字，而且从不调用该接口。",
         "operationId": "get-api-v2-1-repos-repo-id-dir-detail",
         "tags": [
           "目录"
@@ -2682,7 +2682,7 @@
     "/api/v2.1/repos/{repo_id}/file-uploaded-bytes/": {
       "get": {
         "summary": "已上传字节",
-        "description": "断点续传状态：服务器已经持有该文件的多少字节。暂存临时文件的实际偏移优先于已上传块数。\n\n[完整参考](/nanofile/zh/reference/api/transfers#get-api-v2-1-repos-repo-id-file-uploaded-bytes)",
+        "description": "断点续传状态：服务器已经持有该文件的多少字节。暂存临时文件的实际偏移优先于已上传块数。\n\n**响应 `200`** —— `{\"uploadedBytes\": 1048576}`，带 `Accept-Ranges: bytes`。\n\n需要 `file.write`。",
         "operationId": "get-api-v2-1-repos-repo-id-file-uploaded-bytes",
         "tags": [
           "上传与下载"
@@ -2772,7 +2772,7 @@
     "/api/v2.1/repos/{repo_id}/file/": {
       "post": {
         "summary": "创建文件（v2.1）",
-        "description": "创建空文件。路径来自 JSON 请求体的 `{\"p\": \"/a.txt\"}` 或 `?p=`；iOS 客户端在表单体里发 `operation=create`。带 `operation=rename` 与 `newname` 时改为重命名 `p`。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-repo-id-file)",
+        "description": "创建空文件。路径来自 JSON 请求体的 `{\"p\": \"/a.txt\"}` 或 `?p=`；iOS 客户端在表单体里发 `operation=create`。带 `operation=rename` 与 `newname` 时改为重命名 `p`。\n\n**响应 `200`**\n\n```json\n{\n  \"type\": \"file\",\n  \"repo_id\": \"…\",\n  \"parent_dir\": \"/\",\n  \"obj_name\": \"a.txt\",\n  \"obj_id\": \"…\",\n  \"size\": 0,\n  \"mtime\": \"2026-10-24T09:00:00+00:00\",\n  \"is_locked\": false,\n  \"can_preview\": true,\n  \"can_edit\": true\n}\n```\n\n需要写权限与 `file.write`。",
         "operationId": "post-api-v2-1-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -2790,7 +2790,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -2845,7 +2845,7 @@
       },
       "delete": {
         "summary": "删除文件（v2.1）",
-        "description": "与旧路径同一操作与响应。需要 `file.delete`。\n\n[完整参考](/nanofile/zh/reference/api/files#delete-api-v2-1-repos-repo-id-file)",
+        "description": "与旧路径同一操作与响应。需要 `file.delete`。",
         "operationId": "delete-api-v2-1-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -2917,7 +2917,7 @@
     "/api/v2.1/repos/{repo_id}/file/history/": {
       "get": {
         "summary": "文件历史",
-        "description": "一个文件的版本，最新在前。`limit` 默认 25，上限 100；响应永远只有一页。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api-v2-1-repos-repo-id-file-history)",
+        "description": "一个文件的版本，最新在前。`limit` 默认 25，上限 100；响应永远只有一页。\n\n**响应 `200`**\n\n```json\n{\n  \"data\": [\n    {\n      \"commit_id\": \"…\",\n      \"path\": \"/notes.txt\",\n      \"size\": 1204,\n      \"mtime\": 1760000000,\n      \"last_modified_by\": \"user@example.com\",\n      \"rev_file_id\": \"…\",\n      \"rev_file_name\": \"notes.txt\",\n      \"rev_desc\": \"Edited notes.txt\",\n      \"file_name\": \"notes.txt\",\n      \"file_size\": 1204,\n      \"file_mtime\": 1760000000,\n      \"file_type\": \"file\"\n    }\n  ],\n  \"page\": 1,\n  \"page_next\": false\n}\n```\n\n没有改变文件内容的提交会被跳过。需要 `history.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-file-history",
         "tags": [
           "历史、版本与回收站"
@@ -2998,7 +2998,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/": {
       "get": {
         "summary": "获取元数据配置",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata)",
+        "description": "**响应 `200`**\n\n```json\n{\n  \"enabled\": true,\n  \"tags_enabled\": true,\n  \"details_settings\": \"{}\",\n  \"global_hidden_columns\": [],\n  \"face_recognition_enabled\": false,\n  \"summary_enabled\": false,\n  \"show_view\": true\n}\n```\n\n人脸识别、摘要与视图报告为关闭，且无法开启。需要 `metadata.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-metadata",
         "tags": [
           "元数据与搜索"
@@ -3059,7 +3059,7 @@
       },
       "put": {
         "summary": "启用或停用元数据",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata)",
+        "description": "**请求体**（JSON）—— `{\"enabled\": true}`（缺席时默认 `true`）。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `metadata.write`。\n\n官方参考另有 `DELETE` 停用；Nanofile 用同一个 `PUT` 加 `enabled: false`。",
         "operationId": "put-api-v2-1-repos-repo-id-metadata",
         "tags": [
           "元数据与搜索"
@@ -3077,7 +3077,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3134,7 +3134,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/file-tags/": {
       "put": {
         "summary": "设置文件的标签",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags)",
+        "description": "**请求体**（JSON）—— `{\"file_tags_data\": [{\"record_id\": \"…\", \"tags\": [\"1\", \"2\"]}]}`。record id 来自记录接口。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-file-tags",
         "tags": [
           "元数据与搜索"
@@ -3152,7 +3152,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3209,7 +3209,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/record/": {
       "get": {
         "summary": "获取文件的元数据记录",
-        "description": "解析文件的元数据记录，移动端据此拿到打标签所需的 record id。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-record)",
+        "description": "解析文件的元数据记录，移动端据此拿到打标签所需的 record id。\n\n**响应 `200`**\n\n```json\n{\n  \"results\": [\n    {\n      \"_id\": \"…\",\n      \"_name\": \"notes.txt\",\n      \"_parent_dir\": \"/\",\n      \"_size\": 1204,\n      \"_file_mtime\": \"2026-10-24T09:00:00+00:00\",\n      \"_file_modifier\": \"user@example.com\",\n      \"_tags\": [{ \"row_id\": \"1\", \"display_value\": \"Important\" }]\n    }\n  ],\n  \"metadata\": [\n    { \"key\": \"_size\", \"name\": \"_size\", \"type\": \"number\" },\n    { \"key\": \"_file_modifier\", \"name\": \"_file_modifier\", \"type\": \"text\" },\n    { \"key\": \"_file_mtime\", \"name\": \"_file_mtime\", \"type\": \"date\" },\n    { \"key\": \"_tags\", \"name\": \"_tags\", \"type\": \"link\" },\n    { \"key\": \"_description\", \"name\": \"_description\", \"type\": \"long-text\" }\n  ]\n}\n```\n\n记录在 `results[0]`，其 `_id` 就是打标签接口所需的 record id。`metadata` 是固定的系统列清单（`_size` 为 `number`、`_file_modifier` 为 `text`、`_file_mtime` 为 `date`、`_tags` 为 `link`、`_description` 为 `long-text`），不是资料库的自定义列。保存的自定义字段会合并进记录对象。`file_name` 也可以写成 `name`。需要 `metadata.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-metadata-record",
         "tags": [
           "元数据与搜索"
@@ -3288,7 +3288,7 @@
       },
       "put": {
         "summary": "更新文件的元数据记录",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-record)",
+        "description": "**请求体**（JSON）—— `{\"record_id\": \"…\", \"data\": {\"field\": \"value\"}}`。`data` 替换已保存的自定义字段。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `metadata.write`。",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-record",
         "tags": [
           "元数据与搜索"
@@ -3306,7 +3306,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3363,7 +3363,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/": {
       "get": {
         "summary": "列出带某标签的文件",
-        "description": "带 `tag_id` 的文件与目录，使用元数据记录形状。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id)",
+        "description": "带 `tag_id` 的文件与目录，使用元数据记录形状。\n\n**响应 `200`**\n\n```json\n{\n  \"results\": [\n    {\n      \"_id\": \"…\",\n      \"_name\": \"notes.txt\",\n      \"_parent_dir\": \"/\",\n      \"_size\": 1204,\n      \"_file_mtime\": \"2026-10-24T09:00:00+00:00\",\n      \"_file_modifier\": \"user@example.com\",\n      \"_tags\": [{ \"row_id\": \"1\", \"display_value\": \"Important\" }]\n    }\n  ],\n  \"metadata\": []\n}\n```\n\n偏移与上限同标签列表。需要 `tag.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id",
         "tags": [
           "元数据与搜索"
@@ -3453,7 +3453,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/tags-status/": {
       "get": {
         "summary": "获取标签功能状态",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags-status)",
+        "description": "**响应 `200`** —— `{\"enabled\": true, \"lang\": \"en\"}`。需要 `tag.read`。\n\n这个读接口是 Nanofile 的补充；官方参考只有写操作。",
         "operationId": "get-api-v2-1-repos-repo-id-metadata-tags-status",
         "tags": [
           "元数据与搜索"
@@ -3514,7 +3514,7 @@
       },
       "put": {
         "summary": "启用标签",
-        "description": "开启标签功能。**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。\n\n[完整参考](/nanofile/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags-status)",
+        "description": "开启标签功能。**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-tags-status",
         "tags": [
           "元数据与搜索"
@@ -3532,7 +3532,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3587,7 +3587,7 @@
       },
       "delete": {
         "summary": "停用标签",
-        "description": "关闭标签功能。**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。\n\n[完整参考](/nanofile/zh/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags-status)",
+        "description": "关闭标签功能。**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。",
         "operationId": "delete-api-v2-1-repos-repo-id-metadata-tags-status",
         "tags": [
           "元数据与搜索"
@@ -3650,7 +3650,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/tags/": {
       "get": {
         "summary": "列出标签",
-        "description": "资料库级标签。`limit` 默认 1000、上限 1000；`start` 是偏移，上限 10,000,000。`limit=0` 返回空。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags)",
+        "description": "资料库级标签。`limit` 默认 1000、上限 1000；`start` 是偏移，上限 10,000,000。`limit=0` 返回空。\n\n**响应 `200`**\n\n```json\n{\n  \"results\": [\n    {\n      \"_id\": \"1\",\n      \"_tag_name\": \"Important\",\n      \"_tag_color\": \"#ff0000\",\n      \"_tag_source\": \"manual\",\n      \"_tag_key\": null,\n      \"_tag_file_links\": [],\n      \"_creator\": \"\",\n      \"_last_modifier\": \"\",\n      \"_ctime\": \"2026-10-24T09:00:00+00:00\",\n      \"_mtime\": \"2026-10-24T09:00:00+00:00\"\n    }\n  ],\n  \"metadata\": []\n}\n```\n\n`_tag_source` 为 `manual` 表示用户创建的标签，`vision` 表示自动人物标签；\n`_tag_key` 是稳定键（`person_any`、`person_single`、`person_group`），手动\n标签为 `null`。\n\n需要 `tag.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-metadata-tags",
         "tags": [
           "元数据与搜索"
@@ -3729,7 +3729,7 @@
       },
       "post": {
         "summary": "创建标签",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#post-api-v2-1-repos-repo-id-metadata-tags)",
+        "description": "**请求体**（JSON）—— `{\"tags_data\": [{\"_tag_name\": \"Important\", \"_tag_color\": \"#ff0000\"}]}`。名称会去重，空名称跳过，颜色会校验。\n\n**响应 `200`** —— `{\"tags\": [<tag>]}`。需要 `tag.write`。",
         "operationId": "post-api-v2-1-repos-repo-id-metadata-tags",
         "tags": [
           "元数据与搜索"
@@ -3747,7 +3747,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3802,7 +3802,7 @@
       },
       "put": {
         "summary": "更新标签",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags)",
+        "description": "**请求体**（JSON）—— `{\"tags_data\": [{\"tag_id\": \"1\", \"tag\": {\"_tag_name\": \"…\", \"_tag_color\": \"#00ff00\"}}]}`。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-tags",
         "tags": [
           "元数据与搜索"
@@ -3820,7 +3820,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -3875,7 +3875,7 @@
       },
       "delete": {
         "summary": "删除标签",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags)",
+        "description": "**请求体**（JSON）—— `{\"tag_ids\": [\"1\", \"2\"]}`。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `tag.write`。",
         "operationId": "delete-api-v2-1-repos-repo-id-metadata-tags",
         "tags": [
           "元数据与搜索"
@@ -3938,7 +3938,7 @@
     "/api/v2.1/repos/{repo_id}/related-users/": {
       "get": {
         "summary": "相关用户",
-        "description": "资料库成员，供「最后修改者」过滤使用。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-repos-repo-id-related-users)",
+        "description": "资料库成员，供「最后修改者」过滤使用。\n\n**响应 `200`**\n\n```json\n{\n  \"user_list\": [\n    { \"email\": \"user@example.com\", \"name\": \"User\", \"contact_email\": \"user@example.com\", \"avatar_url\": \"https://files.example.com/avatar/render_primary/user@example.com/72/\" }\n  ]\n}\n```\n\n需要 `library.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-related-users",
         "tags": [
           "元数据与搜索"
@@ -4001,7 +4001,7 @@
     "/api/v2.1/repos/{repo_id}/set-password/": {
       "post": {
         "summary": "设置加密资料库密码",
-        "description": "在客户端下载加密资料库前校验密码。\n\n[完整参考](/nanofile/zh/reference/api/libraries#post-api-v2-1-repos-repo-id-set-password)",
+        "description": "在客户端下载加密资料库前校验密码。\n\n**请求体**（JSON）—— `{\"password\": \"…\"}`。\n\n**响应 `200`** —— `{\"success\": true}`。密码错误返回 `440` 与 `{\"error_msg\": \"repo password is required\"}`。连续失败返回 `429`。需要读权限与 `library.password` 能力。\n\n**Seafile** —— 路由相同。旧版 `/api2/repos/{repo_id}/?op=setpassword` 表单返回 `400`，因为桌面端按状态码分支、iOS 按消息匹配。",
         "operationId": "post-api-v2-1-repos-repo-id-set-password",
         "tags": [
           "资料库"
@@ -4019,7 +4019,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4085,7 +4085,7 @@
       },
       "put": {
         "summary": "修改加密资料库密码",
-        "description": "轮换资料库级加密密码。\n\n[完整参考](/nanofile/zh/reference/api/libraries#put-api-v2-1-repos-repo-id-set-password)",
+        "description": "轮换资料库级加密密码。\n\n**请求体**（JSON）—— `{\"old_password\": \"…\", \"new_password\": \"…\"}`。\n\n**响应 `200`** —— `{\"success\": true}`。仅所有者，因为轮换会重写所有成员的库级密钥材料。旧密码连续错误返回 `429`。\n\n带 `?operation=check-password` 时改为报告当前用户是否已提供密码：`{\"is_set\": true|false}`。其他操作返回 `400`。\n\n**Seafile** —— 路由与操作相同。",
         "operationId": "put-api-v2-1-repos-repo-id-set-password",
         "tags": [
           "资料库"
@@ -4112,7 +4112,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4180,7 +4180,7 @@
     "/api/v2.1/repos/{repo_id}/trash/": {
       "get": {
         "summary": "列出文件回收站",
-        "description": "按游标分页列出已删除条目，最新在前。`limit` 默认 50，上限 100。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash)",
+        "description": "按游标分页列出已删除条目，最新在前。`limit` 默认 50，上限 100。\n\n**响应 `200`**\n\n```json\n{\n  \"items\": [\n    {\n      \"parent_dir\": \"/\",\n      \"obj_name\": \"old.txt\",\n      \"deleted_time\": \"2026-10-24T09:00:00+00:00\",\n      \"deleted_time_ts\": 1760000000,\n      \"commit_id\": \"…\",\n      \"is_dir\": false,\n      \"size\": 1204,\n      \"obj_id\": \"…\",\n      \"repo_id\": \"…\",\n      \"repo_name\": \"\"\n    }\n  ],\n  \"has_more\": false\n}\n```\n\n下一页把最后一项的 `deleted_time_ts` 作为 `cursor`。需要 `trash.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-trash",
         "tags": [
           "历史、版本与回收站"
@@ -4259,7 +4259,7 @@
       },
       "delete": {
         "summary": "清空文件回收站",
-        "description": "清空资料库回收站。可选 JSON 请求体 `{\"keep_days\": <n>}` 保留最近 `n` 天删除的条目。\n\n[完整参考](/nanofile/zh/reference/api/history#delete-api-v2-1-repos-repo-id-trash)",
+        "description": "清空资料库回收站。可选 JSON 请求体 `{\"keep_days\": <n>}` 保留最近 `n` 天删除的条目。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `trash.write`。",
         "operationId": "delete-api-v2-1-repos-repo-id-trash",
         "tags": [
           "历史、版本与回收站"
@@ -4322,7 +4322,7 @@
     "/api/v2.1/repos/{repo_id}/trash/revert-dirents/": {
       "post": {
         "summary": "恢复已删除条目",
-        "description": "旧版恢复接口。请求体是 URL 编码表单，带 `commit_id` 与可选的冒号分隔 `file_names`（为空表示那次提交的全部条目）。\n\n[完整参考](/nanofile/zh/reference/api/history#post-api-v2-1-repos-repo-id-trash-revert-dirents)",
+        "description": "旧版恢复接口。请求体是 URL 编码表单，带 `commit_id` 与可选的冒号分隔 `file_names`（为空表示那次提交的全部条目）。\n\n**响应 `200`**\n\n```json\n{ \"success\": [{ \"path\": \"/old.txt\", \"is_dir\": false }], \"failed\": [] }\n```\n\n需要 `trash.write`。Seafile 发送重复的 `path` 字段；Nanofile 读取一个冒号分隔的 `file_names` 字段。",
         "operationId": "post-api-v2-1-repos-repo-id-trash-revert-dirents",
         "tags": [
           "历史、版本与回收站"
@@ -4340,7 +4340,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4397,7 +4397,7 @@
     "/api/v2.1/repos/{repo_id}/trash2/": {
       "get": {
         "summary": "列出文件回收站（分页）",
-        "description": "网页界面使用的分页形状。`page` 默认 1，`per_page` 默认 50（上限 100）。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash2)",
+        "description": "网页界面使用的分页形状。`page` 默认 1，`per_page` 默认 50（上限 100）。\n\n**响应 `200`**\n\n```json\n{ \"items\": [], \"total_count\": 0, \"can_search\": true }\n```\n\n条目字段与游标列表相同。需要 `trash.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-trash2",
         "tags": [
           "历史、版本与回收站"
@@ -4478,7 +4478,7 @@
     "/api/v2.1/repos/{repo_id}/trash2/revert/": {
       "post": {
         "summary": "从回收站恢复",
-        "description": "恢复指定条目。请求体把提交 id 映射到完整路径：\n\n[完整参考](/nanofile/zh/reference/api/history#post-api-v2-1-repos-repo-id-trash2-revert)",
+        "description": "恢复指定条目。请求体把提交 id 映射到完整路径：\n\n```json\n{ \"<commit_id>\": [\"/old.txt\", \"/photos\"] }\n```\n\n**响应 `200`** —— `{\"success\": [{\"path\": \"/old.txt\", \"is_dir\": false}], \"failed\": []}`。失败项带 `{\"commit_id\", \"path\", \"error_msg\"}`。需要 `trash.write`。",
         "operationId": "post-api-v2-1-repos-repo-id-trash2-revert",
         "tags": [
           "历史、版本与回收站"
@@ -4496,7 +4496,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4553,7 +4553,7 @@
     "/api/v2.1/repos/{repo_id}/trash2/search/": {
       "get": {
         "summary": "搜索回收站",
-        "description": "过滤已删除条目。`q` 匹配名称与路径；`op_users` 是逗号分隔的删除者列表；`time_from`/`time_to` 是 Unix 秒；`suffixes` 按扩展名过滤。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api-v2-1-repos-repo-id-trash2-search)",
+        "description": "过滤已删除条目。`q` 匹配名称与路径；`op_users` 是逗号分隔的删除者列表；`time_from`/`time_to` 是 Unix 秒；`suffixes` 按扩展名过滤。\n\n**响应 `200`** —— 同样的 `{items, total_count, can_search}` 结构。需要 `trash.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-trash2-search",
         "tags": [
           "历史、版本与回收站"
@@ -4679,7 +4679,7 @@
     "/api/v2.1/repos/{repo_id}/upload-links/": {
       "get": {
         "summary": "列出资料库的上传链接",
-        "description": "为一个资料库中调用者自己创建的上传链接；不返回其他用户创建的链接。**响应 `200`** —— 上传链接条目数组。需要读权限与 `upload_link.read`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-repos-repo-id-upload-links)",
+        "description": "为一个资料库中调用者自己创建的上传链接；不返回其他用户创建的链接。**响应 `200`** —— 上传链接条目数组。需要读权限与 `upload_link.read`。",
         "operationId": "get-api-v2-1-repos-repo-id-upload-links",
         "tags": [
           "分享"
@@ -4742,7 +4742,7 @@
     "/api/v2.1/repos/{repo_id}/zip-task/": {
       "post": {
         "summary": "启动 ZIP 下载",
-        "description": "为选定条目创建压缩包令牌。\n\n[完整参考](/nanofile/zh/reference/api/transfers#post-api-v2-1-repos-repo-id-zip-task)",
+        "description": "为选定条目创建压缩包令牌。\n\n**请求体** —— JSON `{\"parent_dir\": \"/\", \"dirents\": [\"a\", \"b\"]}`，或 `multipart/form-data`（`parent_dir` 字段 + 重复的 `dirents` 字段，网页界面用这种）。\n\n**响应 `200`** —— `{\"zip_token\": \"…\"}`。压缩包从 [`GET /zip/{token}`](/nanofile/zh/reference/api/transfers#get-zip-token) 取。\n\n请求的名称会去重并限制数量；空列表返回 `400`，选不出文件返回 `404`，超过单包条目/字节上限返回 `429`。需要 `file.read`。",
         "operationId": "post-api-v2-1-repos-repo-id-zip-task",
         "tags": [
           "上传与下载"
@@ -4760,7 +4760,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4839,7 +4839,7 @@
     "/api/v2.1/repos/async-batch-copy-item/": {
       "post": {
         "summary": "批量复制（异步，v2.1）",
-        "description": "请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-async-batch-copy-item)",
+        "description": "请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。\n\n**响应 `200`** —— `{\"task_id\": \"…\"}`。用 [`query-copy-move-progress`](/nanofile/zh/reference/api/operations/get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。",
         "operationId": "post-api-v2-1-repos-async-batch-copy-item",
         "tags": [
           "文件与批量操作"
@@ -4847,7 +4847,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4915,7 +4915,7 @@
     "/api/v2.1/repos/async-batch-move-item/": {
       "post": {
         "summary": "批量移动（异步，v2.1）",
-        "description": "请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-async-batch-move-item)",
+        "description": "请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。\n\n**响应 `200`** —— `{\"task_id\": \"…\"}`。需要 `file.write`。",
         "operationId": "post-api-v2-1-repos-async-batch-move-item",
         "tags": [
           "文件与批量操作"
@@ -4923,7 +4923,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -4991,7 +4991,7 @@
     "/api/v2.1/repos/batch-delete-item/": {
       "post": {
         "summary": "批量删除文件与目录（POST）",
-        "description": "两种方法都接受，请求体相同。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-batch-delete-item)",
+        "description": "两种方法都接受，请求体相同。\n\n**请求体**（JSON）—— `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `file.delete`。\n\n**Seafile** —— 官方参考记录的是 `DELETE` 形式；Nanofile 两种都接受，因为桌面端用 `DELETE`、网页界面用 `POST`。",
         "operationId": "post-api-v2-1-repos-batch-delete-item",
         "tags": [
           "文件与批量操作"
@@ -4999,7 +4999,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5054,7 +5054,7 @@
       },
       "delete": {
         "summary": "批量删除文件与目录（DELETE）",
-        "description": "两种方法都接受，请求体相同。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-batch-delete-item)",
+        "description": "两种方法都接受，请求体相同。\n\n**请求体**（JSON）—— `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `file.delete`。\n\n**Seafile** —— 官方参考记录的是 `DELETE` 形式；Nanofile 两种都接受，因为桌面端用 `DELETE`、网页界面用 `POST`。",
         "operationId": "delete-api-v2-1-repos-batch-delete-item",
         "tags": [
           "文件与批量操作"
@@ -5107,7 +5107,7 @@
     "/api/v2.1/repos/sync-batch-copy-item/": {
       "post": {
         "summary": "批量复制（同步，v2.1）",
-        "description": "请求体与限制同批量移动。**响应 `200`** —— `{\"success\": true}`。需要 `file.write`。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-sync-batch-copy-item)",
+        "description": "请求体与限制同批量移动。**响应 `200`** —— `{\"success\": true}`。需要 `file.write`。",
         "operationId": "post-api-v2-1-repos-sync-batch-copy-item",
         "tags": [
           "文件与批量操作"
@@ -5115,7 +5115,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5172,7 +5172,7 @@
     "/api/v2.1/repos/sync-batch-move-item/": {
       "post": {
         "summary": "批量移动（同步，v2.1）",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api-v2-1-repos-sync-batch-move-item)",
+        "description": "**请求体**（JSON）\n\n```json\n{\n  \"src_repo_id\": \"…\",\n  \"src_parent_dir\": \"/a\",\n  \"src_dirents\": [\"one.txt\", \"two\"],\n  \"dst_repo_id\": \"…\",\n  \"dst_parent_dir\": \"/b\"\n}\n```\n\n`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。**响应 `200`** —— `{\"success\": true}`。需要 `file.write`。",
         "operationId": "post-api-v2-1-repos-sync-batch-move-item",
         "tags": [
           "文件与批量操作"
@@ -5180,7 +5180,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5248,7 +5248,7 @@
     "/api/v2.1/search-file/": {
       "get": {
         "summary": "按名称搜索资料库中的文件",
-        "description": "单个资料库内的文件名搜索，形状是移动端解析的。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api-v2-1-search-file)",
+        "description": "单个资料库内的文件名搜索，形状是移动端解析的。\n\n**响应 `200`**\n\n```json\n{ \"data\": [{ \"path\": \"/notes.txt\", \"size\": 1204, \"mtime\": \"2026-10-24T09:00:00+00:00\", \"type\": \"file\" }] }\n```\n\n目录在前、文件在后，各自按修改时间倒序。`type` 是 `file` 或 `folder`。需要 `search.read`，且资料库必须在凭据范围内。\n\n路径同时注册了带尾斜杠与不带尾斜杠两种形式，因为 iOS 发前者、Android 发后者。\n\n**Seafile** —— 路由与形状相同，但 Nanofile 把结果限制在共用的 200 条预算内；上游遍历整棵树。",
         "operationId": "get-api-v2-1-search-file",
         "tags": [
           "元数据与搜索"
@@ -5320,7 +5320,7 @@
     "/api/v2.1/share-links/": {
       "get": {
         "summary": "列出分享链接（v2.1）",
-        "description": "列出调用者的链接。两个过滤参数都可选；`path` 只有在同时给 `repo_id` 时才有意义，且调用者必须能读该资料库。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-share-links)",
+        "description": "列出调用者的链接。两个过滤参数都可选；`path` 只有在同时给 `repo_id` 时才有意义，且调用者必须能读该资料库。\n\n**响应 `200`** —— 与旧版列表相同的条目数组。需要 `share_link.read`。",
         "operationId": "get-api-v2-1-share-links",
         "tags": [
           "分享"
@@ -5390,7 +5390,7 @@
       },
       "post": {
         "summary": "创建分享链接（v2.1）",
-        "description": "接受 JSON 或 `application/x-www-form-urlencoded`（桌面端发表单）。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api-v2-1-share-links)",
+        "description": "接受 JSON 或 `application/x-www-form-urlencoded`（桌面端发表单）。\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `repo_id` | 是 | 资料库 id。 |\n| `path` | 是 | 分享的文件或目录路径。 |\n| `password` | 否 | 访问密码。 |\n| `expire_days` | 否 | 多少天后过期。 |\n| `expiration_time` | 否 | RFC 3339 过期时间，`expire_days` 缺席时使用。 |\n| `description` | 否 | 随链接保存的说明。 |\n\n**响应 `200`**\n\n```json\n{\n  \"token\": \"…\",\n  \"link\": \"https://files.example.com/d/…/\",\n  \"repo_id\": \"…\",\n  \"repo_name\": null,\n  \"path\": \"/photos\",\n  \"obj_name\": \"photos\",\n  \"s_type\": \"d\",\n  \"is_dir\": true,\n  \"username\": null,\n  \"view_cnt\": 0,\n  \"ctime\": 1760000000,\n  \"expire_date\": 1762592000,\n  \"is_expired\": false,\n  \"has_password\": false,\n  \"permissions\": { \"can_edit\": false, \"can_download\": true, \"can_upload\": false },\n  \"password\": null,\n  \"description\": null\n}\n```\n\n`repo_name`、`username`、`password` 永远是 `null`；`permissions` 固定（链接只读）。需要 `share_link.write`。",
         "operationId": "post-api-v2-1-share-links",
         "tags": [
           "分享"
@@ -5398,7 +5398,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5455,7 +5455,7 @@
     "/api/v2.1/share-links/{token}/": {
       "get": {
         "summary": "获取分享链接",
-        "description": "调用者的一条链接，detail 形状：创建形状去掉 `s_type`。需要 `share_link.read`；别人的链接返回 `404`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-share-links-token)",
+        "description": "调用者的一条链接，detail 形状：创建形状去掉 `s_type`。需要 `share_link.read`；别人的链接返回 `404`。",
         "operationId": "get-api-v2-1-share-links-token",
         "tags": [
           "分享"
@@ -5527,7 +5527,7 @@
       },
       "put": {
         "summary": "更新分享链接",
-        "description": "更新 `password`、`expire_days` 和/或 `description`（JSON）。发 `null` 清空字段，省略则保持不变。\n\n[完整参考](/nanofile/zh/reference/api/sharing#put-api-v2-1-share-links-token)",
+        "description": "更新 `password`、`expire_days` 和/或 `description`（JSON）。发 `null` 清空字段，省略则保持不变。\n\n**响应 `200`** —— 旧版列表形状的链接（不是创建形状）。需要 `share_link.write`。",
         "operationId": "put-api-v2-1-share-links-token",
         "tags": [
           "分享"
@@ -5545,7 +5545,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5600,7 +5600,7 @@
       },
       "delete": {
         "summary": "删除分享链接（v2.1）",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api-v2-1-share-links-token)",
+        "description": "**响应 `200`** —— `{\"success\": true}`。需要 `share_link.write`。别人的链接返回 `403`；令牌不存在仍返回 `200`（删除是幂等的）；链接超出 API 密钥的库范围时隐藏为 `404`。",
         "operationId": "delete-api-v2-1-share-links-token",
         "tags": [
           "分享"
@@ -5674,7 +5674,7 @@
     "/api/v2.1/smart-link/": {
       "get": {
         "summary": "智能链接",
-        "description": "返回一个解析到文件当前下载接口的 URL，因此共享的「智能链接」总是指向最新版本。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-smart-link)",
+        "description": "返回一个解析到文件当前下载接口的 URL，因此共享的「智能链接」总是指向最新版本。\n\n**响应 `200`** —— `{\"url\": \"https://files.example.com/api2/repos/<id>/file/?p=/notes.txt\"}`。该 URL 需要读取者的凭据，不是公开链接。需要 `file.read`。\n\n**Seafile** —— 官方参考还有基于令牌的后续接口（`/api/v2.1/smart-links/{token}/`），Nanofile 没有实现。",
         "operationId": "get-api-v2-1-smart-link",
         "tags": [
           "分享"
@@ -5746,7 +5746,7 @@
     "/api/v2.1/starred-items/": {
       "get": {
         "summary": "列出收藏项",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-starred-items)",
+        "description": "v2.1 收藏列表，按资料库、目录、文件分组。\n\n**响应 `200`**\n\n```json\n{\n  \"starred_item_list\": [\n    {\n      \"repo_id\": \"…\",\n      \"repo_name\": \"Docs\",\n      \"repo_encrypted\": false,\n      \"is_dir\": false,\n      \"path\": \"/notes.txt\",\n      \"obj_name\": \"notes.txt\",\n      \"mtime\": \"2026-10-24T09:00:00+00:00\",\n      \"deleted\": false,\n      \"user_email\": \"user@example.com\",\n      \"user_name\": \"User\",\n      \"user_contact_email\": \"user@example.com\"\n    }\n  ]\n}\n```\n\n需要 `star.read`。",
         "operationId": "get-api-v2-1-starred-items",
         "tags": [
           "分享"
@@ -5797,7 +5797,7 @@
       },
       "post": {
         "summary": "收藏一项",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api-v2-1-starred-items)",
+        "description": "**请求体** —— JSON `{\"repo_id\": \"…\", \"path\": \"/notes.txt\"}`，或同样字段的 multipart。路径必须存在；收藏 `/` 表示收藏资料库。\n\n**响应 `200`** —— 列表形状的收藏项。需要 `star.write` 与资料库读权限。",
         "operationId": "post-api-v2-1-starred-items",
         "tags": [
           "分享"
@@ -5805,7 +5805,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -5860,7 +5860,7 @@
       },
       "delete": {
         "summary": "取消收藏",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api-v2-1-starred-items)",
+        "description": "**响应 `200`** —— `{\"success\": true}`。未收藏的项返回 `404`。需要 `star.write`。",
         "operationId": "delete-api-v2-1-starred-items",
         "tags": [
           "分享"
@@ -5943,7 +5943,7 @@
     "/api/v2.1/upload-links/": {
       "get": {
         "summary": "列出上传链接（v2.1）",
-        "description": "过滤参数同分享链接列表。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-upload-links)",
+        "description": "过滤参数同分享链接列表。\n\n**响应 `200`** —— 上传链接条目数组：\n\n```json\n[{ \"token\": \"…\", \"repo_id\": \"…\", \"path\": \"/incoming\", \"has_password\": false, \"expire_at\": null, \"view_cnt\": 0, \"description\": null }]\n```\n\n需要 `upload_link.read`。",
         "operationId": "get-api-v2-1-upload-links",
         "tags": [
           "分享"
@@ -6013,7 +6013,7 @@
       },
       "post": {
         "summary": "创建上传链接（v2.1）",
-        "description": "字段与编码同分享链接创建。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api-v2-1-upload-links)",
+        "description": "字段与编码同分享链接创建。\n\n**响应 `200`** —— 创建的上传链接，包含 `link`、`ctime`、`obj_name` 等 v2.1 字段。需要 `upload_link.write`。",
         "operationId": "post-api-v2-1-upload-links",
         "tags": [
           "分享"
@@ -6021,7 +6021,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6078,7 +6078,7 @@
     "/api/v2.1/upload-links/{token}/": {
       "get": {
         "summary": "获取上传链接",
-        "description": "调用者的一条上传链接。需要 `upload_link.read`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-upload-links-token)",
+        "description": "调用者的一条上传链接。需要 `upload_link.read`。",
         "operationId": "get-api-v2-1-upload-links-token",
         "tags": [
           "分享"
@@ -6139,7 +6139,7 @@
       },
       "put": {
         "summary": "更新上传链接",
-        "description": "更新 `password`、`expire_days` 和/或 `description`。**响应 `200`** —— `{\"success\": true}`。需要 `upload_link.write`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#put-api-v2-1-upload-links-token)",
+        "description": "更新 `password`、`expire_days` 和/或 `description`。**响应 `200`** —— `{\"success\": true}`。需要 `upload_link.write`。",
         "operationId": "put-api-v2-1-upload-links-token",
         "tags": [
           "分享"
@@ -6157,7 +6157,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6212,7 +6212,7 @@
       },
       "delete": {
         "summary": "删除上传链接（v2.1）",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api-v2-1-upload-links-token)",
+        "description": "**响应 `200`** —— 裸 JSON 值 `true`（Android 客户端按布尔解析）。需要 `upload_link.write`。",
         "operationId": "delete-api-v2-1-upload-links-token",
         "tags": [
           "分享"
@@ -6275,7 +6275,7 @@
     "/api/v2.1/upload-links/{token}/upload/": {
       "get": {
         "summary": "获取匿名上传 URL",
-        "description": "为链接持有者签发短命的上传 URL，无需账号凭据。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api-v2-1-upload-links-token-upload)",
+        "description": "为链接持有者签发短命的上传 URL，无需账号凭据。\n\n**响应 `200`** —— `{\"upload_link\": \"/upload-aj/<token>\"}`。\n\n带密码的链接需要密码页设置的 `visited_ufs_<token>` Cookie，否则 `403`。过期链接返回 `404`；加密资料库被拒绝。`server.share_upload_enabled` 关闭时拒绝。",
         "operationId": "get-api-v2-1-upload-links-token-upload",
         "tags": [
           "分享"
@@ -6349,7 +6349,7 @@
     "/api/v2.1/upload-links/clean-invalid/": {
       "delete": {
         "summary": "清理失效的上传链接",
-        "description": "删除调用者那些资料库或路径已不存在的链接。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api-v2-1-upload-links-clean-invalid)",
+        "description": "删除调用者那些资料库或路径已不存在的链接。\n\n**响应 `200`** —— `{\"success\": true, \"deleted\": 2}`。需要 `upload_link.write`。",
         "operationId": "delete-api-v2-1-upload-links-clean-invalid",
         "tags": [
           "分享"
@@ -6402,7 +6402,7 @@
     "/api/v2.1/user-avatar/": {
       "post": {
         "summary": "上传头像",
-        "description": "为当前账号上传新头像。\n\n[完整参考](/nanofile/zh/reference/api/accounts#post-api-v2-1-user-avatar)",
+        "description": "为当前账号上传新头像。\n\n**请求体** —— `multipart/form-data`，文件字段名 `avatar`（也接受 `file`）。最大 1 MiB。原图按自己的扩展名保存（`.png`、`.jpg`、`.jpeg` 或 `.gif`）；所有缩略图统一渲染为 PNG。需要 `account.write`。\n\n**响应 `200`**\n\n```json\n{ \"avatar_url\": \"/avatar/render_primary/user@example.com/256/\" }\n```",
         "operationId": "post-api-v2-1-user-avatar",
         "tags": [
           "账号与管理"
@@ -6410,7 +6410,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "multipart/form-data": {
               "schema": {
@@ -6473,7 +6473,7 @@
     "/api2/account/info/": {
       "get": {
         "summary": "获取账号信息",
-        "description": "返回当前账号与配额使用情况。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api2-account-info)",
+        "description": "返回当前账号与配额使用情况。\n\n**响应 `200`**\n\n```json\n{\n  \"email\": \"user@example.com\",\n  \"name\": \"User\",\n  \"nickname\": \"User\",\n  \"id\": 2,\n  \"usage\": 22020651,\n  \"total\": 30000000,\n  \"avatar_url\": \"https://files.example.com/avatar/render_primary/user@example.com/80/\",\n  \"contact_email\": \"user@example.com\",\n  \"space_usage\": \"73.40217%\"\n}\n```\n\n`total` 是存储配额（字节），`-1` 表示不限。`nickname` 始终存在且等于 `name`：有显示名时取显示名，否则取账号名，再否则取邮箱的本地部分。API 密钥需要 `account.read`。\n\n**Seafile** —— 路由相同。响应不包含 seahub 的 `login_id`、`is_staff`、`email_notification_interval`、`institution`、`department`；官方客户端都不读这些字段。",
         "operationId": "get-api2-account-info",
         "tags": [
           "账号与管理"
@@ -6524,7 +6524,7 @@
       },
       "put": {
         "summary": "更新账号信息",
-        "description": "修改显示名。用户改昵称时官方客户端发送 `{\"name\": \"…\"}`。\n\n[完整参考](/nanofile/zh/reference/api/accounts#put-api2-account-info)",
+        "description": "修改显示名。用户改昵称时官方客户端发送 `{\"name\": \"…\"}`。\n\n**请求体** —— JSON：`{\"name\": \"New name\"}`（提取器要求必填）。\n\n**响应 `200`** —— 与 `GET /api2/account/info/` 相同。\n\n需要 `account.write`；带该能力的密钥可以调用。",
         "operationId": "put-api2-account-info",
         "tags": [
           "账号与管理"
@@ -6532,7 +6532,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6589,7 +6589,7 @@
     "/api2/auth-token/": {
       "post": {
         "summary": "获取账号令牌",
-        "description": "用账号的用户名与密码换取账号令牌。拿到后以 `Authorization: Bearer <token>`（或旧式 `Authorization: Token <token>`）发送到所有 API 接口。\n\n[完整参考](/nanofile/zh/reference/api/authentication#post-api2-auth-token)",
+        "description": "用账号的用户名与密码换取账号令牌。拿到后以 `Authorization: Bearer <token>`（或旧式 `Authorization: Token <token>`）发送到所有 API 接口。\n\n**请求体** —— 默认 URL 编码表单；也接受 JSON 与 `multipart/form-data`，按 `Content-Type` 选择。\n\n| 字段 | 类型 | 必填 | 含义 |\n| --- | --- | --- | --- |\n| `username` | string | 是 | 账号邮箱。 |\n| `password` | string | 是 | 密码。 |\n| `platform`、`device_id`、`device_name`、`client_version` | string | 否 | 记录到令牌上的设备信息，会话页会显示。 |\n\n**两步验证** —— OTP 不在请求体里，而是走请求头，与 seahub 一致：\n\n| 请求头 | 含义 |\n| --- | --- |\n| `X-SEAFILE-OTP` | 6 位 TOTP 验证码。 |\n| `X-SEAFILE-S2FA` | 上一次成功登录返回的会话令牌，账号开启两步验证时使用。 |\n| `X-SEAFILE-2FA-TRUST-DEVICE` | 设为 `1` 表示信任该设备 90 天。 |\n\n**响应 `200`**\n\n```json\n{ \"token\": \"…\" }\n```\n\n请求要求信任设备（`X-SEAFILE-2FA-TRUST-DEVICE: 1`）且 OTP 正确时，响应还会带 `X-Seafile-S2FA` 头。保存该值，下次从同一设备登录时作为 `X-SEAFILE-S2FA` 发送即可跳过验证码。\n\n**错误** —— `400`，DRF 的序列化错误形状：\n\n```json\n{ \"non_field_errors\": [\"Unable to login with provided credentials.\"] }\n```\n\n其他消息覆盖账号禁用、邮箱未验证、尝试过多、缺少 OTP（同时设置 `X-Seafile-OTP: required` 头）与 OTP 无效。连续失败会让客户端地址在 `auth.lockout_duration_secs` 内被锁定。\n\n**Seafile** —— 路由与令牌约定相同。Nanofile 额外接受 JSON 与 multipart 请求体（Android 客户端用 multipart）。",
         "operationId": "post-api2-auth-token",
         "tags": [
           "认证"
@@ -6597,7 +6597,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6650,7 +6650,7 @@
     "/api2/auth/ping/": {
       "get": {
         "summary": "已认证的 ping",
-        "description": "检查凭据是否有效。任何有效凭据都可以；响应体是 JSON 字符串 `\"pong\"`。\n\n[完整参考](/nanofile/zh/reference/api/authentication#get-api2-auth-ping)",
+        "description": "检查凭据是否有效。任何有效凭据都可以；响应体是 JSON 字符串 `\"pong\"`。",
         "operationId": "get-api2-auth-ping",
         "tags": [
           "认证"
@@ -6703,7 +6703,7 @@
     "/api2/avatars/user/{email}/resized/{size}/": {
       "get": {
         "summary": "获取头像",
-        "description": "返回用户头像的 URL。URL 是绝对地址，指向图片接口；`size` 会吸附到 32、48、64、72、80、96、128、256 之一（更大的请求用 256，超过 1024 返回 `400`）。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api2-avatars-user-email-resized-size)",
+        "description": "返回用户头像的 URL。URL 是绝对地址，指向图片接口；`size` 会吸附到 32、48、64、72、80、96、128、256 之一（更大的请求用 256，超过 1024 返回 `400`）。\n\n**响应 `200`**\n\n```json\n{ \"url\": \"https://files.example.com/avatar/render_primary/user@example.com/256/\", \"is_default\": false, \"mtime\": 1760000000 }\n```\n\n接口从不泄露邮箱是否存在：未知用户或没有头像时返回默认头像 URL，`is_default: true`、`mtime: 0`。需要 `account.read`。",
         "operationId": "get-api2-avatars-user-email-resized-size",
         "tags": [
           "账号与管理"
@@ -6786,7 +6786,7 @@
     "/api2/beshared-repos/{repo_id}/": {
       "delete": {
         "summary": "退出共享",
-        "description": "被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。owner 不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。**响应 `200`** —— `{\"success\": true}`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api2-beshared-repos-repo-id)",
+        "description": "被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。owner 不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。**响应 `200`** —— `{\"success\": true}`。",
         "operationId": "delete-api2-beshared-repos-repo-id",
         "tags": [
           "分享"
@@ -6869,7 +6869,7 @@
     "/api2/client-login/": {
       "post": {
         "summary": "浏览器登录一次性令牌",
-        "description": "为桌面客户端的「在浏览器中打开」动作签发令牌。客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单，读者提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌一次性使用，30 秒后过期。\n\n[完整参考](/nanofile/zh/reference/api/authentication#post-api2-client-login)",
+        "description": "为桌面客户端的「在浏览器中打开」动作签发令牌。客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单，读者提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌一次性使用，30 秒后过期。\n\n**响应 `200`** —— `{\"token\": \"…\"}`。要求账号凭据（会话或账号令牌）；不接受 API 密钥。",
         "operationId": "post-api2-client-login",
         "tags": [
           "认证"
@@ -6877,7 +6877,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6934,7 +6934,7 @@
     "/api2/client-sso-link/": {
       "post": {
         "summary": "创建客户端 SSO 链接",
-        "description": "启动官方客户端使用的浏览器单点登录流程。该接口按协议匿名：移动端不带请求体和凭据，桌面端把设备信息放在查询参数里。\n\n[完整参考](/nanofile/zh/reference/api/authentication#post-api2-client-sso-link)",
+        "description": "启动官方客户端使用的浏览器单点登录流程。该接口按协议匿名：移动端不带请求体和凭据，桌面端把设备信息放在查询参数里。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `shib_platform` | 客户端平台，最长 128 字符。 |\n| `shib_device_id` | 设备 id。 |\n| `shib_device_name` | 确认页显示的名称。 |\n| `shib_client_version` | 客户端版本。 |\n\n**响应 `200`**\n\n```json\n{ \"link\": \"https://files.example.com/client-sso/<token>/\" }\n```\n\n链接始终使用配置的 `server.site_url`，从不使用请求的 `Host` 头。创建按客户端地址限流（`auth.sso_link_max_per_hour`）。",
         "operationId": "post-api2-client-sso-link",
         "tags": [
           "认证"
@@ -6942,7 +6942,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -6984,7 +6984,7 @@
     "/api2/client-sso-link/{token}/": {
       "get": {
         "summary": "轮询客户端 SSO 链接",
-        "description": "轮询 SSO 链接状态。与创建接口一样是公开的。\n\n[完整参考](/nanofile/zh/reference/api/authentication#get-api2-client-sso-link-token)",
+        "description": "轮询 SSO 链接状态。与创建接口一样是公开的。\n\n**响应 `200`** —— 以下之一：\n\n```json\n{ \"status\": \"waiting\" }\n{ \"status\": \"success\", \"username\": \"user@example.com\", \"apiToken\": \"…\" }\n{ \"status\": \"error\" }\n```\n\n未知令牌返回 `404`。浏览器完成流程后的 300 秒窗口内，每次轮询都返回同一个 `success` 与 `apiToken`；客户端把 `apiToken` 存为账号令牌。",
         "operationId": "get-api2-client-sso-link-token",
         "tags": [
           "认证"
@@ -7043,7 +7043,7 @@
     "/api2/default-repo/": {
       "get": {
         "summary": "获取默认资料库",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-default-repo)",
+        "description": "seahub 的主资料库查询。\n\n**响应 `200`** —— `{\"exists\": true, \"repo_id\": \"…\"}` 或 `{\"exists\": false}`。需要 `library.read`。",
         "operationId": "get-api2-default-repo",
         "tags": [
           "资料库"
@@ -7094,7 +7094,7 @@
       },
       "post": {
         "summary": "创建默认资料库",
-        "description": "查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。\n\n[完整参考](/nanofile/zh/reference/api/libraries#post-api2-default-repo)",
+        "description": "查找用户的默认资料库；用户没有任何库时创建一个名为「My Library」的库。\n\n**响应 `200`** —— `{\"repo_id\": \"…\"}`。需要 `library.create`。",
         "operationId": "post-api2-default-repo",
         "tags": [
           "资料库"
@@ -7102,7 +7102,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -7159,7 +7159,7 @@
     "/api2/device-wiped/": {
       "post": {
         "summary": "上报已擦除的设备",
-        "description": "被远程擦除的客户端上报自己，让服务器丢弃它持有的凭据。按协议公开，用被吊销的令牌自身认证：`Authorization: Bearer <token>`/`Token <token>`，或 URL 编码表单里的 `token` 字段（桌面客户端发这种）。\n\n[完整参考](/nanofile/zh/reference/api/authentication#post-api2-device-wiped)",
+        "description": "被远程擦除的客户端上报自己，让服务器丢弃它持有的凭据。按协议公开，用被吊销的令牌自身认证：`Authorization: Bearer <token>`/`Token <token>`，或 URL 编码表单里的 `token` 字段（桌面客户端发这种）。\n\n**响应 `200`** —— `{\"success\": true}`。\n\n令牌必须是登录时带设备信息（`device_id`）签发的完整、未过期账号令牌；用不带设备信息的 `POST /api2/auth-token/` 换来的令牌返回 `400` `token has no device`。处于两步验证等待状态的令牌会被拒绝。调用会吊销该设备的会话，以及该账号所有未使用的传输能力 URL（上传/下载链接）。\n\n**Seafile** —— 路由相同；桌面端的表单字段与 Android 的 Authorization 头两种形状都接受。",
         "operationId": "post-api2-device-wiped",
         "tags": [
           "认证"
@@ -7167,7 +7167,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -7220,7 +7220,7 @@
     "/api2/devices/": {
       "get": {
         "summary": "列出设备",
-        "description": "Seafile 兼容的设备列表。Nanofile 把所有凭据行放在一个数组里，每条带 `kind`（`client`、`browser`、`sync_token`、`device_trust`），只读 Seafile 字段的客户端仍能找到客户端设备。\n\n[完整参考](/nanofile/zh/reference/api/api-keys#get-api2-devices)",
+        "description": "Seafile 兼容的设备列表。Nanofile 把所有凭据行放在一个数组里，每条带 `kind`（`client`、`browser`、`sync_token`、`device_trust`），只读 Seafile 字段的客户端仍能找到客户端设备。\n\n**响应 `200`**\n\n```json\n[\n  {\n    \"kind\": \"client\",\n    \"key\": \"linux:…\",\n    \"platform\": \"linux\",\n    \"device_id\": \"…\",\n    \"device_name\": \"laptop\",\n    \"client_version\": \"9.0.0\",\n    \"last_accessed\": \"2026-10-24 09:00\",\n    \"is_desktop_client\": true\n  }\n]\n```\n\n需要 `device.read`。",
         "operationId": "get-api2-devices",
         "tags": [
           "API 密钥与凭据"
@@ -7271,7 +7271,7 @@
       },
       "delete": {
         "summary": "解绑设备",
-        "description": "吊销一个凭据。支持两种寻址：\n\n[完整参考](/nanofile/zh/reference/api/api-keys#delete-api2-devices)",
+        "description": "吊销一个凭据。支持两种寻址：\n\n- `platform` + `device_id`（表单字段）吊销该设备持有的全部凭据——官方客户端发这种。\n- `kind` + `id` 吊销清单里的单行。\n\n**响应 `200`** —— `{\"success\": true}`。需要 `device.write`。\n\n**Seafile** —— `GET`/`DELETE /api2/devices/` 上游存在，寻址方式相同；Nanofile 的响应增加了额外凭据类型与 `kind` 标记。`api-keys` 与 `credentials` 是 Nanofile 独有。",
         "operationId": "delete-api2-devices",
         "tags": [
           "API 密钥与凭据"
@@ -7324,7 +7324,7 @@
     "/api2/groups/": {
       "get": {
         "summary": "列出群组",
-        "description": "桌面端的群组对话框在显示分享表单前会调用它。永远返回空数组：Nanofile 没有群组。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api2-groups)",
+        "description": "桌面端的群组对话框在显示分享表单前会调用它。永远返回空数组：Nanofile 没有群组。\n\n需要 `library.read`。",
         "operationId": "get-api2-groups",
         "tags": [
           "分享"
@@ -7377,7 +7377,7 @@
     "/api2/logout-device/": {
       "post": {
         "summary": "注销当前令牌",
-        "description": "使本次请求使用的账号令牌失效。凭据必须放在 `Authorization` 头里；只有会话 Cookie 时无法指明要吊销哪个令牌。\n\n[完整参考](/nanofile/zh/reference/api/authentication#post-api2-logout-device)",
+        "description": "使本次请求使用的账号令牌失效。凭据必须放在 `Authorization` 头里；只有会话 Cookie 时无法指明要吊销哪个令牌。\n\n**响应 `200`** —— `{\"success\": true}`。",
         "operationId": "post-api2-logout-device",
         "tags": [
           "认证"
@@ -7385,7 +7385,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -7442,7 +7442,7 @@
     "/api2/ping/": {
       "get": {
         "summary": "Ping",
-        "description": "公开的连通性探针。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api2-ping)",
+        "description": "公开的连通性探针。\n\n**响应 `200`** —— JSON 字符串 `\"pong\"`。",
         "operationId": "get-api2-ping",
         "tags": [
           "账号与管理"
@@ -7480,7 +7480,7 @@
     "/api2/repo_history_changes/{repo_id}/": {
       "get": {
         "summary": "一次提交的变更",
-        "description": "返回某次提交引入的文件变更，按 seahub 资料库历史视图的分组排列。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api2-repo-history-changes-repo-id)",
+        "description": "返回某次提交引入的文件变更，按 seahub 资料库历史视图的分组排列。\n\n**响应 `200`**\n\n```json\n{\n  \"new_files\": [{ \"path\": \"/notes.txt\", \"size\": 1204 }],\n  \"deleted_files\": [],\n  \"modified_files\": [],\n  \"renamed_files\": [],\n  \"new_dirs\": [{ \"path\": \"/photos\" }],\n  \"deleted_dirs\": []\n}\n```\n\n需要 `history.read`。\n\n**Seafile** —— 这是 seahub 的内部历史接口（`ajax/repo/...`），不是官方参考的 `GET /api/v2.1/repos/{repo_id}/history/`，后者 Nanofile 没有实现。",
         "operationId": "get-api2-repo-history-changes-repo-id",
         "tags": [
           "历史、版本与回收站"
@@ -7552,7 +7552,7 @@
     "/api2/repo-tokens/": {
       "get": {
         "summary": "签发同步令牌",
-        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repo-tokens)",
+        "description": "为每个调用者可读的资料库返回一个同步令牌。调用者无权签发的库会被忽略，而不是让整批失败。\n\n**响应 `200`**\n\n```json\n{ \"…\": \"…\" }\n```\n\n映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。\n\n**Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。",
         "operationId": "get-api2-repo-tokens",
         "tags": [
           "资料库"
@@ -7615,7 +7615,7 @@
     "/api2/repos/": {
       "get": {
         "summary": "列出资料库",
-        "description": "返回调用者能访问的全部资料库：自己拥有的、共享给调用者的，以及管理员公开给所有账号的。官方客户端会自行排序。绑定资料库的 API 密钥只能看到范围内的库。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos)",
+        "description": "返回调用者能访问的全部资料库：自己拥有的、共享给调用者的，以及管理员公开给所有账号的。官方客户端会自行排序。绑定资料库的 API 密钥只能看到范围内的库。\n\n**响应 `200`**\n\n```json\n[\n  {\n    \"id\": \"…\",\n    \"name\": \"Docs\",\n    \"desc\": \"\",\n    \"owner\": \"user@example.com\",\n    \"owner_name\": \"User\",\n    \"encrypted\": false,\n    \"size\": 22020651,\n    \"mtime\": 1760000000,\n    \"permission\": \"rw\",\n    \"head_commit_id\": \"…\",\n    \"version\": 1,\n    \"type\": \"repo\",\n    \"virtual\": false,\n    \"root\": \"…\",\n    \"salt\": null\n  }\n]\n```\n\n`type` 对调用者自己拥有的是 `repo`，共享给调用者的是 `srepo`，管理员公开给所有账号的是 `grepo`。`grepo` 条目没有 `groupid`，`owner` 为 `\"Organization\"`，并额外带发布者的 `share_from` / `share_from_name`；官方桌面客户端把这种组合显示在“Shared with all”分类。\n\n`permission` 是 `\"rw\"` 或 `\"r\"`。`version` 是资料库格式版本；SeaDrive 的 repo 列表解析器要求这个键，值为 0 的条目会被跳过。同一个值也会以 `repo_version` 出现，那是创建与 download-info 响应使用的字段名。加密资料库还会带 `enc_version`，以及调用者有权拿到的 `magic`/`random_key`/`salt`。谁能设置可见性见[分享](/nanofile/zh/reference/api/#library-sharing)。",
         "operationId": "get-api2-repos",
         "tags": [
           "资料库"
@@ -7666,7 +7666,7 @@
       },
       "post": {
         "summary": "创建资料库",
-        "description": "创建归调用者所有的资料库。请求体可以是 JSON、URL 编码表单（桌面端）或 `multipart/form-data`（Android），按 `Content-Type` 选择。\n\n[完整参考](/nanofile/zh/reference/api/libraries#post-api2-repos)",
+        "description": "创建归调用者所有的资料库。请求体可以是 JSON、URL 编码表单（桌面端）或 `multipart/form-data`（Android），按 `Content-Type` 选择。\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `name` | 是 | 资料库名称。 |\n| `desc` | 否 | 描述。 |\n| `repo_id` | 否 | 克隆时客户端指定的 UUID。 |\n| `encrypted` | 否 | 加密资料库填 `1`；带 `magic`、`random_key`、`pwd_hash` 或 `enc_version` 为 `2` 及以上也会被视为加密。 |\n| `enc_version` | 加密库必填 | 加密版本，只接受 `2` 或 `4`。值为 `2` 及以上会强制创建加密资料库，而不是未加密时忽略。 |\n| `magic`、`random_key`、`salt` | 否 | 客户端自己计算的加密材料。 |\n| `pwd_hash`、`pwd_hash_algo`、`pwd_hash_params` | 否 | Seafile 11+ 的密码校验三元组，`/api2/server-info/` 声明算法时发送。 |\n| `passwd` | 否 | 明文密码，由服务器自行计算上述值。 |\n\n**响应 `200`** —— 创建的资料库，形状同 `GET /api2/repos/{repo_id}/`。需要 `library.create`。同步守护进程把其他状态码都视为失败，所以这里返回 `200` 而不是 `201`。\n\n加密资料库由客户端创建，密码只在客户端；服务器只保存 `magic`/`random_key`（或 `pwd_hash` 三元组），永远无法解密其块。`passwd` 供让服务器代算的客户端使用。",
         "operationId": "post-api2-repos",
         "tags": [
           "资料库"
@@ -7674,7 +7674,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -7731,7 +7731,7 @@
     "/api2/repos/{repo_id}/": {
       "get": {
         "summary": "获取资料库",
-        "description": "返回一个资料库的元数据，形状同列表项，包含 `permission` 与 `head_commit_id`。尚无提交的资料库把 `head_commit_id` 报成全零哨兵（`000…0`，与 `GET /seafhttp/repo/{repo_id}/commit/HEAD` 一致），`root` 为 `null`：官方客户端要求这里必须是 40 位对象 id，所以用哨兵表示「没有 HEAD」。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id)",
+        "description": "返回一个资料库的元数据，形状同列表项，包含 `permission` 与 `head_commit_id`。尚无提交的资料库把 `head_commit_id` 报成全零哨兵（`000…0`，与 `GET /seafhttp/repo/{repo_id}/commit/HEAD` 一致），`root` 为 `null`：官方客户端要求这里必须是 40 位对象 id，所以用哨兵表示「没有 HEAD」。",
         "operationId": "get-api2-repos-repo-id",
         "tags": [
           "资料库"
@@ -7792,7 +7792,7 @@
       },
       "post": {
         "summary": "修改资料库",
-        "description": "Seafile 重载了这个路径，查询参数 `op` 选择操作：\n\n[完整参考](/nanofile/zh/reference/api/libraries#post-api2-repos-repo-id)",
+        "description": "Seafile 重载了这个路径，查询参数 `op` 选择操作：\n\n| `op` | 请求体 | 含义 |\n| --- | --- | --- |\n| `rename` | `repo_name`（JSON、表单或 multipart） | 重命名；仅所有者。 |\n| `update` | JSON `{repo_name?, description?, history_limit?, history_ttl_days?}` | 更新元数据；仅所有者。 |\n| `setpassword` | `password`（JSON、表单或 multipart） | 校验加密资料库密码；错误返回 `400` `Incorrect password`。 |\n| `checkpassword` | `magic`（JSON、表单或 multipart） | 校验客户端计算的 `magic`。 |\n| *省略* | `password` | 桌面端的密码表单；等价于 `setpassword`，但缺字段时响应不同。 |\n\n**响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `\"success\"`；密码操作返回 `{\"success\": true}`。\n\n所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的所有操作都要求 `library.update`；`library.password` 只对 v2.1 的 `set-password/` 生效。密钥还需要该库的写权限。",
         "operationId": "post-api2-repos-repo-id",
         "tags": [
           "资料库"
@@ -7819,7 +7819,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -7885,7 +7885,7 @@
       },
       "delete": {
         "summary": "删除资料库",
-        "description": "删除资料库及其数据。**响应 `200`** —— JSON 字符串 `\"success\"`。需要 `library.delete`；仅所有者。\n\n[完整参考](/nanofile/zh/reference/api/libraries#delete-api2-repos-repo-id)",
+        "description": "删除资料库及其数据。**响应 `200`** —— JSON 字符串 `\"success\"`。需要 `library.delete`；仅所有者。",
         "operationId": "delete-api2-repos-repo-id",
         "tags": [
           "资料库"
@@ -7948,7 +7948,7 @@
     "/api2/repos/{repo_id}/dir/": {
       "get": {
         "summary": "列出目录内容",
-        "description": "列出一个目录。路径是绝对路径，`/` 是根。\n\n[完整参考](/nanofile/zh/reference/api/directories#get-api2-repos-repo-id-dir)",
+        "description": "列出一个目录。路径是绝对路径，`/` 是根。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `p` | 目录路径，默认 `/`。 |\n| `t` | `f` 只看文件，`d` 只看目录。其他值返回 `400`。 |\n| `recursive` | `1` 按层遍历整棵子树（广度优先）；`_Internal` 被隐藏。 |\n| `reloaddir` | 本接口忽略；写操作在同一路由上。 |\n\n**响应 `200`** —— 目录项的裸 JSON 数组：\n\n```json\n[\n  { \"id\": \"…\", \"type\": \"dir\", \"name\": \"photos\", \"size\": 0, \"mtime\": 1760000000, \"permission\": \"rw\", \"modifier_email\": \"\" },\n  { \"id\": \"…\", \"type\": \"file\", \"name\": \"notes.txt\", \"size\": 1204, \"mtime\": 1760000000, \"permission\": \"rw\", \"modifier_email\": \"user@example.com\" }\n]\n```\n\n目录在前、文件在后，各自按小写名称排序——这是 seahub 的展示顺序，不是对象存储顺序。递归列表按层展开（广度优先），条目额外带 `parent_dir`；普通列表与递归列表的文件条目都带 `modifier_name` 与 `modifier_contact_email`。\n\n被锁定的文件额外带 `is_locked: true`、`locked_by_me`（调用者是否持锁）、`lock_owner`、`lock_owner_name` 与 `lock_time`（unix 时间戳）。未锁定条目省略这五个键，官方客户端把「没有」当成「未锁定」。正是这些字段让桌面客户端显示**解锁**而不是**加锁**。\n\n**响应头** —— `oid` 是所列出目录的 FS 对象 id（40 位十六进制），`dir_perm` 是 `\"rw\"` 或 `\"r\"`。尚无提交的资料库返回空列表，`oid: 0000000000000000000000000000000000000000`。\n\n需要读权限与 `file.read`。\n\n**Seafile** —— 路由、顺序与响应头相同。`modifier_email` 出现在每个条目上，而 seahub 只对文件记录；官方客户端在目录条目上会忽略它。",
         "operationId": "get-api2-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -7976,7 +7976,7 @@
             "name": "t",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`f`、`d`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -7989,7 +7989,7 @@
             "name": "recursive",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`0`、`1`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -8055,7 +8055,7 @@
       },
       "post": {
         "summary": "创建或重命名目录",
-        "description": "创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。\n\n[完整参考](/nanofile/zh/reference/api/directories#post-api2-repos-repo-id-dir)",
+        "description": "创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `p` | 是 | 新目录的绝对路径（也可作为查询参数 `p`）。 |\n| `operation` | 否 | `rename` 把 `p` 就地改名为 `newname`。 |\n| `newname` | rename 时 | 新基名。 |\n\n**响应** —— 创建返回 `201`，带指向新目录的 `Location` 头与 JSON 字符串 `\"success\"`。带 `reloaddir=true` 时改为返回父目录的列表（iOS 客户端期望的裸数组），带同样的 `oid`/`dir_perm` 头。重命名返回 `200` 与 `\"success\"`。\n\n改名到同目录里已存在的名字返回 `409`，不做任何修改。\n\n需要写权限与 `file.write`。",
         "operationId": "post-api2-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -8073,7 +8073,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -8128,7 +8128,7 @@
       },
       "delete": {
         "summary": "删除目录",
-        "description": "删除目录及其全部内容，并记入资料库回收站。带 `reloaddir=true` 时返回父目录列表；否则返回 `{\"success\": true}`。\n\n[完整参考](/nanofile/zh/reference/api/directories#delete-api2-repos-repo-id-dir)",
+        "description": "删除目录及其全部内容，并记入资料库回收站。带 `reloaddir=true` 时返回父目录列表；否则返回 `{\"success\": true}`。\n\n需要写权限与 `file.delete`。",
         "operationId": "delete-api2-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -8200,7 +8200,7 @@
     "/api2/repos/{repo_id}/dir/shared_items/": {
       "get": {
         "summary": "列出资料库的用户共享",
-        "description": "返回该库的用户共享，**顶层是数组**——官方桌面客户端共享对话框解析的形状。Nanofile 以前用这个路由列下载链接，现在链接由 `GET /api/v2.1/share-links/` 列出。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api2-repos-repo-id-dir-shared-items)",
+        "description": "返回该库的用户共享，**顶层是数组**——官方桌面客户端共享对话框解析的形状。Nanofile 以前用这个路由列下载链接，现在链接由 `GET /api/v2.1/share-links/` 列出。\n\n**响应 `200`**\n\n```json\n[\n  {\n    \"share_type\": \"user\",\n    \"user_info\": {\n      \"name\": \"reader@example.com\",\n      \"nickname\": \"Reader\",\n      \"contact_email\": \"reader@example.com\",\n      \"avatar_url\": \"https://files.example.com/avatar/render_primary/reader@example.com/72/\"\n    },\n    \"permission\": \"r\",\n    \"is_admin\": false\n  }\n]\n```\n\n`user_info.name` 是账号邮箱（桌面客户端把它当用户名），`nickname` 是显示名。需要 `library.read`，且只有管理员 owner 可以调用。",
         "operationId": "get-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "分享"
@@ -8270,7 +8270,7 @@
       },
       "post": {
         "summary": "修改用户权限",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api2-repos-repo-id-dir-shared-items)",
+        "description": "body `permission=r|rw`（表单或 JSON）。用户必须已在共享列表中，否则 `404`。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{\"success\": true}`。",
         "operationId": "post-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "分享"
@@ -8315,7 +8315,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -8381,7 +8381,7 @@
       },
       "put": {
         "summary": "把资料库共享给用户",
-        "description": "新增用户共享；已存在则替换权限。body 可以是桌面客户端发送的表单（`share_type=user&username=…&permission=r|rw`），也可以是同名字段的 JSON。`permission` 默认 `r`。把 `private` 库共享出去会同时变成 `shared`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#put-api2-repos-repo-id-dir-shared-items)",
+        "description": "新增用户共享；已存在则替换权限。body 可以是桌面客户端发送的表单（`share_type=user&username=…&permission=r|rw`），也可以是同名字段的 JSON。`permission` 默认 `r`。把 `private` 库共享出去会同时变成 `shared`。\n\n公开库不能再列用户（`400`），需先取消公开；加密库、owner 自己、未知/停用用户、非 `/` 的 `p` 都会被拒。需要 `library.update` 与管理员的 owner 身份。\n\n**响应 `200`** —— `{\"success\": [<共享项>], \"failed\": [], \"virtual_repo_id\": null}`。",
         "operationId": "put-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "分享"
@@ -8408,7 +8408,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -8474,7 +8474,7 @@
       },
       "delete": {
         "summary": "移除用户共享",
-        "description": "删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{\"success\": true}`。\n\n[完整参考](/nanofile/zh/reference/api/sharing#delete-api2-repos-repo-id-dir-shared-items)",
+        "description": "删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{\"success\": true}`。",
         "operationId": "delete-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "分享"
@@ -8564,7 +8564,7 @@
     "/api2/repos/{repo_id}/dir/sub_repo/": {
       "get": {
         "summary": "从目录创建资料库",
-        "description": "把一个目录提升为调用者拥有的新资料库，复制其树与块。由于是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不受影响。\n\n[完整参考](/nanofile/zh/reference/api/directories#get-api2-repos-repo-id-dir-sub-repo)",
+        "description": "把一个目录提升为调用者拥有的新资料库，复制其树与块。由于是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不受影响。\n\n**响应 `200`**\n\n```json\n{ \"sub_repo_id\": \"…\", \"id\": \"…\", \"name\": \"photos\", \"desc\": \"\", \"size\": 0, \"encrypted\": 0, \"enc_version\": 0, \"owner\": \"user@example.com\", \"permission\": \"rw\", \"mtime\": 1760000000 }\n```\n\n新资料库带一个提交。需要 `library.create` 与源资料库的写权限。\n\n**Seafile** —— `dir/`、`dir/detail/`、`dir/shared_items/` 是官方记录的上游路由。`dir/shared_items/` 现在用于管理员共享库，见[分享](/nanofile/zh/reference/api/operations/get-api2-repos-repo-id-dir-shared-items)。目录重命名通过 `dir/` POST 的 `operation=rename`，移动通过 [`POST /api2/repos/{repo_id}/fileops/move/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-fileops-move)。",
         "operationId": "get-api2-repos-repo-id-dir-sub-repo",
         "tags": [
           "目录"
@@ -8636,7 +8636,7 @@
     "/api2/repos/{repo_id}/download-info/": {
       "get": {
         "summary": "下载信息",
-        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-download-info)",
+        "description": "同步客户端的握手：返回服务端资料库元数据加一个新同步令牌。\n\n**响应 `200`**\n\n```json\n{\n  \"repo_id\": \"…\",\n  \"repo_name\": \"Docs\",\n  \"token\": \"…\",\n  \"email\": \"user@example.com\",\n  \"relay_id\": null,\n  \"relay_addr\": null,\n  \"relay_port\": null,\n  \"enc_version\": 0,\n  \"encrypted\": \"\",\n  \"repo_version\": 1\n}\n```\n\n加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力。",
         "operationId": "get-api2-repos-repo-id-download-info",
         "tags": [
           "资料库"
@@ -8699,7 +8699,7 @@
     "/api2/repos/{repo_id}/file/": {
       "get": {
         "summary": "下载文件",
-        "description": "返回有时效的下载 URL，不返回字节（字节来自 `GET /repos/{repo_id}/files/{path}`）。\n\n[完整参考](/nanofile/zh/reference/api/files#get-api2-repos-repo-id-file)",
+        "description": "返回有时效的下载 URL，不返回字节（字节来自 [`GET /repos/{repo_id}/files/{path}`](/nanofile/zh/reference/api/operations/get-repos-repo-id-files-path)）。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `p` | 文件路径。 |\n| `op` | `download`（默认）与 `view` 都返回 URL；`downloadblks` 返回块列表。 |\n\n**响应 `200`**\n\n```json\n\"/files/<token>/<filename>\"\n```\n\n响应头 `oid` 是文件的 FS 对象 id。`op=downloadblks` 时正文改为：\n\n```json\n{ \"file_id\": \"…\", \"blklist\": [\"…\"], \"encrypted\": false, \"enc_version\": 0 }\n```\n\n需要读权限与 `file.read`。加密资料库返回加密块，由客户端用库密码解密。\n\n**Seafile** —— 路由与操作相同。",
         "operationId": "get-api2-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -8727,7 +8727,7 @@
             "name": "op",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`download`、`view`、`downloadblks`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -8783,7 +8783,7 @@
       },
       "post": {
         "summary": "创建、上传、重命名或移动文件",
-        "description": "Seafile 重载的文件接口。请求体形状决定操作：\n\n[完整参考](/nanofile/zh/reference/api/files#post-api2-repos-repo-id-file)",
+        "description": "Seafile 重载的文件接口。请求体形状决定操作：\n\n- **`multipart/form-data` 带 `file` 字段** —— 直接上传字节（网页界面与 Android）。`parent_dir` 指定目标目录，`replace=1` 覆盖，`operation=rename` 配 `newname` 则重命名 `p`。\n- **URL 编码表单** —— 以下几种之一：\n  - `operation=create` —— 在 `?p=` 创建空文件。\n  - `operation=rename` + `newname` —— 重命名 `?p=`。\n  - `operation=move` + `dst_repo` + `dst_dir` —— 把 `?p=` 移到另一个目录（仅同一资料库）。\n  - `operation=revert` + `commit_id` —— 把 `?p=` 恢复为该提交里的版本并提交这次变更；文件已删除时会重建。文件被其他账号锁定时返回 `403` 与 `File <path> is locked`。\n\n`reloaddir=true` 时返回受影响目录的列表（移动时是目标目录），而不是 `\"success\"`。\n\n**响应 `200`** —— `{\"success\": true}` 或 `\"success\"`，或 `reloaddir=true` 时的裸列表。\n\n需要写权限与 `file.write`。",
         "operationId": "post-api2-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -8811,7 +8811,7 @@
             "name": "reloaddir",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`true`、`false`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -8823,7 +8823,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "multipart/form-data": {
               "schema": {
@@ -8884,7 +8884,7 @@
       },
       "put": {
         "summary": "加锁或解锁文件",
-        "description": "为其他同步客户端加锁或解锁。请求体是 URL 编码表单，`operation=lock` 或 `operation=unlock`。\n\n[完整参考](/nanofile/zh/reference/api/files#put-api2-repos-repo-id-file)",
+        "description": "为其他同步客户端加锁或解锁。请求体是 URL 编码表单，`operation=lock` 或 `operation=unlock`。\n\n**响应 `200`** —— `{\"success\": true}`。需要写权限与 `file.write`。锁是排他的：对他人持有的路径加锁返回 `403` 与纯文本 `File <path> is locked`，解锁他人持有的锁同样返回 `403`。没有锁记录时解锁成功：文件本来就未锁定。同步提交按树 diff 检查锁，创建、编辑、删除、重命名或移动他人持有的路径时以同样的 `403` 纯文本拒绝；不涉及该路径的提交不受影响。REST 与 WebDAV 删除也检查锁，返回 `423` 与 `{\"error_msg\": \"File <path> is locked\"}`。上传与覆盖不查锁，后写者胜。锁对应的文件已从资料库消失时会被清除，因此不会阻塞之后同路径的新文件。",
         "operationId": "put-api2-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -8911,7 +8911,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -8966,7 +8966,7 @@
       },
       "delete": {
         "summary": "删除文件",
-        "description": "删除文件并记入资料库回收站。\n\n[完整参考](/nanofile/zh/reference/api/files#delete-api2-repos-repo-id-file)",
+        "description": "删除文件并记入资料库回收站。\n\n**响应 `200`** —— `{\"success\": true}`。需要写权限与 `file.delete`。",
         "operationId": "delete-api2-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -9038,7 +9038,7 @@
     "/api2/repos/{repo_id}/file/detail/": {
       "get": {
         "summary": "文件详情",
-        "description": "一个文件的元数据，包括最后修改者与收藏状态。\n\n[完整参考](/nanofile/zh/reference/api/files#get-api2-repos-repo-id-file-detail)",
+        "description": "一个文件的元数据，包括最后修改者与收藏状态。\n\n**响应 `200`**\n\n```json\n{\n  \"id\": \"…\",\n  \"type\": \"file\",\n  \"name\": \"notes.txt\",\n  \"permission\": \"rw\",\n  \"mtime\": 1760000000,\n  \"size\": 1204,\n  \"last_modified\": \"2026-10-24T09:00:00+00:00\",\n  \"last_modifier_name\": \"user@example.com\",\n  \"last_modifier_email\": \"user@example.com\",\n  \"last_modifier_contact_email\": \"user@example.com\",\n  \"last_modifier_avatar\": \"https://files.example.com/avatar/render_primary/user@example.com/72/\",\n  \"starred\": false,\n  \"comment_total\": 0,\n  \"can_edit\": true\n}\n```\n\n`comment_total` 永远是 `0`（Nanofile 没有评论）。需要 `file.read`。",
         "operationId": "get-api2-repos-repo-id-file-detail",
         "tags": [
           "文件与批量操作"
@@ -9110,7 +9110,7 @@
     "/api2/repos/{repo_id}/file/revision/": {
       "get": {
         "summary": "下载某个版本",
-        "description": "以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length` 与 `If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）。需要 `history.read`。\n\n[完整参考](/nanofile/zh/reference/api/history#get-api2-repos-repo-id-file-revision)",
+        "description": "以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length` 与 `If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）。需要 `history.read`。\n\n要恢复这个版本，向 [`POST /api2/repos/{repo_id}/file/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-file) 发送 `operation=revert&commit_id=<id>`。",
         "operationId": "get-api2-repos-repo-id-file-revision",
         "tags": [
           "历史、版本与回收站"
@@ -9191,7 +9191,7 @@
     "/api2/repos/{repo_id}/fileops/copy/": {
       "post": {
         "summary": "复制多个文件",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api2-repos-repo-id-fileops-copy)",
+        "description": "**请求体**（URL 编码表单）—— `file_names`（冒号分隔）、`dst_repo`（必须同一资料库）、`dst_dir`。\n\n**响应 `200`** —— 新条目数组：\n\n```json\n[{ \"repo_id\": \"…\", \"parent_dir\": \"/target\", \"obj_name\": \"a.txt\" }]\n```\n\n`reloaddir=true` 时返回**源**目录的列表。需要 `file.write`。",
         "operationId": "post-api2-repos-repo-id-fileops-copy",
         "tags": [
           "文件与批量操作"
@@ -9227,7 +9227,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -9284,7 +9284,7 @@
     "/api2/repos/{repo_id}/fileops/delete/": {
       "post": {
         "summary": "删除多个文件",
-        "description": "删除一个目录里的多个条目。请求体是 URL 编码表单，`file_names` 是冒号分隔的名称列表。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api2-repos-repo-id-fileops-delete)",
+        "description": "删除一个目录里的多个条目。请求体是 URL 编码表单，`file_names` 是冒号分隔的名称列表。\n\n**响应 `200`** —— 空正文；`reloaddir=true` 时返回目录列表。空名称列表是无操作，返回 `{}`。\n\n需要写权限与 `file.delete`。",
         "operationId": "post-api2-repos-repo-id-fileops-delete",
         "tags": [
           "文件与批量操作"
@@ -9320,7 +9320,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -9377,7 +9377,7 @@
     "/api2/repos/{repo_id}/fileops/move/": {
       "post": {
         "summary": "移动多个文件",
-        "description": "请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。\n\n[完整参考](/nanofile/zh/reference/api/files#post-api2-repos-repo-id-fileops-move)",
+        "description": "请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。",
         "operationId": "post-api2-repos-repo-id-fileops-move",
         "tags": [
           "文件与批量操作"
@@ -9413,7 +9413,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -9470,7 +9470,7 @@
     "/api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/": {
       "get": {
         "summary": "块下载链接",
-        "description": "返回逐块下载文件时使用的绝对 URL。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link)",
+        "description": "返回逐块下载文件时使用的绝对 URL。\n\n**响应 `200`** —— URL 的 JSON 字符串。需要读权限与 `file.write` 能力（生成的链接是传输凭据）。\n\n与 seahub 不同，账号超出存储配额时也能取得该链接；配额只在上传/写入路径强制。",
         "operationId": "get-api2-repos-repo-id-files-file-id-blks-block-id-download-link",
         "tags": [
           "资料库"
@@ -9551,7 +9551,7 @@
     "/api2/repos/{repo_id}/thumbnail/": {
       "get": {
         "summary": "缩略图",
-        "description": "返回图片缩略图（不透明用 JPEG，带透明用 PNG）。`size` 默认 48，最大 1024。响应带强 `ETag` 与 `Cache-Control: private, max-age=604800`；`If-None-Match` 命中 ETag 时返回 `304`。\n\n[完整参考](/nanofile/zh/reference/api/files#get-api2-repos-repo-id-thumbnail)",
+        "description": "返回图片缩略图（不透明用 JPEG，带透明用 PNG）。`size` 默认 48，最大 1024。响应带强 `ETag` 与 `Cache-Control: private, max-age=604800`；`If-None-Match` 命中 ETag 时返回 `304`。\n\n需要 `file.read`。加密资料库无法生成缩略图：存储的是密文，尝试会失败而不是泄露内容。",
         "operationId": "get-api2-repos-repo-id-thumbnail",
         "tags": [
           "文件与批量操作"
@@ -9632,7 +9632,7 @@
     "/api2/repos/{repo_id}/update-blks-link/": {
       "get": {
         "summary": "更新块链接",
-        "description": "更新块上传。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。需要写权限与 `file.write`。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-update-blks-link)",
+        "description": "更新块上传。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。需要写权限与 `file.write`。",
         "operationId": "get-api2-repos-repo-id-update-blks-link",
         "tags": [
           "资料库"
@@ -9704,7 +9704,7 @@
     "/api2/repos/{repo_id}/update-link/": {
       "get": {
         "summary": "更新链接",
-        "description": "返回更新已有文件的绝对 URL；正文是 JSON 字符串，与上传链接相同。需要写权限与 `file.write`。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-update-link)",
+        "description": "返回更新已有文件的绝对 URL；正文是 JSON 字符串，与上传链接相同。需要写权限与 `file.write`。",
         "operationId": "get-api2-repos-repo-id-update-link",
         "tags": [
           "资料库"
@@ -9785,7 +9785,7 @@
     "/api2/repos/{repo_id}/upload-blks-link/": {
       "get": {
         "summary": "上传块链接",
-        "description": "返回移动端使用的分块上传接口 URL（`/upload-blks-api/<token>`）。加密资料库拒绝。需要写权限与 `file.write`。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-upload-blks-link)",
+        "description": "返回移动端使用的分块上传接口 URL（`/upload-blks-api/<token>`）。加密资料库拒绝。需要写权限与 `file.write`。",
         "operationId": "get-api2-repos-repo-id-upload-blks-link",
         "tags": [
           "资料库"
@@ -9855,7 +9855,7 @@
       },
       "post": {
         "summary": "移动端块上传握手",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/libraries#post-api2-repos-repo-id-upload-blks-link)",
+        "description": "iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 id；响应告诉客户端服务器还缺哪些块，并给出绑定同一短命令牌的两个 URL：\n\n```json\n{\n  \"rawblksurl\": \"http://…/upload-raw-blks-api/<token>\",\n  \"commiturl\": \"http://…/upload-blks-api/<token>?commitonly=true&ret-json=true\",\n  \"blklist\": [\"…\"]\n}\n```\n\n需要写权限与 `file.write`；非法块 id 返回 `400`。",
         "operationId": "post-api2-repos-repo-id-upload-blks-link",
         "tags": [
           "资料库"
@@ -9882,7 +9882,7 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -9950,7 +9950,7 @@
     "/api2/repos/{repo_id}/upload-link/": {
       "get": {
         "summary": "上传链接",
-        "description": "返回调用者上传文件用的绝对 URL。\n\n[完整参考](/nanofile/zh/reference/api/libraries#get-api2-repos-repo-id-upload-link)",
+        "description": "返回调用者上传文件用的绝对 URL。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `p` | 目标目录，默认 `/`。 |\n| `from` | `web` 返回浏览器表单接口（`/upload-aj/<token>`），否则返回客户端接口（`/upload-api/<token>`）。 |\n| `replace` | `1` 表示同名文件替换而不是失败。 |\n\n**响应 `200`** —— URL 的 JSON 字符串。需要写权限与 `file.write`。与匿名上传链接不同，加密资料库也会签发该链接；上传前必须先提供库密码（`?op=setpassword` 或 v2.1 `set-password/`），否则上传返回 `440`。\n\n链接令牌只对一个目录有效，见 [上传与下载](/nanofile/zh/reference/api/transfers#post-upload-api-token)。",
         "operationId": "get-api2-repos-repo-id-upload-link",
         "tags": [
           "资料库"
@@ -10040,7 +10040,7 @@
     "/api2/search-user/": {
       "get": {
         "summary": "搜索用户",
-        "description": "桌面客户端共享对话框用它做用户补全。按邮箱子串匹配启用账号，最多返回 50 条，转义 `%`/`_`；空查询返回空列表而不是账号目录。需要 `admin.user.read` 且调用者是管理员。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api2-search-user)",
+        "description": "桌面客户端共享对话框用它做用户补全。按邮箱子串匹配启用账号，最多返回 50 条，转义 `%`/`_`；空查询返回空列表而不是账号目录。需要 `admin.user.read` 且调用者是管理员。\n\n**响应 `200`** —— `{\"users\": [{\"email\": \"…\", \"name\": \"Reader\", \"contact_email\": \"…\", \"avatar_url\": \"…\"}]}`。",
         "operationId": "get-api2-search-user",
         "tags": [
           "分享"
@@ -10103,7 +10103,7 @@
     "/api2/search/": {
       "get": {
         "summary": "搜索资料库中的文件",
-        "description": "桌面端使用的旧版跨库搜索。\n\n[完整参考](/nanofile/zh/reference/api/metadata#get-api2-search)",
+        "description": "桌面端使用的旧版跨库搜索。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `q` | 搜索文本。匹配文件名；`search_filename_only` 为真时只匹配文件名。 |\n| `per_page` | 每页条数，默认 10，最大 100。 |\n| `page` | 页码，默认 1。 |\n| `search_repo` | 资料库 id，或 seahub 的范围关键字（`all`、`mine`、`shared`）；空表示全部可见。 |\n| `search_filename_only` | 跳过全文索引。 |\n\n**响应 `200`**\n\n```json\n{\n  \"results\": [\n    {\n      \"repo_id\": \"…\",\n      \"repo_name\": \"Docs\",\n      \"name\": \"notes.txt\",\n      \"oid\": \"…\",\n      \"last_modified\": 1760000000,\n      \"mtime\": 1760000000,\n      \"fullpath\": \"/notes.txt\",\n      \"size\": 1204,\n      \"is_dir\": false,\n      \"dir_url\": \"/libraries/<repo_id>/files/\",\n      \"content_highlight\": \"\"\n    }\n  ],\n  \"total\": 1,\n  \"has_more\": false\n}\n```\n\n同时输出 `last_modified` 与 `mtime`，因为桌面端读前者、iOS 读后者。需要 `search.read`，并按用户每分钟限流（`auth.search_max_per_minute`）。\n\n**Seafile** —— 路由与外层结构相同。Pro 专属过滤参数（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`）被忽略；全文索引关闭时也可用（只匹配文件名）。",
         "operationId": "get-api2-search",
         "tags": [
           "元数据与搜索"
@@ -10140,7 +10140,7 @@
             "name": "search_repo",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`id`、`all`。",
             "schema": {
               "type": "string",
               "enum": [
@@ -10206,7 +10206,7 @@
     "/api2/server-info/": {
       "get": {
         "summary": "服务器信息",
-        "description": "公开。返回本服务器声明的 Seafile 版本与面向客户端的功能开关。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api2-server-info)",
+        "description": "公开。返回本服务器声明的 Seafile 版本与面向客户端的功能开关。\n\n**响应 `200`**\n\n```json\n{\n  \"version\": \"8.0.0\",\n  \"encrypted_library_version\": 2,\n  \"features\": [\"seafile-basic\", \"seafile-pro\", \"file-search\"]\n}\n```\n\n`version` 是 `server.version`，客户端解析它并据此裁剪功能。`desktop-custom-brand` 与 `desktop-custom-logo` 只在配置后出现；`encrypted_library_pwd_hash_algo`/`encrypted_library_pwd_hash_params` 只在该服务器声明客户端密码哈希算法时出现。`features` 始终包含 `seafile-basic` 与 `seafile-pro`；`file-search` 与 `client-sso-via-local-browser` 跟随配置，关闭分享下载时额外加上 `share-link-disabled`。\n\n**Seafile** —— 路由与形状相同。`encrypted_library_version` 默认是 2，与 seahub 一致；也支持 4（每库盐）。客户端新建加密资料库时会采用服务器公告的值，所以默认 2 时新建的就是 v2 库；要让新库使用每库盐，需把它设为 4。客户端只发送 `passwd`、由服务端代生成密钥时，也使用这个值。",
         "operationId": "get-api2-server-info",
         "tags": [
           "账号与管理"
@@ -10244,7 +10244,7 @@
     "/api2/shared-links/": {
       "get": {
         "summary": "列出分享链接",
-        "description": "调用者创建的全部分享链接，受 API 密钥可见范围限制。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api2-shared-links)",
+        "description": "调用者创建的全部分享链接，受 API 密钥可见范围限制。\n\n**响应 `200`**\n\n```json\n[\n  {\n    \"token\": \"…\",\n    \"link\": \"https://files.example.com/d/…/\",\n    \"repo_id\": \"…\",\n    \"path\": \"/photos\",\n    \"created_at\": 1760000000,\n    \"has_password\": true,\n    \"expire_at\": 1762592000,\n    \"s_type\": \"d\",\n    \"view_cnt\": 4\n  }\n]\n```\n\n`s_type` 为 `d` 表示目录链接、`f` 表示文件链接。需要 `share_link.read`。",
         "operationId": "get-api2-shared-links",
         "tags": [
           "分享"
@@ -10295,7 +10295,7 @@
       },
       "post": {
         "summary": "创建分享链接",
-        "description": "旧版创建接口。**请求体**（JSON）：`repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。\n\n[完整参考](/nanofile/zh/reference/api/sharing#post-api2-shared-links)",
+        "description": "旧版创建接口。**请求体**（JSON）：`repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。\n\n**响应 `200`** —— 与列表项同形状的一项。需要 `share_link.write` 与资料库读权限；加密资料库会被拒绝。关闭分享下载（`server.share_download_enabled`）或资料库加密时拒绝。",
         "operationId": "post-api2-shared-links",
         "tags": [
           "分享"
@@ -10303,7 +10303,7 @@
         "parameters": [],
         "requestBody": {
           "required": false,
-          "description": "请求体；字段说明见对应的参考页。",
+          "description": "请求体；字段说明见接口描述。",
           "content": {
             "application/json": {
               "schema": {
@@ -10360,7 +10360,7 @@
     "/api2/starredfiles/": {
       "get": {
         "summary": "列出收藏文件",
-        "description": "旧版收藏列表，与调用者仍可访问的资料库取交集。\n\n[完整参考](/nanofile/zh/reference/api/sharing#get-api2-starredfiles)",
+        "description": "旧版收藏列表，与调用者仍可访问的资料库取交集。\n\n**响应 `200`**\n\n```json\n[{ \"repo_id\": \"…\", \"path\": \"/notes.txt\", \"size\": null, \"last_modified\": null, \"is_dir\": false }]\n```\n\n需要 `star.read`。",
         "operationId": "get-api2-starredfiles",
         "tags": [
           "分享"
@@ -10413,7 +10413,7 @@
     "/api2/unseen_messages/": {
       "get": {
         "summary": "未读消息",
-        "description": "完整说明见对应的参考页。\n\n[完整参考](/nanofile/zh/reference/api/accounts#get-api2-unseen-messages)",
+        "description": "seahub 的通知计数。Nanofile 没有通知收件箱，计数永远是 `0`。\n\n**响应 `200`** —— `{\"count\": 0}`。需要 `notification.read`。",
         "operationId": "get-api2-unseen-messages",
         "tags": [
           "账号与管理"
@@ -10466,7 +10466,7 @@
     "/repos/{repo_id}/files/{path}": {
       "get": {
         "summary": "下载文件字节",
-        "description": "用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 强制 `Content-Disposition: attachment`；默认内联，供预览使用。\n\n[完整参考](/nanofile/zh/reference/api/transfers#get-repos-repo-id-files-path)",
+        "description": "用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 强制 `Content-Disposition: attachment`；默认内联，供预览使用。\n\n支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。",
         "operationId": "get-repos-repo-id-files-path",
         "tags": [
           "上传与下载"
@@ -10494,7 +10494,7 @@
             "name": "dl",
             "in": "query",
             "required": false,
-            "description": "查询参数。",
+            "description": "取值之一：`0`、`1`。",
             "schema": {
               "type": "string",
               "enum": [

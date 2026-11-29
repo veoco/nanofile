@@ -1,29 +1,37 @@
-// Builds the OpenAPI document from the hand-written API reference pages.
+// Builds the OpenAPI document from the authored operation source.
 //
-// The reference pages are the prose source of truth; this module turns their
-// section headings and endpoint markers into operations. `generate.mjs` writes
-// the result, `check.mjs` re-runs it in memory and compares against the
-// committed files, and `server/tests/openapi_spec_test.rs` pins the operation
-// set to `capability::route_inventory()`.
+// `docs/openapi/<locale>/*.md` is the source of truth for endpoint prose: one
+// section per operation, with the marker, its prose, its examples and its
+// Seafile note. This module turns those sections into operations.
+// `generate.mjs` writes the result, `check.mjs` re-runs it in memory and
+// compares against the committed files, and `server/tests/openapi_spec_test.rs`
+// pins the operation set to `capability::route_inventory()`.
 //
 // Dependency-free on purpose: `npm run check` runs before `npm ci`.
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+import { parseAnchors, splitFrontmatter } from '../lib/markdown.mjs';
 import {
+  ANCHOR_ALIASES,
   API_PREFIXES,
   BINARY_OPERATIONS,
   EXTRA_PATHS,
   INFO,
   L10N,
-  PAGE_TAGS,
+  PAGE_ALIASES,
+  PUBLISHED_PAGES,
   PUBLIC_OPERATIONS,
   SERVERS,
   SESSION_ONLY_OPERATIONS,
+  TAGS,
   readSiteBase,
 } from './config.mjs';
 import { summaries } from './overlay.mjs';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 const METHOD_ORDER = new Map(METHODS.map((method, index) => [method, index]));
@@ -31,10 +39,12 @@ const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^(#{2,3})\s+(.*)$/;
 const MARKER = /^`(GET|POST|PUT|DELETE|PATCH) (\/[^`]*)`$/;
 const GENERIC_MARKER = /^`(GET|POST|PUT|DELETE|PATCH) \//;
-const LABEL = /^\*\*(Body|Response|Errors?|Seafile|Nanofile)\b/;
+// A structural label at the start of a line: `**Response \`200\`**`,
+// `**Body** (JSON)`, `**Seafile** — same route.` The generator drops a bare
+// label (its content is a code block shown in the Responses section) and keeps
+// a labelled sentence as prose.
+const LABEL = /^\*\*(Response|Body|Errors?|Seafile|Nanofile)(?:\s*`[^`]*`)?\*\*/;
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
-
-const MAX_DESCRIPTION = 600;
 
 /** Strip the catch-all spelling and the trailing slash used for identity. */
 export function normalizePath(path) {
@@ -107,7 +117,7 @@ function parseMarker(line) {
   return { method: match[1], path: specPath(rawPath), query: parseQuery(query) };
 }
 
-/** Collapse inline markdown into one line of plain-ish text for an OpenAPI description. */
+/** Collapse inline markdown into one line of plain-ish text for a summary. */
 function cleanInline(text) {
   return text
     .replace(/\[([^\]]+)\]\(\/[^/][^)]*\)/g, '$1')
@@ -116,140 +126,63 @@ function cleanInline(text) {
     .trim();
 }
 
-function clamp(text) {
-  if (text.length <= MAX_DESCRIPTION) return text;
-  const cut = text.slice(0, MAX_DESCRIPTION);
-  const lastSpace = cut.lastIndexOf(' ');
-  return `${cut.slice(0, lastSpace > MAX_DESCRIPTION / 3 ? lastSpace : MAX_DESCRIPTION)}…`;
-}
-
-/** The first paragraph after `start`, stopping at headings, markers, tables and quotes. */
-function collectParagraph(body, start) {
-  let index = start;
-  while (index < body.length && body[index].trim() === '') index += 1;
-  const lines = [];
-  let fenced = false;
-  for (; index < body.length; index += 1) {
-    const line = body[index];
-    const trimmed = line.trim();
-    if (FENCE.test(line)) break;
-    if (trimmed === '') break;
-    if (HEADING.test(line)) break;
-    if (GENERIC_MARKER.test(trimmed)) break;
-    if (trimmed.startsWith('|') || trimmed.startsWith('>')) break;
-    if (/^[-*]\s/.test(trimmed)) break;
-    if (/^\*\*Response/.test(trimmed)) break;
-    lines.push(trimmed);
-  }
-  return lines.join(' ');
-}
-
-/** The paragraph immediately before `index`; used when a marker has no text after it. */
-function paragraphBefore(body, index) {
-  let cursor = index - 1;
-  while (cursor >= 0 && body[cursor].trim() === '') cursor -= 1;
-  if (cursor < 0) return '';
-  const lines = [];
-  for (; cursor >= 0; cursor -= 1) {
-    const line = body[cursor];
-    const trimmed = line.trim();
-    if (trimmed === '') break;
-    if (FENCE.test(line) || HEADING.test(line) || GENERIC_MARKER.test(trimmed)) break;
-    if (trimmed.startsWith('|') || trimmed.startsWith('>')) break;
-    lines.unshift(trimmed);
-  }
-  return lines.join(' ');
-}
-
 /**
- * The first prose paragraph anywhere in the section, skipping labels
- * (`**Body**`, `**Response**`, …), code blocks, tables and endpoint markers.
- * Sections that open with a response block still get a usable description from
- * the paragraph after it.
+ * The prose of one source section, with the endpoint marker, the structural
+ * labels of example blocks and the examples themselves removed. What survives
+ * is what a reader needs on the operation page: the explanation, tables of
+ * fields and query values, and the Seafile note.
  */
-function firstProseParagraph(body) {
-  let index = 0;
-  let fenced = false;
-  while (index < body.length) {
-    const line = body[index];
-    const trimmed = line.trim();
+function describeSection(body) {
+  const out = [];
+  let fence = null;
+  let pending = '';
+  for (const line of body) {
+    if (fence) {
+      if (FENCE.test(line)) {
+        if (!fence.drop) out.push(line);
+        fence = null;
+      } else if (!fence.drop) {
+        out.push(line);
+      }
+      continue;
+    }
     if (FENCE.test(line)) {
-      fenced = !fenced;
-      index += 1;
+      // A code block right after a `**Response` label is the example the
+      // Responses section already renders; any other block is part of the
+      // explanation (a request body example) and stays.
+      fence = { drop: pending === 'Response' };
+      if (!fence.drop) out.push(line);
+      pending = '';
       continue;
     }
-    if (fenced) {
-      index += 1;
+    const trimmed = line.trim();
+    if (GENERIC_MARKER.test(trimmed)) {
+      pending = '';
       continue;
     }
-    if (
-      trimmed === '' ||
-      HEADING.test(line) ||
-      GENERIC_MARKER.test(trimmed) ||
-      trimmed.startsWith('|') ||
-      trimmed.startsWith('>') ||
-      LABEL.test(trimmed)
-    ) {
-      index += 1;
+    const label = LABEL.exec(trimmed);
+    if (label) {
+      const rest = trimmed
+        .slice(label[0].length)
+        .replace(/^\s*[—–-]\s*/, '')
+        .trim();
+      if (rest) out.push(line);
+      pending = rest ? '' : label[1];
       continue;
     }
-    const paragraph = collectParagraph(body, index);
-    if (paragraph && !LABEL.test(paragraph)) return paragraph;
-    index += 1;
+    if (trimmed) pending = '';
+    out.push(line);
   }
-  return '';
+  return out
+    .join('\n')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
-const BODY_MENTIONS = [
-  { type: 'multipart/form-data', pattern: /multipart\/form-data|multipart body/i },
-  {
-    type: 'application/x-www-form-urlencoded',
-    pattern: /URL[- ]?encoded|urlencoded|x-www-form-urlencoded|form body|form-encoded|\ba form\b/i,
-  },
-  { type: 'application/json', pattern: /\bJSON\b|\bjson\b/ },
-];
-
-/**
- * The body's primary content type, decided by the earliest mention in the
- * section: a section that says "JSON, URL-encoded forms or multipart, chosen by
- * Content-Type" is JSON-first, while one that opens with "multipart/form-data
- * with a file field" is a multipart upload. The playground sends the primary
- * type; the prose lists the alternatives.
- */
-function requestContentTypes(method, sectionText) {
-  if (!BODY_METHODS.has(method)) return [];
-  let best = null;
-  for (const mention of BODY_MENTIONS) {
-    const match = mention.pattern.exec(sectionText);
-    if (!match) continue;
-    if (best === null || match.index < best.index) best = { type: mention.type, index: match.index };
-  }
-  return [best ? best.type : 'application/json'];
-}
-
-/** The first `**Response \`NNN\`**` line after the marker. */
-function successStatus(body, markerIndex) {
-  for (let index = markerIndex + 1; index < body.length; index += 1) {
-    const line = body[index];
-    if (GENERIC_MARKER.test(line.trim())) break;
-    const match = /\*\*Response `(\d{3})`\*\*/.exec(line);
-    if (match) return match[1];
-  }
-  return '200';
-}
-
-/** A marker's `<...>` hint is a type, not an enumeration, unless it lists choices. */
+/** A standalone `<...>` hint is a type, not an enumeration, unless it lists choices. */
 function querySchema(values) {
   return values.length > 1 ? { type: 'string', enum: values } : { type: 'string' };
-}
-
-/** Remove structural labels from a paragraph, leaving the prose behind them. */
-function unwrapLabels(text) {
-  if (!text) return '';
-  const withoutLabel = text
-    .replace(/^\*\*(Body|Response|Errors?|Seafile|Nanofile)(\s*`[^`]*`)?\*\*\s*(\([^)]*\))?\s*[—–-]?\s*/i, '')
-    .trim();
-  return withoutLabel.replace(/^`[^`]*`\.\s*/, '').trim();
 }
 
 /** The first `json` block after a `**Response` line, when it parses as JSON. */
@@ -287,6 +220,44 @@ function responseExample(body, markerIndex) {
   return undefined;
 }
 
+/** The first `**Response \`NNN\`**` line after the marker. */
+function successStatus(body, markerIndex) {
+  for (let index = markerIndex + 1; index < body.length; index += 1) {
+    const line = body[index];
+    if (GENERIC_MARKER.test(line.trim())) break;
+    const match = /\*\*Response `(\d{3})`\*\*/.exec(line);
+    if (match) return match[1];
+  }
+  return '200';
+}
+
+const BODY_MENTIONS = [
+  { type: 'multipart/form-data', pattern: /multipart\/form-data|multipart body/i },
+  {
+    type: 'application/x-www-form-urlencoded',
+    pattern: /URL[- ]?encoded|urlencoded|x-www-form-urlencoded|form body|form-encoded|\ba form\b/i,
+  },
+  { type: 'application/json', pattern: /\bJSON\b|\bjson\b/ },
+];
+
+/**
+ * The body's primary content type, decided by the earliest mention in the
+ * section: a section that says "JSON, URL-encoded forms or multipart, chosen by
+ * Content-Type" is JSON-first, while one that opens with "multipart/form-data
+ * with a file field" is a multipart upload. The playground sends the primary
+ * type; the prose lists the alternatives.
+ */
+function requestContentTypes(method, sectionText) {
+  if (!BODY_METHODS.has(method)) return [];
+  let best = null;
+  for (const mention of BODY_MENTIONS) {
+    const match = mention.pattern.exec(sectionText);
+    if (!match) continue;
+    if (best === null || match.index < best.index) best = { type: mention.type, index: match.index };
+  }
+  return [best ? best.type : 'application/json'];
+}
+
 function sectionsOf(text) {
   const sections = [];
   let current = { title: '', anchor: '', body: [] };
@@ -317,13 +288,7 @@ function sectionsOf(text) {
   return sections;
 }
 
-function looksLikeFragment(text) {
-  // Sentence fragments start mid-word or after a label: lowercase, a closing
-  // bracket, a code span, or punctuation left behind by the previous block.
-  return !text || /^[a-z()[\]{}`*_>]/.test(text) || /^[-\u2013\u2014]/.test(text);
-}
-
-function operationsInPage(text) {
+function operationsInPage(text, pageKey) {
   const operations = [];
   for (const section of sectionsOf(text)) {
     if (!section.title) continue;
@@ -342,19 +307,15 @@ function operationsInPage(text) {
 
     const title = cleanInline(section.title);
     const sectionText = section.body.join('\n');
-    const sectionProse = cleanInline(unwrapLabels(firstProseParagraph(section.body)));
+    const description = describeSection(section.body);
     for (const marker of markers) {
-      const after = cleanInline(unwrapLabels(collectParagraph(section.body, marker.index + 1)));
-      const before = after ? '' : cleanInline(unwrapLabels(paragraphBefore(section.body, marker.index)));
-      const description =
-        [after, before, sectionProse].find((candidate) => !looksLikeFragment(candidate)) ?? '';
       operations.push({
         method: marker.method,
         path: marker.path,
         query: marker.query,
         title,
         anchor: section.anchor,
-        description: clamp(description),
+        description,
         contentTypes: requestContentTypes(marker.method, sectionText),
         successStatus: successStatus(section.body, marker.index),
         example: responseExample(section.body, marker.index),
@@ -367,7 +328,7 @@ function operationsInPage(text) {
 }
 
 /**
- * Parse every reference page under `pagesDir` into operations, one per
+ * Parse every source page under `pagesDir` into operations, one per
  * `(method, normalized path)` pair. Duplicate spellings (the trailing-slash
  * variants of `/api/v2.1/search-file/`) keep the first occurrence.
  */
@@ -376,9 +337,9 @@ export function readOperations(pagesDir) {
   for (const file of readdirSync(pagesDir).sort()) {
     if (!file.endsWith('.md')) continue;
     const pageKey = file.slice(0, -3);
-    if (!PAGE_TAGS[pageKey]) continue;
+    if (!TAGS[pageKey]) continue;
     const text = readFileSync(join(pagesDir, file), 'utf8');
-    for (const operation of operationsInPage(text)) {
+    for (const operation of operationsInPage(text, pageKey)) {
       const key = shapeKey(operation.method, operation.path);
       if (operations.has(key)) continue;
       operations.set(key, { ...operation, pageKey });
@@ -431,7 +392,7 @@ function queryParameters(query, labels) {
     name: param.name,
     in: 'query',
     required: false,
-    description: labels.queryParameter,
+    description: param.values.length > 1 ? labels.oneOf(param.values) : labels.queryParameter,
     schema: querySchema(param.values),
   }));
 }
@@ -489,24 +450,116 @@ function buildResponses(operation, labels, binary) {
   return responses;
 }
 
-function referenceLink(operation, locale, siteBase) {
+/**
+ * Rewrites a link written in a source page into the URL the published site
+ * serves. Prose moved out of the reference pages must not keep pointing at
+ * pages that no longer exist: an operation anchor becomes the operation page, a
+ * surviving page keeps its own URL, and a removed topic falls back to the
+ * interactive reference. An anchor nothing answers is an authoring error, so it
+ * fails the build instead of shipping a dead link.
+ */
+function createLinkRewriter(locale, operationIds) {
+  const siteBase = readSiteBase();
   const localePrefix = locale === 'zh' ? 'zh/' : '';
-  const anchor = operation.anchor ? `#${operation.anchor}` : '';
-  return `${siteBase}${localePrefix}reference/api/${operation.pageKey}${anchor}`;
+  const pagesDir = join(repoRoot, 'docs', locale === 'zh' ? 'zh' : '', 'reference', 'api');
+  const anchorCache = new Map();
+
+  function anchorSet(page) {
+    if (anchorCache.has(page)) return anchorCache.get(page);
+    const file = join(pagesDir, page === '' ? 'index.md' : `${page}.md`);
+    const anchors = existsSync(file)
+      ? parseAnchors(splitFrontmatter(readFileSync(file, 'utf8')).body)
+      : null;
+    anchorCache.set(page, anchors);
+    return anchors;
+  }
+
+  function pageUrl(page) {
+    return `${siteBase}${localePrefix}reference/api/${page}`;
+  }
+
+  function operationUrl(operationId) {
+    return `${siteBase}${localePrefix}reference/api/operations/${operationId}`;
+  }
+
+  /** Resolve one `/reference/api[/<page>][#anchor]` target. */
+  function resolveReference(page, anchor, from) {
+    const where = from ? `linked from ${from}.md` : 'generated';
+    if (anchor) {
+      if (operationIds.has(anchor)) return operationUrl(anchor);
+      const alias = ANCHOR_ALIASES[anchor];
+      if (alias) {
+        if (alias.operation) return operationUrl(alias.operation);
+        const anchors = anchorSet(alias.page);
+        if (anchors?.has(anchor)) return `${pageUrl(alias.page)}#${anchor}`;
+        throw new Error(`openapi: anchor "${anchor}" (${where}) is aliased to a page that lost it`);
+      }
+      if (PUBLISHED_PAGES.has(page)) {
+        const anchors = anchorSet(page);
+        if (anchors?.has(anchor)) return `${pageUrl(page)}#${anchor}`;
+        throw new Error(
+          `openapi: /reference/api/${page}#${anchor} (${where}) names no anchor on the published page`,
+        );
+      }
+      throw new Error(
+        `openapi: /reference/api/${page}#${anchor} (${where}) points at a removed page; ` +
+          'add an ANCHOR_ALIASES entry or fix the source',
+      );
+    }
+    if (PUBLISHED_PAGES.has(page)) return pageUrl(page);
+    const alias = PAGE_ALIASES[page];
+    if (alias) return pageUrl(alias);
+    // A bare link to a removed topic: the interactive reference covers it.
+    return pageUrl('interactive');
+  }
+
+  function rewriteTarget(raw, from) {
+    const target = raw.trim();
+    if (!target) return raw;
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) return raw;
+    if (target.startsWith('#')) {
+      return resolveReference(from, decodeURIComponent(target.slice(1)), from);
+    }
+    if (!target.startsWith('/')) return raw;
+    const hashAt = target.indexOf('#');
+    const pathPart = hashAt === -1 ? target : target.slice(0, hashAt);
+    const hash = hashAt === -1 ? '' : decodeURIComponent(target.slice(hashAt + 1));
+
+    let path = pathPart;
+    if (path.startsWith('/zh/')) path = path.slice(4);
+    else path = path.replace(/^\//, '');
+
+    if (path === 'reference/api' || path === 'reference/api/') {
+      return resolveReference('', hash, from);
+    }
+    const reference = /^reference\/api\/([a-z0-9-]+)\/?$/.exec(path);
+    if (reference) return resolveReference(reference[1], hash, from);
+    if (path.startsWith('reference/api/')) {
+      throw new Error(
+        `openapi: unsupported reference link /${path}${hash ? `#${hash}` : ''}` +
+          `${from ? ` (linked from ${from}.md)` : ''}`,
+      );
+    }
+    // Every other site-internal link keeps its locale and gains the site base.
+    return `${siteBase}${localePrefix}${path}${hash ? `#${hash}` : ''}`;
+  }
+
+  return function rewriteLinks(text, from) {
+    return text.replace(/\]\(([^)\s]+)\)/g, (_match, target) => `](${rewriteTarget(target, from)})`);
+  };
 }
 
-function buildOperation(operation, locale, siteBase) {
+function buildOperation(operation, locale, rewriteLinks) {
   const labels = L10N[locale];
   const access = accessOf(operation.method, operation.path);
   const binary = isBinary(operation.method, operation.path);
   const requestBody = buildRequestBody(operation, labels);
   const multipart = operation.contentTypes.includes('multipart/form-data');
-  const description = operation.description || labels.seeReference;
   const result = {
     summary: summaryOf(operation, locale),
-    description: `${description}\n\n[${labels.fullReference}](${referenceLink(operation, locale, siteBase)})`,
+    description: rewriteLinks(operation.description, operation.pageKey),
     operationId: operationIdOf(operation),
-    tags: [PAGE_TAGS[operation.pageKey][locale].name],
+    tags: [TAGS[operation.pageKey][locale].name],
     parameters: [
       ...pathParameters(operation.path, labels),
       ...queryParameters(operation.query, labels),
@@ -544,7 +597,8 @@ function securitySchemes(locale) {
 
 /** Assemble the OpenAPI 3.1 document for one locale. */
 export function buildSpec(operations, locale, version) {
-  const siteBase = readSiteBase();
+  const operationIds = new Set(operations.map(operationIdOf));
+  const rewriteLinks = createLinkRewriter(locale, operationIds);
   const paths = {};
   const sorted = [...operations].sort(
     (a, b) =>
@@ -556,9 +610,13 @@ export function buildSpec(operations, locale, version) {
     paths[operation.path][operation.method.toLowerCase()] = buildOperation(
       operation,
       locale,
-      siteBase,
+      rewriteLinks,
     );
   }
+  const tags = Object.entries(TAGS).map(([pageKey, entry]) => ({
+    ...entry[locale],
+    description: rewriteLinks(entry[locale].description, pageKey),
+  }));
   return {
     openapi: '3.1.0',
     info: {
@@ -567,7 +625,7 @@ export function buildSpec(operations, locale, version) {
       description: INFO[locale].description,
     },
     servers: SERVERS[locale],
-    tags: Object.values(PAGE_TAGS).map((tag) => tag[locale]),
+    tags,
     components: { securitySchemes: securitySchemes(locale) },
     paths,
   };

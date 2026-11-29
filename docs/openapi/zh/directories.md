@@ -1,11 +1,5 @@
 # 目录
 
-列目录，以及创建、重命名、移动、删除或把目录提升为资料库。文件内容见 [文件与批量操作](/zh/reference/api/files)，传输见 [上传与下载](/zh/reference/api/transfers)。
-
-目录列表是 Seafile 客户端最敏感的地方：旧版响应带 `oid` 与 `dir_perm` 头，每个条目带调用者的 `permission`。原因见 [Seafile 兼容性](/zh/dev/protocol#列表响应)。
-
-源码：`server/src/handler/dir.rs`、`server/src/service/fs/dir.rs`；测试：`server/tests/client_compat_test.rs`、`server/tests/api_v21_test.rs`。
-
 ## 列出目录内容 {#get-api2-repos-repo-id-dir}
 
 `GET /api2/repos/{repo_id}/dir/?p=<path>&t=<f|d>&recursive=<0|1>`
@@ -17,7 +11,7 @@
 | `p` | 目录路径，默认 `/`。 |
 | `t` | `f` 只看文件，`d` 只看目录。其他值返回 `400`。 |
 | `recursive` | `1` 按层遍历整棵子树（广度优先）；`_Internal` 被隐藏。 |
-| `reloaddir` | 本接口忽略；见下面的写操作。 |
+| `reloaddir` | 本接口忽略；写操作在同一路由上。 |
 
 **响应 `200`** —— 目录项的裸 JSON 数组：
 

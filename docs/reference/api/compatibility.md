@@ -30,13 +30,13 @@ A `Same` row is a route contract, not a byte-for-byte promise: check the linked 
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Obtain account token](https://seafile-api.readme.io/reference/post_api2-auth-token)<br>`POST /api2/auth-token/` | Same | [our endpoint](/reference/api/authentication#post-api2-auth-token) |  |
+| [Obtain account token](https://seafile-api.readme.io/reference/post_api2-auth-token)<br>`POST /api2/auth-token/` | Same | [our endpoint](/reference/api/operations/post-api2-auth-token) |  |
 
 ### Repo-Token
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | Differs | [our endpoint](/reference/api/libraries#get-api2-repo-tokens) | The legacy `/api2/repo-tokens/` mints repository sync tokens; there is no HTTP repo-token API. Use `/api/keys/` for scoped access. |
+| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | Differs | [our endpoint](/reference/api/operations/get-api2-repo-tokens) | The legacy `/api2/repo-tokens/` mints repository sync tokens; there is no HTTP repo-token API. Use `/api/keys/` for scoped access. |
 
 ## Via Repo-Token
 
@@ -46,9 +46,9 @@ The `/api/v2.1/via-repo-token/` surface is a mirror of the normal API for Repo-T
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List repo api tokens](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-api-tokens)<br>`GET /api/v2.1/repos/{repo_id}/repo-api-tokens/` | Differs | [our endpoint](/reference/api/api-keys#get-api2-api-keys) | Not implemented as a route. API keys are the equivalent scoped credential. |
-| [Update repo api token](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`PUT /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | Differs | [our endpoint](/reference/api/api-keys#put-api2-api-keys-id) | Not implemented. An API key can be renamed/re-scoped through `/api/keys/{id}/`. |
-| [Delete repo api token](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | Differs | [our endpoint](/reference/api/api-keys#delete-api2-api-keys-id) | Not implemented. Revoke the equivalent API key instead. |
+| [List repo api tokens](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-api-tokens)<br>`GET /api/v2.1/repos/{repo_id}/repo-api-tokens/` | Differs | [our endpoint](/reference/api/operations/get-api-keys) | Not implemented as a route. API keys are the equivalent scoped credential. |
+| [Update repo api token](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`PUT /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | Differs | [our endpoint](/reference/api/operations/put-api-keys-id) | Not implemented. An API key can be renamed/re-scoped through `/api/keys/{id}/`. |
+| [Delete repo api token](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-api-tokens-app-name)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-api-tokens/{app_name}/` | Differs | [our endpoint](/reference/api/operations/delete-api-keys-id) | Not implemented. Revoke the equivalent API key instead. |
 
 ### Dir / Files
 
@@ -118,21 +118,21 @@ The `/api/v2.1/via-repo-token/` surface is a mirror of the normal API for Repo-T
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get account info](https://seafile-api.readme.io/reference/get_api2-account-info)<br>`GET /api2/account/info/` | Differs | [our endpoint](/reference/api/accounts#get-api2-account-info) | Response omits seahub's `login_id`, `is_staff`, `email_notification_interval`, `institution` and `department`. |
-| [Get client token](https://seafile-api.readme.io/reference/post_api2-client-login)<br>`POST /api2/client-login/` | Same | [our endpoint](/reference/api/authentication#post-api2-client-login) |  |
+| [Get account info](https://seafile-api.readme.io/reference/get_api2-account-info)<br>`GET /api2/account/info/` | Differs | [our endpoint](/reference/api/operations/get-api2-account-info) | Response omits seahub's `login_id`, `is_staff`, `email_notification_interval`, `institution` and `department`. |
+| [Get client token](https://seafile-api.readme.io/reference/post_api2-client-login)<br>`POST /api2/client-login/` | Same | [our endpoint](/reference/api/operations/post-api2-client-login) |  |
 
 ### Activities
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get file activities](https://seafile-api.readme.io/reference/get_api-v2-1-activities)<br>`GET /api/v2.1/activities/` | Same | [our endpoint](/reference/api/sharing#get-api-v2-1-activities) |  |
+| [Get file activities](https://seafile-api.readme.io/reference/get_api-v2-1-activities)<br>`GET /api/v2.1/activities/` | Same | [our endpoint](/reference/api/operations/get-api-v2-1-activities) |  |
 
 ### Avatars
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Upload/Update user avatar](https://seafile-api.readme.io/reference/post_api-v2-1-user-avatar)<br>`POST /api/v2.1/user-avatar/` | Same | [our endpoint](/reference/api/accounts#post-api-v2-1-user-avatar) |  |
-| [Get user avatar](https://seafile-api.readme.io/reference/get_api2-avatars-user-user-resized-size)<br>`GET /api2/avatars/user/{user}/resized/{size}/` | Same | [our endpoint](/reference/api/accounts#get-api2-avatars-user-email-resized-size) |  |
+| [Upload/Update user avatar](https://seafile-api.readme.io/reference/post_api-v2-1-user-avatar)<br>`POST /api/v2.1/user-avatar/` | Same | [our endpoint](/reference/api/operations/post-api-v2-1-user-avatar) |  |
+| [Get user avatar](https://seafile-api.readme.io/reference/get_api2-avatars-user-user-resized-size)<br>`GET /api2/avatars/user/{user}/resized/{size}/` | Same | [our endpoint](/reference/api/operations/get-api2-avatars-user-email-resized-size) |  |
 
 ### Department libraries
 
@@ -156,19 +156,19 @@ No groups or group-owned libraries.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List devices](https://seafile-api.readme.io/reference/get_api2-devices)<br>`GET /api2/devices/` | Same | [our endpoint](/reference/api/api-keys#get-api2-devices) |  |
-| [Unlink device](https://seafile-api.readme.io/reference/delete_api2-devices)<br>`DELETE /api2/devices/` | Differs | [our endpoint](/reference/api/api-keys#delete-api2-devices) | Parses a URL-encoded form (not JSON) and ignores `remote_wipe`; also accepts `kind`+`id` addressing. |
+| [List devices](https://seafile-api.readme.io/reference/get_api2-devices)<br>`GET /api2/devices/` | Same | [our endpoint](/reference/api/operations/get-api2-devices) |  |
+| [Unlink device](https://seafile-api.readme.io/reference/delete_api2-devices)<br>`DELETE /api2/devices/` | Differs | [our endpoint](/reference/api/operations/delete-api2-devices) | Parses a URL-encoded form (not JSON) and ignores `remote_wipe`; also accepts `kind`+`id` addressing. |
 
 ### Directories
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List items in directory](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir)<br>`GET /api2/repos/{repo_id}/dir/` | Differs | [our endpoint](/reference/api/directories#get-api2-repos-repo-id-dir) | No `?oid=` revalidation; `_Internal` is hidden; entries use display order and every entry carries `modifier_email`. |
-| [Create new or rename directory](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir)<br>`POST /api2/repos/{repo_id}/dir/` | Same | [our endpoint](/reference/api/directories#post-api2-repos-repo-id-dir) |  |
-| [Delete directory](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir)<br>`DELETE /api2/repos/{repo_id}/dir/` | Same | [our endpoint](/reference/api/directories#delete-api2-repos-repo-id-dir) |  |
-| [Get directory detail](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-dir-detail)<br>`GET /api/v2.1/repos/{repo_id}/dir/detail/` | Differs | [our endpoint](/reference/api/directories#get-api-v2-1-repos-repo-id-dir-detail) | `mtime` is a JSON number; seahub returns an ISO 8601 string. |
+| [List items in directory](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir)<br>`GET /api2/repos/{repo_id}/dir/` | Differs | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-dir) | No `?oid=` revalidation; `_Internal` is hidden; entries use display order and every entry carries `modifier_email`. |
+| [Create new or rename directory](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir)<br>`POST /api2/repos/{repo_id}/dir/` | Same | [our endpoint](/reference/api/operations/post-api2-repos-repo-id-dir) |  |
+| [Delete directory](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir)<br>`DELETE /api2/repos/{repo_id}/dir/` | Same | [our endpoint](/reference/api/operations/delete-api2-repos-repo-id-dir) |  |
+| [Get directory detail](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-dir-detail)<br>`GET /api/v2.1/repos/{repo_id}/dir/detail/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-dir-detail) | `mtime` is a JSON number; seahub returns an ISO 8601 string. |
 | [Revert directory to a history status](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-revert)<br>`PUT /api2/repos/{repo_id}/dir/revert/` | Missing | — | Use the trash or a file revision restore instead. |
-| [Get task directory token](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-zip-task)<br>`GET /api/v2.1/repos/{repo_id}/zip-task/` | Differs | [our endpoint](/reference/api/transfers#post-api-v2-1-repos-repo-id-zip-task) | Nanofile mints the archive token with `POST` (the web interface's shape). |
+| [Get task directory token](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-zip-task)<br>`GET /api/v2.1/repos/{repo_id}/zip-task/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-repo-id-zip-task) | Nanofile mints the archive token with `POST` (the web interface's shape). |
 | [Query task progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-zip-progress)<br>`GET /api/v2.1/query-zip-progress/` | Missing | — | `zip-task` is synchronous; poll the task list in the web interface instead. |
 | [Move directory with items merged](https://seafile-api.readme.io/reference/post_api-v2-1-move-folder-merge)<br>`POST /api/v2.1/move-folder-merge/` | Missing | — | Use `fileops/move/`; a directory is moved as a whole, without merging. |
 
@@ -189,58 +189,58 @@ Nanofile has no comments.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get file history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-history)<br>`GET /api/v2.1/repos/{repo_id}/file/history/` | Differs | [our endpoint](/reference/api/history#get-api-v2-1-repos-repo-id-file-history) | Envelope is `{data, page, page_next}`; `next_start_commit` is absent and only one page is returned. |
-| [Download file from a revision](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-revision)<br>`GET /api2/repos/{repo_id}/file/revision/` | Same | [our endpoint](/reference/api/history#get-api2-repos-repo-id-file-revision) |  |
+| [Get file history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-history)<br>`GET /api/v2.1/repos/{repo_id}/file/history/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-file-history) | Envelope is `{data, page, page_next}`; `next_start_commit` is absent and only one page is returned. |
+| [Download file from a revision](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-revision)<br>`GET /api2/repos/{repo_id}/file/revision/` | Same | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-file-revision) |  |
 
 ### Files
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Create/Rename/Move/Copy/Revert a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file)<br>`POST /api/v2.1/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-repo-id-file) | The v2.1 route handles `create` and `rename`; the legacy `/api2/repos/{repo_id}/file/` form handles `create`/upload, `rename`, `move` and `revert`, and a copy uses `fileops` |
-| [Lock/Unlock file](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-file)<br>`PUT /api/v2.1/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/files#put-api2-repos-repo-id-file) | Lock/unlock lives on the legacy `/api2/repos/{repo_id}/file/` PUT with `operation=lock\|unlock`. |
-| [Delete file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file)<br>`DELETE /api/v2.1/repos/{repo_id}/file/` | Same | [our endpoint](/reference/api/files#delete-api-v2-1-repos-repo-id-file) |  |
-| [Download file](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file)<br>`GET /api2/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/files#get-api2-repos-repo-id-file) | `p` is required and `reuse` accepts only `0`/`1`; `op=sharelink` is not implemented (use `/api/v2.1/share-links/`). |
-| [Get file detail](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-detail)<br>`GET /api2/repos/{repo_id}/file/detail/` | Same | [our endpoint](/reference/api/files#get-api2-repos-repo-id-file-detail) |  |
-| [Get smart link for a file](https://seafile-api.readme.io/reference/get_api-v2-1-smart-link)<br>`GET /api/v2.1/smart-link/` | Differs | [our endpoint](/reference/api/sharing#get-api-v2-1-smart-link) | Returns `{url}` pointing at the file endpoint; the official `smart_link`/`smart_link_token`/`name` shape is not produced. |
+| [Create/Rename/Move/Copy/Revert a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file)<br>`POST /api/v2.1/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-repo-id-file) | The v2.1 route handles `create` and `rename`; the legacy `/api2/repos/{repo_id}/file/` form handles `create`/upload, `rename`, `move` and `revert`, and a copy uses `fileops` |
+| [Lock/Unlock file](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-file)<br>`PUT /api/v2.1/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/operations/put-api2-repos-repo-id-file) | Lock/unlock lives on the legacy `/api2/repos/{repo_id}/file/` PUT with `operation=lock\|unlock`. |
+| [Delete file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file)<br>`DELETE /api/v2.1/repos/{repo_id}/file/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-repos-repo-id-file) |  |
+| [Download file](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file)<br>`GET /api2/repos/{repo_id}/file/` | Differs | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-file) | `p` is required and `reuse` accepts only `0`/`1`; `op=sharelink` is not implemented (use `/api/v2.1/share-links/`). |
+| [Get file detail](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-file-detail)<br>`GET /api2/repos/{repo_id}/file/detail/` | Same | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-file-detail) |  |
+| [Get smart link for a file](https://seafile-api.readme.io/reference/get_api-v2-1-smart-link)<br>`GET /api/v2.1/smart-link/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-smart-link) | Returns `{url}` pointing at the file endpoint; the official `smart_link`/`smart_link_token`/`name` shape is not produced. |
 
 ### File search
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | Differs | [our endpoint](/reference/api/metadata#get-api2-search) | Pro-only filters are ignored and the endpoint works without a full-text index (filename matches only). |
-| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-search-file) | Results are capped at 200 hits; upstream walks the whole tree. |
+| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | Differs | [our endpoint](/reference/api/operations/get-api2-search) | Pro-only filters are ignored and the endpoint works without a full-text index (filename matches only). |
+| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-search-file) | Results are capped at 200 hits; upstream walks the whole tree. |
 
 ### File tags
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List all tags of a library](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-tags)<br>`GET /api/v2.1/repos/{repo_id}/repo-tags/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags) | Tags are served under the metadata API. |
-| [Add a tag to a library](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-tags)<br>`POST /api/v2.1/repos/{repo_id}/repo-tags/` | Differs | [our endpoint](/reference/api/metadata#post-api-v2-1-repos-repo-id-metadata-tags) | Send `tags_data` to the metadata tags endpoint. |
-| [Update a tag of a library](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`PUT /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags) | The id travels inside `tags_data`. |
-| [Delete a tag of a library](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags) | The id travels inside `tag_ids`. |
-| [List all tags of a file](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-tags)<br>`GET /api/v2.1/repos/{repo_id}/file-tags/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-record) | A file's tags are in the record's `_tags`. |
-| [Add a tag for a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file-tags)<br>`POST /api/v2.1/repos/{repo_id}/file-tags/` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | Set the whole tag list through the metadata endpoint. |
-| [Delete a tag from a file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file-tags-file-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/file-tags/{file_tag_id}/` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | Set the remaining tag list through the metadata endpoint. |
-| [List tagged files by tag id](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-tagged-files-repo-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/tagged-files/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) | Served under the metadata API. |
+| [List all tags of a library](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-repo-tags)<br>`GET /api/v2.1/repos/{repo_id}/repo-tags/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags) | Tags are served under the metadata API. |
+| [Add a tag to a library](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-tags)<br>`POST /api/v2.1/repos/{repo_id}/repo-tags/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-repo-id-metadata-tags) | Send `tags_data` to the metadata tags endpoint. |
+| [Update a tag of a library](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`PUT /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags) | The id travels inside `tags_data`. |
+| [Delete a tag of a library](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-repo-tags-repo-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/repo-tags/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags) | The id travels inside `tag_ids`. |
+| [List all tags of a file](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-file-tags)<br>`GET /api/v2.1/repos/{repo_id}/file-tags/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-record) | A file's tags are in the record's `_tags`. |
+| [Add a tag for a file](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-file-tags)<br>`POST /api/v2.1/repos/{repo_id}/file-tags/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | Set the whole tag list through the metadata endpoint. |
+| [Delete a tag from a file](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-file-tags-file-tag-id)<br>`DELETE /api/v2.1/repos/{repo_id}/file-tags/{file_tag_id}/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | Set the remaining tag list through the metadata endpoint. |
+| [List tagged files by tag id](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-tagged-files-repo-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/tagged-files/{repo_tag_id}/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) | Served under the metadata API. |
 
 ### File upload
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get upload link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-upload-link)<br>`GET /api2/repos/{repo_id}/upload-link/` | Same | [our endpoint](/reference/api/libraries#get-api2-repos-repo-id-upload-link) |  |
+| [Get upload link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-upload-link)<br>`GET /api2/repos/{repo_id}/upload-link/` | Same | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-upload-link) |  |
 | [Upload file](https://seafile-api.readme.io/reference/post_seafhttp-upload-api-upload-token-ret-json-1)<br>`POST /seafhttp/upload-api/{upload_token}?ret-json=1` | Differs | [our endpoint](/reference/api/transfers#post-upload-api-token) | Upload links point at `/upload-api/<token>`; the `/seafhttp/` prefix is not used. |
-| [Get update link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-update-link)<br>`GET /api2/repos/{repo_id}/update-link/` | Same | [our endpoint](/reference/api/libraries#get-api2-repos-repo-id-update-link) |  |
+| [Get update link](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-update-link)<br>`GET /api2/repos/{repo_id}/update-link/` | Same | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-update-link) |  |
 | [Update file](https://seafile-api.readme.io/reference/post_seafhttp-update-api-upload-token)<br>`POST /seafhttp/update-api/{upload_token}/` | Differs | [our endpoint](/reference/api/transfers#post-update-api-token) | Update links point at `/update-api/<token>`; the `/seafhttp/` prefix is not used. |
 
 ### Files/Directories batch operation
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Batch copy items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-copy-item)<br>`POST /api/v2.1/repos/sync-batch-copy-item/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-sync-batch-copy-item) | Cross-library operations return `400`. |
-| [Batch move items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-move-item)<br>`POST /api/v2.1/repos/sync-batch-move-item/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-sync-batch-move-item) | Cross-library operations return `400`. |
-| [Batch delete items](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-batch-delete-item)<br>`DELETE /api/v2.1/repos/batch-delete-item/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-batch-delete-item) | Returns `{success}` without `commit_id`. |
-| [Batch copy items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-copy-item)<br>`POST /api/v2.1/repos/async-batch-copy-item/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-async-batch-copy-item) | Cross-library operations return `400`. |
-| [Batch move items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-move-item)<br>`POST /api/v2.1/repos/async-batch-move-item/` | Differs | [our endpoint](/reference/api/files#post-api-v2-1-repos-async-batch-move-item) | Cross-library operations return `400`. |
+| [Batch copy items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-copy-item)<br>`POST /api/v2.1/repos/sync-batch-copy-item/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-sync-batch-copy-item) | Cross-library operations return `400`. |
+| [Batch move items synchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-sync-batch-move-item)<br>`POST /api/v2.1/repos/sync-batch-move-item/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-sync-batch-move-item) | Cross-library operations return `400`. |
+| [Batch delete items](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-batch-delete-item)<br>`DELETE /api/v2.1/repos/batch-delete-item/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-batch-delete-item) | Returns `{success}` without `commit_id`. |
+| [Batch copy items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-copy-item)<br>`POST /api/v2.1/repos/async-batch-copy-item/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-async-batch-copy-item) | Cross-library operations return `400`. |
+| [Batch move items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-move-item)<br>`POST /api/v2.1/repos/async-batch-move-item/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-repos-async-batch-move-item) | Cross-library operations return `400`. |
 | [Query async operation progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-copy-move-progress)<br>`GET /api/v2.1/query-copy-move-progress/` | Differs | — | Progress is `state`/`done_count`/`total`/`cancelable`; `canceled` is absent and `done` is a boolean. |
 | [Cancel async operation](https://seafile-api.readme.io/reference/delete_api-v2-1-copy-move-task)<br>`DELETE /api/v2.1/copy-move-task/` | Missing | — | Tasks cannot be cancelled: progress reports `cancelable: false`. |
 
@@ -250,7 +250,7 @@ Only the empty list stubs; no group management.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List groups](https://seafile-api.readme.io/reference/get_api2-groups)<br>`GET /api2/groups/` | Differs | [our endpoint](/reference/api/sharing#get-api2-groups) | Returns a bare array; the official shape is `{replynum, groups}`. Always empty (no groups). |
+| [List groups](https://seafile-api.readme.io/reference/get_api2-groups)<br>`GET /api2/groups/` | Differs | [our endpoint](/reference/api/operations/get-api2-groups) | Returns a bare array; the official shape is `{replynum, groups}`. Always empty (no groups). |
 | [Add a group](https://seafile-api.readme.io/reference/post_api-v2-1-groups)<br>`POST /api/v2.1/groups/` | Missing | — |  |
 | [Get info of a group](https://seafile-api.readme.io/reference/get_api-v2-1-groups-group-id)<br>`GET /api/v2.1/groups/{group_id}/` | Missing | — |  |
 | [Rename/Transfer a group](https://seafile-api.readme.io/reference/put_api-v2-1-groups-group-id)<br>`PUT /api/v2.1/groups/{group_id}/` | Missing | — |  |
@@ -279,20 +279,20 @@ Nanofile has no invitations; registration is a web flow or admin-only.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get default library](https://seafile-api.readme.io/reference/get_api2-default-repo)<br>`GET /api2/default-repo/` | Same | [our endpoint](/reference/api/libraries#get-api2-default-repo) |  |
-| [Create default library](https://seafile-api.readme.io/reference/post_api2-default-repo)<br>`POST /api2/default-repo/` | Differs | [our endpoint](/reference/api/libraries#post-api2-default-repo) | Returns only `{repo_id}`; `exists` is not echoed. |
-| [List libraries/Search library by name](https://seafile-api.readme.io/reference/get_api2-repos)<br>`GET /api2/repos/` | Differs | [our endpoint](/reference/api/libraries#get-api2-repos) | No `?name=` search filter, and items lack `repo_size`/`mtime_relative`/relay fields. |
-| [Create (Encrypted) library](https://seafile-api.readme.io/reference/post_api2-repos)<br>`POST /api2/repos/` | Differs | [our endpoint](/reference/api/libraries#post-api2-repos) | Response lacks `repo_size`, `repo_size_formatted`, `mtime_relative` and the relay fields. |
-| [Get library info](https://seafile-api.readme.io/reference/get_api2-repos-repo-id)<br>`GET /api2/repos/{repo_id}/` | Differs | [our endpoint](/reference/api/libraries#get-api2-repos-repo-id) | Response has no `file_count` and no repo-level `modifier_*` fields. |
-| [Rename/Decrypt library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id)<br>`POST /api2/repos/{repo_id}/` | Differs | [our endpoint](/reference/api/libraries#post-api2-repos-repo-id) | Supports `rename`, `update`, `setpassword` and `checkpassword`; decrypt is not implemented. |
-| [Delete library](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id)<br>`DELETE /api2/repos/{repo_id}/` | Same | [our endpoint](/reference/api/libraries#delete-api2-repos-repo-id) |  |
+| [Get default library](https://seafile-api.readme.io/reference/get_api2-default-repo)<br>`GET /api2/default-repo/` | Same | [our endpoint](/reference/api/operations/get-api2-default-repo) |  |
+| [Create default library](https://seafile-api.readme.io/reference/post_api2-default-repo)<br>`POST /api2/default-repo/` | Differs | [our endpoint](/reference/api/operations/post-api2-default-repo) | Returns only `{repo_id}`; `exists` is not echoed. |
+| [List libraries/Search library by name](https://seafile-api.readme.io/reference/get_api2-repos)<br>`GET /api2/repos/` | Differs | [our endpoint](/reference/api/operations/get-api2-repos) | No `?name=` search filter, and items lack `repo_size`/`mtime_relative`/relay fields. |
+| [Create (Encrypted) library](https://seafile-api.readme.io/reference/post_api2-repos)<br>`POST /api2/repos/` | Differs | [our endpoint](/reference/api/operations/post-api2-repos) | Response lacks `repo_size`, `repo_size_formatted`, `mtime_relative` and the relay fields. |
+| [Get library info](https://seafile-api.readme.io/reference/get_api2-repos-repo-id)<br>`GET /api2/repos/{repo_id}/` | Differs | [our endpoint](/reference/api/operations/get-api2-repos-repo-id) | Response has no `file_count` and no repo-level `modifier_*` fields. |
+| [Rename/Decrypt library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id)<br>`POST /api2/repos/{repo_id}/` | Differs | [our endpoint](/reference/api/operations/post-api2-repos-repo-id) | Supports `rename`, `update`, `setpassword` and `checkpassword`; decrypt is not implemented. |
+| [Delete library](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id)<br>`DELETE /api2/repos/{repo_id}/` | Same | [our endpoint](/reference/api/operations/delete-api2-repos-repo-id) |  |
 | [Get library owner](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-owner)<br>`GET /api2/repos/{repo_id}/owner/` | Missing | — | No separate route; `owner`/`owner_name` are in `GET /api2/repos/{repo_id}/` (v2.1: `owner_email`/`owner_name`/`owner_contact_email`). |
 | [Transfer library](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-owner)<br>`PUT /api2/repos/{repo_id}/owner/` | Missing | — | No ownership-transfer API. |
 | [Get library history](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-history)<br>`GET /api/v2.1/repos/{repo_id}/history/` | Missing | — | Only the per-commit changes view exists (`/api2/repo_history_changes/`). |
 | [Get library history limit days](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-history-limit)<br>`GET /api2/repos/{repo_id}/history-limit/` | Missing | — |  |
 | [Set library history limit days](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-history-limit)<br>`PUT /api2/repos/{repo_id}/history-limit/` | Missing | — |  |
-| [Get library trash](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-trash)<br>`GET /api/v2.1/repos/{repo_id}/trash/` | Differs | [our endpoint](/reference/api/history#get-api-v2-1-repos-repo-id-trash) | Cursor shape `{items, has_more}`, not seahub's `{data, more, scan_stat}`. |
-| [Clean library trash](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-trash)<br>`DELETE /api/v2.1/repos/{repo_id}/trash/` | Same | [our endpoint](/reference/api/history#delete-api-v2-1-repos-repo-id-trash) |  |
+| [Get library trash](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-trash)<br>`GET /api/v2.1/repos/{repo_id}/trash/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-trash) | Cursor shape `{items, has_more}`, not seahub's `{data, more, scan_stat}`. |
+| [Clean library trash](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-trash)<br>`DELETE /api/v2.1/repos/{repo_id}/trash/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-repos-repo-id-trash) |  |
 | [Get library commit info](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-commits-commit-id)<br>`GET /api/v2.1/repos/{repo_id}/commits/{commit_id}/` | Missing | — |  |
 
 ### List share
@@ -301,7 +301,7 @@ User shares are administrator-managed; group shares do not exist.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List shared users/groups of a library](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir-shared-items)<br>`GET /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/sharing#get-api2-repos-repo-id-dir-shared-items) | Returns the library's user shares as a bare array; administrator owner only, library root (`p=/`) only, no group shares. |
+| [List shared users/groups of a library](https://seafile-api.readme.io/reference/get_api2-repos-repo-id-dir-shared-items)<br>`GET /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/operations/get-api2-repos-repo-id-dir-shared-items) | Returns the library's user shares as a bare array; administrator owner only, library root (`p=/`) only, no group shares. |
 | [List libraries shared to me](https://seafile-api.readme.io/reference/get_api2-beshared-repos)<br>`GET /api2/beshared-repos/` | Missing | — |  |
 
 ### Share to user/group
@@ -310,10 +310,10 @@ User shares are administrator-managed and apply to a whole library; group sharin
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Share a library to user/group](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/sharing#put-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only; whole-library only. |
-| [Unshare a library from user/group](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir-shared-items)<br>`DELETE /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/sharing#delete-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only; the last member removal reverts to private. |
-| [Update user share permission of a library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir-shared-items)<br>`POST /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/sharing#post-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only. |
-| [Delete a library shared to me (leave the share)](https://seafile-api.readme.io/reference/delete_api2-beshared-repos-repo-id)<br>`DELETE /api2/beshared-repos/{repo_id}/` | Differs | [our endpoint](/reference/api/sharing#delete-api2-beshared-repos-repo-id) | Personal shares only; the owner's own call is rejected. |
+| [Share a library to user/group](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/operations/put-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only; whole-library only. |
+| [Unshare a library from user/group](https://seafile-api.readme.io/reference/delete_api2-repos-repo-id-dir-shared-items)<br>`DELETE /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/operations/delete-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only; the last member removal reverts to private. |
+| [Update user share permission of a library](https://seafile-api.readme.io/reference/post_api2-repos-repo-id-dir-shared-items)<br>`POST /api2/repos/{repo_id}/dir/shared_items/` | Differs | [our endpoint](/reference/api/operations/post-api2-repos-repo-id-dir-shared-items) | User shares only; administrator owner only. |
+| [Delete a library shared to me (leave the share)](https://seafile-api.readme.io/reference/delete_api2-beshared-repos-repo-id)<br>`DELETE /api2/beshared-repos/{repo_id}/` | Differs | [our endpoint](/reference/api/operations/delete-api2-beshared-repos-repo-id) | Personal shares only; the owner's own call is rejected. |
 | [Batch share libraries to user/group](https://seafile-api.readme.io/reference/post_api-v2-1-repos-batch)<br>`POST /api/v2.1/repos/batch/` | Missing | — |  |
 | [Share a folder](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-shared-items-p-path)<br>`PUT /api2/repos/{repo_id}/dir/shared_items/p={path}` | Missing | — |  |
 | [List shared folders](https://seafile-api.readme.io/reference/get_api-v2-1-shared-folders)<br>`GET /api/v2.1/shared-folders/` | Missing | — |  |
@@ -324,19 +324,19 @@ User shares are administrator-managed and apply to a whole library; group sharin
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get server information](https://seafile-api.readme.io/reference/get_api2-server-info)<br>`GET /api2/server-info/` | Same | [our endpoint](/reference/api/accounts#get-api2-server-info) |  |
+| [Get server information](https://seafile-api.readme.io/reference/get_api2-server-info)<br>`GET /api2/server-info/` | Same | [our endpoint](/reference/api/operations/get-api2-server-info) |  |
 
 ### Share links
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List all share links](https://seafile-api.readme.io/reference/get_api-v2-1-share-links)<br>`GET /api/v2.1/share-links/` | Differs | [our endpoint](/reference/api/sharing#get-api-v2-1-share-links) | Items use the legacy fields (`created_at`, `expire_at`, `s_type`); `repo_name`/`username` are absent. |
-| [Create share link](https://seafile-api.readme.io/reference/post_api-v2-1-share-links)<br>`POST /api/v2.1/share-links/` | Differs | [our endpoint](/reference/api/sharing#post-api-v2-1-share-links) | `permissions` is ignored; `repo_name`/`username` are null and permissions are fixed to download. |
-| [Create multi share links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links)<br>`POST /api/v2.1/multi-share-links/` | Differs | [our endpoint](/reference/api/sharing#post-api-v2-1-multi-share-links) | Creates one link; `emails`/`user_scope` batch creation is not supported. |
+| [List all share links](https://seafile-api.readme.io/reference/get_api-v2-1-share-links)<br>`GET /api/v2.1/share-links/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-share-links) | Items use the legacy fields (`created_at`, `expire_at`, `s_type`); `repo_name`/`username` are absent. |
+| [Create share link](https://seafile-api.readme.io/reference/post_api-v2-1-share-links)<br>`POST /api/v2.1/share-links/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-share-links) | `permissions` is ignored; `repo_name`/`username` are null and permissions are fixed to download. |
+| [Create multi share links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links)<br>`POST /api/v2.1/multi-share-links/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-multi-share-links) | Creates one link; `emails`/`user_scope` batch creation is not supported. |
 | [Batch create shared links](https://seafile-api.readme.io/reference/post_api-v2-1-multi-share-links-batch)<br>`POST /api/v2.1/multi-share-links/batch/` | Missing | — |  |
-| [List share links of a library](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}/` | Differs | [our endpoint](/reference/api/sharing#get-api-v2-1-share-links) | The documented path is malformed; pass `?repo_id=` (and `?path=`) to the list endpoint. |
-| [List share link of a folder (file)](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id-path-path)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}&path={path}` | Differs | [our endpoint](/reference/api/sharing#get-api-v2-1-share-links) | The documented path is malformed; pass both as query parameters. |
-| [Delete share link](https://seafile-api.readme.io/reference/delete_api-v2-1-share-links-token)<br>`DELETE /api/v2.1/share-links/{token}/` | Same | [our endpoint](/reference/api/sharing#delete-api-v2-1-share-links-token) |  |
+| [List share links of a library](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-share-links) | The documented path is malformed; pass `?repo_id=` (and `?path=`) to the list endpoint. |
+| [List share link of a folder (file)](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-repo-id-repo-id-path-path)<br>`GET /api/v2.1/share-links/?repo_id={repo_id}&path={path}` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-share-links) | The documented path is malformed; pass both as query parameters. |
+| [Delete share link](https://seafile-api.readme.io/reference/delete_api-v2-1-share-links-token)<br>`DELETE /api/v2.1/share-links/{token}/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-share-links-token) |  |
 | [Send share link email](https://seafile-api.readme.io/reference/post_api2-send-share-link)<br>`POST /api2/send-share-link/` | Missing | — | No email sending for links; share the link yourself. |
 | [List direntry in dir download link](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-token-dirents)<br>`GET /api/v2.1/share-links/{token}/dirents/` | Missing | — |  |
 | [List user authorizations](https://seafile-api.readme.io/reference/get_api-v2-1-share-links-link-token-user-auth)<br>`GET /api/v2.1/share-links/{link_token}/user-auth/` | Missing | — |  |
@@ -370,9 +370,9 @@ No snapshot labels.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List starred items](https://seafile-api.readme.io/reference/get_api-v2-1-starred-items)<br>`GET /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/sharing#get-api-v2-1-starred-items) |  |
-| [Star a library/folder/file](https://seafile-api.readme.io/reference/post_api-v2-1-starred-items)<br>`POST /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/sharing#post-api-v2-1-starred-items) |  |
-| [Unstar a library/folder/file](https://seafile-api.readme.io/reference/delete_api-v2-1-starred-items)<br>`DELETE /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/sharing#delete-api-v2-1-starred-items) |  |
+| [List starred items](https://seafile-api.readme.io/reference/get_api-v2-1-starred-items)<br>`GET /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/operations/get-api-v2-1-starred-items) |  |
+| [Star a library/folder/file](https://seafile-api.readme.io/reference/post_api-v2-1-starred-items)<br>`POST /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/operations/post-api-v2-1-starred-items) |  |
+| [Unstar a library/folder/file](https://seafile-api.readme.io/reference/delete_api-v2-1-starred-items)<br>`DELETE /api/v2.1/starred-items/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-starred-items) |  |
 
 ### Sub folder permissions
 
@@ -393,11 +393,11 @@ No per-folder permissions; every member has the library permission.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List upload links](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links)<br>`GET /api/v2.1/upload-links/` | Differs | [our endpoint](/reference/api/sharing#get-api-v2-1-upload-links) | Items lack `repo_name`, `obj_name`, `ctime` and `is_expired`; `expire_at`/`has_password` are used instead. |
-| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | Differs | [our endpoint](/reference/api/sharing#post-api-v2-1-upload-links) | `expire_date` and `description` are always null even when an expiry was applied. |
-| [Delete upload links](https://seafile-api.readme.io/reference/delete_api-v2-1-upload-links-token)<br>`DELETE /api/v2.1/upload-links/{token}/` | Differs | [our endpoint](/reference/api/sharing#delete-api-v2-1-upload-links-token) | Returns bare `true` (the Android client's shape), not `{success}`. |
+| [List upload links](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links)<br>`GET /api/v2.1/upload-links/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-upload-links) | Items lack `repo_name`, `obj_name`, `ctime` and `is_expired`; `expire_at`/`has_password` are used instead. |
+| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-upload-links) | `expire_date` and `description` are always null even when an expiry was applied. |
+| [Delete upload links](https://seafile-api.readme.io/reference/delete_api-v2-1-upload-links-token)<br>`DELETE /api/v2.1/upload-links/{token}/` | Differs | [our endpoint](/reference/api/operations/delete-api-v2-1-upload-links-token) | Returns bare `true` (the Android client's shape), not `{success}`. |
 | [Send upload link email](https://seafile-api.readme.io/reference/post_api2-send-upload-link)<br>`POST /api2/send-upload-link/` | Missing | — | No email sending for links; share the link yourself. |
-| [Get shared upload link](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links-token-upload)<br>`GET /api/v2.1/upload-links/{token}/upload/` | Same | [our endpoint](/reference/api/sharing#get-api-v2-1-upload-links-token-upload) |  |
+| [Get shared upload link](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links-token-upload)<br>`GET /api/v2.1/upload-links/{token}/upload/` | Same | [our endpoint](/reference/api/operations/get-api-v2-1-upload-links-token-upload) |  |
 
 ### User profile
 
@@ -414,7 +414,7 @@ Search is available to administrators for the client's share dialog.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Search user](https://seafile-api.readme.io/reference/get_api2-search-user)<br>`GET /api2/search-user/` | Differs | [our endpoint](/reference/api/sharing#get-api2-search-user) | Administrator only; active accounts by email substring, at most 50 results, no contacts. |
+| [Search user](https://seafile-api.readme.io/reference/get_api2-search-user)<br>`GET /api2/search-user/` | Differs | [our endpoint](/reference/api/operations/get-api2-search-user) | Administrator only; active accounts by email substring, at most 50 results, no contacts. |
 
 ### Wiki
 
@@ -449,12 +449,12 @@ Nanofile has no wiki.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [List all users' info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users)<br>`GET /api/v2.1/admin/users/` | Differs | [our endpoint](/reference/api/accounts#get-api-v2-1-admin-users) | No LDAP source and no custom roles; `login_id` is empty, `contact_email` mirrors `email`, `role` is always `default`, `social_auth` is empty. |
-| [Add user](https://seafile-api.readme.io/reference/post_api-v2-1-admin-users)<br>`POST /api/v2.1/admin/users/` | Differs | [our endpoint](/reference/api/accounts#post-api-v2-1-admin-users) | Only `role=default`; `quota_total` is MB in the request and bytes in the response; no notification email. |
+| [List all users' info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users)<br>`GET /api/v2.1/admin/users/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-admin-users) | No LDAP source and no custom roles; `login_id` is empty, `contact_email` mirrors `email`, `role` is always `default`, `social_auth` is empty. |
+| [Add user](https://seafile-api.readme.io/reference/post_api-v2-1-admin-users)<br>`POST /api/v2.1/admin/users/` | Differs | [our endpoint](/reference/api/operations/post-api-v2-1-admin-users) | Only `role=default`; `quota_total` is MB in the request and bytes in the response; no notification email. |
 | [Search user](https://seafile-api.readme.io/reference/get_api-v2-1-admin-search-user)<br>`GET /api/v2.1/admin/search-user/` | Missing | — |  |
-| [Get a user's info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users-user-id)<br>`GET /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/accounts#get-api-v2-1-admin-users-user-id) | The path segment is the account email. |
-| [Update user info](https://seafile-api.readme.io/reference/put_api-v2-1-admin-users-user-id)<br>`PUT /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/accounts#put-api-v2-1-admin-users-user-id) | The path segment is the account email; `login_id`/`contact_email`/`institution`/rate limits are ignored; `keep_sharing` is not read. |
-| [Delete user](https://seafile-api.readme.io/reference/delete_api-v2-1-admin-users-user-id)<br>`DELETE /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/accounts#delete-api-v2-1-admin-users-user-id) | The path segment is the account email; the owner of a shared/public library is refused with `400` until the sharing is revoked. |
+| [Get a user's info](https://seafile-api.readme.io/reference/get_api-v2-1-admin-users-user-id)<br>`GET /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-admin-users-user-id) | The path segment is the account email. |
+| [Update user info](https://seafile-api.readme.io/reference/put_api-v2-1-admin-users-user-id)<br>`PUT /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-admin-users-user-id) | The path segment is the account email; `login_id`/`contact_email`/`institution`/rate limits are ignored; `keep_sharing` is not read. |
+| [Delete user](https://seafile-api.readme.io/reference/delete_api-v2-1-admin-users-user-id)<br>`DELETE /api/v2.1/admin/users/{user_id}/` | Differs | [our endpoint](/reference/api/operations/delete-api-v2-1-admin-users-user-id) | The path segment is the account email; the owner of a shared/public library is refused with `400` until the sharing is revoked. |
 
 ### Departments
 
@@ -546,7 +546,7 @@ No organizations.
 
 ### Share
 
-The administrator share-management views are not implemented; user-level sharing itself is documented under [Sharing](/reference/api/sharing#library-sharing).
+The administrator share-management views are not implemented; user-level sharing itself is documented under [Sharing](/reference/api/#library-sharing).
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
@@ -574,9 +574,9 @@ No admin-wide share-link API.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Get metadata enabled status](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata)<br>`GET /api/v2.1/repos/{repo_id}/metadata/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata) | Reports `face_recognition_enabled`/`summary_enabled`; `ocr_enabled` and `tags_lang` are absent. |
-| [Enabled metadata](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/` | Same | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata) |  |
-| [Disable metadata](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata) | Disable metadata with `PUT {"enabled": false}`. |
+| [Get metadata enabled status](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata)<br>`GET /api/v2.1/repos/{repo_id}/metadata/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata) | Reports `face_recognition_enabled`/`summary_enabled`; `ocr_enabled` and `tags_lang` are absent. |
+| [Enabled metadata](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/` | Same | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata) |  |
+| [Disable metadata](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata) | Disable metadata with `PUT {"enabled": false}`. |
 | [Details settings](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-details-settings)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/details-settings/` | Missing | — | `details_settings` is always `"{}"`. |
 | [Extract file details](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-extract-file-details)<br>`POST /api/v2.1/repos/{repo_id}/metadata/extract-file-details/` | Missing | — |  |
 
@@ -586,8 +586,8 @@ No admin-wide share-link API.
 | --- | --- | --- | --- |
 | [List metadata records](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-records)<br>`GET /api/v2.1/repos/{repo_id}/metadata/records/` | Missing | — | Only a single record is available (`/metadata/record/`). |
 | [Update metadata records](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-records)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/records/` | Missing | — | Update one record at a time through `/metadata/record/`. |
-| [Get metadata record](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-record)<br>`GET /api/v2.1/repos/{repo_id}/metadata/record/` | Differs | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-record) | Returns the same `{metadata, results}` envelope; the difference is that `results` holds a single record and `metadata` only lists the built-in system columns. |
-| [Update metadata record](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-record)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/record/` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-record) | Addresses the file by `record_id`; the official `parent_dir`/`file_name` body is not read. |
+| [Get metadata record](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-record)<br>`GET /api/v2.1/repos/{repo_id}/metadata/record/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-record) | Returns the same `{metadata, results}` envelope; the difference is that `results` holds a single record and `metadata` only lists the built-in system columns. |
+| [Update metadata record](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-record)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/record/` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-record) | Addresses the file by `record_id`; the official `parent_dir`/`file_name` body is not read. |
 | [Add column](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-columns)<br>`POST /api/v2.1/repos/{repo_id}/metadata/columns/` | Missing | — | Columns are not modelled; records store free-form JSON. |
 
 ### Metadata views
@@ -608,14 +608,14 @@ Views are not implemented.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Turn on tags feature](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-status)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/` | Same | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags-status) |  |
-| [Turn off tags feature](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags-status)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/` | Same | [our endpoint](/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags-status) |  |
-| [List tags](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tags)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Add tags](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/metadata#post-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Update tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Delete tags](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/metadata#delete-api-v2-1-repos-repo-id-metadata-tags) |  |
-| [Update file tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-file-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/file-tags` | Differs | [our endpoint](/reference/api/metadata#put-api-v2-1-repos-repo-id-metadata-file-tags) | Returns `{success: true}`; the official `{success, fail}` id lists are not produced. |
-| [List tag files](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tag-files-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/` | Same | [our endpoint](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) |  |
+| [Turn on tags feature](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-status)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/` | Same | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags-status) |  |
+| [Turn off tags feature](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags-status)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags-status) |  |
+| [List tags](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tags)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Add tags](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/operations/post-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Update tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Delete tags](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-repo-id-metadata-tags)<br>`DELETE /api/v2.1/repos/{repo_id}/metadata/tags/` | Same | [our endpoint](/reference/api/operations/delete-api-v2-1-repos-repo-id-metadata-tags) |  |
+| [Update file tags](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-file-tags)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/file-tags` | Differs | [our endpoint](/reference/api/operations/put-api-v2-1-repos-repo-id-metadata-file-tags) | Returns `{success: true}`; the official `{success, fail}` id lists are not produced. |
+| [List tag files](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-metadata-tag-files-tag-id)<br>`GET /api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/` | Same | [our endpoint](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id) |  |
 | [List tags files](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags-files)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags-files/` | Missing | — |  |
 | [Add tags links](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-metadata-tags-links)<br>`POST /api/v2.1/repos/{repo_id}/metadata/tags-links/` | Missing | — |  |
 | [Update tags links](https://seafile-api.readme.io/reference/put_api-v2-1-repos-repo-id-metadata-tags-links)<br>`PUT /api/v2.1/repos/{repo_id}/metadata/tags-links/` | Missing | — |  |
@@ -656,60 +656,60 @@ These routes are served but are not an operation in the official reference. Most
 
 | Endpoint | Documented at |
 | --- | --- |
-| `GET /api2/auth/ping/` | [docs](/reference/api/authentication#get-api2-auth-ping) |
-| `POST /api2/logout-device/` | [docs](/reference/api/authentication#post-api2-logout-device) |
-| `GET /api2/ping/` | [docs](/reference/api/accounts#get-api2-ping) |
-| `POST /api2/device-wiped/` | [docs](/reference/api/authentication#post-api2-device-wiped) |
-| `POST /api2/client-sso-link/` | [docs](/reference/api/authentication#post-api2-client-sso-link) |
-| `GET /api2/client-sso-link/{token}/` | [docs](/reference/api/authentication#get-api2-client-sso-link-token) |
-| `PUT /api2/account/info/` | [docs](/reference/api/accounts#put-api2-account-info) |
-| `GET /api2/unseen_messages/` | [docs](/reference/api/accounts#get-api2-unseen-messages) |
-| `GET /api/v2.1/repos/` | [docs](/reference/api/libraries#get-api-v2-1-repos) |
-| `GET /api/v2.1/repos/{repo_id}/` | [docs](/reference/api/libraries#get-api-v2-1-repos-repo-id) |
-| `DELETE /api/v2.1/repos/{repo_id}/` | [docs](/reference/api/libraries#delete-api-v2-1-repos-repo-id) |
-| `GET /api2/repos/{repo_id}/dir/sub_repo/` | [docs](/reference/api/directories#get-api2-repos-repo-id-dir-sub-repo) |
-| `POST /api/v2.1/repos/{repo_id}/set-password/` | [docs](/reference/api/libraries#post-api-v2-1-repos-repo-id-set-password) |
-| `PUT /api/v2.1/repos/{repo_id}/set-password/` | [docs](/reference/api/libraries#put-api-v2-1-repos-repo-id-set-password) |
-| `GET /api/v2.1/deleted-repos/` | [docs](/reference/api/history#get-api-v2-1-deleted-repos) |
-| `POST /api/v2.1/deleted-repos/` | [docs](/reference/api/history#post-api-v2-1-deleted-repos) |
-| `DELETE /api/v2.1/deleted-repos/` | [docs](/reference/api/history#delete-api-v2-1-deleted-repos) |
-| `DELETE /api/v2.1/deleted-repos/{repo_id}/` | [docs](/reference/api/history#delete-api-v2-1-deleted-repos-repo-id) |
-| `GET /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/directories#get-api-v2-1-repos-repo-id-dir) |
-| `POST /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/directories#post-api-v2-1-repos-repo-id-dir) |
-| `DELETE /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/directories#delete-api-v2-1-repos-repo-id-dir) |
-| `POST /api2/repos/{repo_id}/file/` | [docs](/reference/api/files#post-api2-repos-repo-id-file) |
-| `DELETE /api2/repos/{repo_id}/file/` | [docs](/reference/api/files#delete-api2-repos-repo-id-file) |
-| `GET /api2/repos/{repo_id}/thumbnail/` | [docs](/reference/api/files#get-api2-repos-repo-id-thumbnail) |
-| `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/` | [docs](/reference/api/transfers#get-api-v2-1-repos-repo-id-file-uploaded-bytes) |
-| `GET /repos/{repo_id}/files/{*path}` | [docs](/reference/api/transfers#get-repos-repo-id-files-path) |
+| `GET /api2/auth/ping/` | [docs](/reference/api/operations/get-api2-auth-ping) |
+| `POST /api2/logout-device/` | [docs](/reference/api/operations/post-api2-logout-device) |
+| `GET /api2/ping/` | [docs](/reference/api/operations/get-api2-ping) |
+| `POST /api2/device-wiped/` | [docs](/reference/api/operations/post-api2-device-wiped) |
+| `POST /api2/client-sso-link/` | [docs](/reference/api/operations/post-api2-client-sso-link) |
+| `GET /api2/client-sso-link/{token}/` | [docs](/reference/api/operations/get-api2-client-sso-link-token) |
+| `PUT /api2/account/info/` | [docs](/reference/api/operations/put-api2-account-info) |
+| `GET /api2/unseen_messages/` | [docs](/reference/api/operations/get-api2-unseen-messages) |
+| `GET /api/v2.1/repos/` | [docs](/reference/api/operations/get-api-v2-1-repos) |
+| `GET /api/v2.1/repos/{repo_id}/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id) |
+| `DELETE /api/v2.1/repos/{repo_id}/` | [docs](/reference/api/operations/delete-api-v2-1-repos-repo-id) |
+| `GET /api2/repos/{repo_id}/dir/sub_repo/` | [docs](/reference/api/operations/get-api2-repos-repo-id-dir-sub-repo) |
+| `POST /api/v2.1/repos/{repo_id}/set-password/` | [docs](/reference/api/operations/post-api-v2-1-repos-repo-id-set-password) |
+| `PUT /api/v2.1/repos/{repo_id}/set-password/` | [docs](/reference/api/operations/put-api-v2-1-repos-repo-id-set-password) |
+| `GET /api/v2.1/deleted-repos/` | [docs](/reference/api/operations/get-api-v2-1-deleted-repos) |
+| `POST /api/v2.1/deleted-repos/` | [docs](/reference/api/operations/post-api-v2-1-deleted-repos) |
+| `DELETE /api/v2.1/deleted-repos/` | [docs](/reference/api/operations/delete-api-v2-1-deleted-repos) |
+| `DELETE /api/v2.1/deleted-repos/{repo_id}/` | [docs](/reference/api/operations/delete-api-v2-1-deleted-repos-repo-id) |
+| `GET /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-dir) |
+| `POST /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/operations/post-api-v2-1-repos-repo-id-dir) |
+| `DELETE /api/v2.1/repos/{repo_id}/dir/` | [docs](/reference/api/operations/delete-api-v2-1-repos-repo-id-dir) |
+| `POST /api2/repos/{repo_id}/file/` | [docs](/reference/api/operations/post-api2-repos-repo-id-file) |
+| `DELETE /api2/repos/{repo_id}/file/` | [docs](/reference/api/operations/delete-api2-repos-repo-id-file) |
+| `GET /api2/repos/{repo_id}/thumbnail/` | [docs](/reference/api/operations/get-api2-repos-repo-id-thumbnail) |
+| `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes) |
+| `GET /repos/{repo_id}/files/{*path}` | [docs](/reference/api/operations/get-repos-repo-id-files-path) |
 | `GET /blks/{token}/{block_id}` | [docs](/reference/api/transfers#get-blks-token-block-id) |
 | `GET /files/{token}/{filename}` | [docs](/reference/api/transfers#get-files-token-filename) |
-| `GET /api2/repos/{repo_id}/upload-blks-link/` | [docs](/reference/api/libraries#get-api2-repos-repo-id-upload-blks-link) |
-| `POST /api2/repos/{repo_id}/upload-blks-link/` | [docs](/reference/api/libraries#post-api2-repos-repo-id-upload-blks-link) |
-| `GET /api2/repos/{repo_id}/update-blks-link/` | [docs](/reference/api/libraries#get-api2-repos-repo-id-update-blks-link) |
-| `GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/` | [docs](/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) |
-| `POST /api2/repos/{repo_id}/fileops/delete/` | [docs](/reference/api/files#post-api2-repos-repo-id-fileops-delete) |
-| `POST /api2/repos/{repo_id}/fileops/copy/` | [docs](/reference/api/files#post-api2-repos-repo-id-fileops-copy) |
-| `POST /api2/repos/{repo_id}/fileops/move/` | [docs](/reference/api/files#post-api2-repos-repo-id-fileops-move) |
-| `POST /api/v2.1/copy-move-task/` | [docs](/reference/api/files#post-api-v2-1-copy-move-task) |
-| `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/` | [docs](/reference/api/history#post-api-v2-1-repos-repo-id-trash-revert-dirents) |
-| `GET /api/v2.1/repos/{repo_id}/trash2/` | [docs](/reference/api/history#get-api-v2-1-repos-repo-id-trash2) |
-| `GET /api/v2.1/repos/{repo_id}/trash2/search/` | [docs](/reference/api/history#get-api-v2-1-repos-repo-id-trash2-search) |
-| `POST /api/v2.1/repos/{repo_id}/trash2/revert/` | [docs](/reference/api/history#post-api-v2-1-repos-repo-id-trash2-revert) |
-| `GET /api2/repo_history_changes/{repo_id}/` | [docs](/reference/api/history#get-api2-repo-history-changes-repo-id) |
-| `GET /api2/shared-links/` | [docs](/reference/api/sharing#get-api2-shared-links) |
-| `POST /api2/shared-links/` | [docs](/reference/api/sharing#post-api2-shared-links) |
-| `GET /api/v2.1/share-links/{token}/` | [docs](/reference/api/sharing#get-api-v2-1-share-links-token) |
-| `PUT /api/v2.1/share-links/{token}/` | [docs](/reference/api/sharing#put-api-v2-1-share-links-token) |
-| `DELETE /api/v2.1/upload-links/clean-invalid/` | [docs](/reference/api/sharing#delete-api-v2-1-upload-links-clean-invalid) |
-| `GET /api/v2.1/upload-links/{token}/` | [docs](/reference/api/sharing#get-api-v2-1-upload-links-token) |
-| `PUT /api/v2.1/upload-links/{token}/` | [docs](/reference/api/sharing#put-api-v2-1-upload-links-token) |
-| `GET /api/v2.1/repos/{repo_id}/upload-links/` | [docs](/reference/api/sharing#get-api-v2-1-repos-repo-id-upload-links) |
-| `GET /api/v2.1/groups/` | [docs](/reference/api/sharing#get-api-v2-1-groups) |
-| `GET /api/v2.1/repos/{repo_id}/related-users/` | [docs](/reference/api/metadata#get-api-v2-1-repos-repo-id-related-users) |
-| `GET /api/v2.1/repos/{repo_id}/metadata/tags-status/` | [docs](/reference/api/metadata#get-api-v2-1-repos-repo-id-metadata-tags-status) |
-| `GET /api2/starredfiles/` | [docs](/reference/api/sharing#get-api2-starredfiles) |
-| `GET /api2/repos/{repo_id}/download-info/` | [docs](/reference/api/libraries#get-api2-repos-repo-id-download-info) |
+| `GET /api2/repos/{repo_id}/upload-blks-link/` | [docs](/reference/api/operations/get-api2-repos-repo-id-upload-blks-link) |
+| `POST /api2/repos/{repo_id}/upload-blks-link/` | [docs](/reference/api/operations/post-api2-repos-repo-id-upload-blks-link) |
+| `GET /api2/repos/{repo_id}/update-blks-link/` | [docs](/reference/api/operations/get-api2-repos-repo-id-update-blks-link) |
+| `GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/` | [docs](/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) |
+| `POST /api2/repos/{repo_id}/fileops/delete/` | [docs](/reference/api/operations/post-api2-repos-repo-id-fileops-delete) |
+| `POST /api2/repos/{repo_id}/fileops/copy/` | [docs](/reference/api/operations/post-api2-repos-repo-id-fileops-copy) |
+| `POST /api2/repos/{repo_id}/fileops/move/` | [docs](/reference/api/operations/post-api2-repos-repo-id-fileops-move) |
+| `POST /api/v2.1/copy-move-task/` | [docs](/reference/api/operations/post-api-v2-1-copy-move-task) |
+| `POST /api/v2.1/repos/{repo_id}/trash/revert-dirents/` | [docs](/reference/api/operations/post-api-v2-1-repos-repo-id-trash-revert-dirents) |
+| `GET /api/v2.1/repos/{repo_id}/trash2/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-trash2) |
+| `GET /api/v2.1/repos/{repo_id}/trash2/search/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-trash2-search) |
+| `POST /api/v2.1/repos/{repo_id}/trash2/revert/` | [docs](/reference/api/operations/post-api-v2-1-repos-repo-id-trash2-revert) |
+| `GET /api2/repo_history_changes/{repo_id}/` | [docs](/reference/api/operations/get-api2-repo-history-changes-repo-id) |
+| `GET /api2/shared-links/` | [docs](/reference/api/operations/get-api2-shared-links) |
+| `POST /api2/shared-links/` | [docs](/reference/api/operations/post-api2-shared-links) |
+| `GET /api/v2.1/share-links/{token}/` | [docs](/reference/api/operations/get-api-v2-1-share-links-token) |
+| `PUT /api/v2.1/share-links/{token}/` | [docs](/reference/api/operations/put-api-v2-1-share-links-token) |
+| `DELETE /api/v2.1/upload-links/clean-invalid/` | [docs](/reference/api/operations/delete-api-v2-1-upload-links-clean-invalid) |
+| `GET /api/v2.1/upload-links/{token}/` | [docs](/reference/api/operations/get-api-v2-1-upload-links-token) |
+| `PUT /api/v2.1/upload-links/{token}/` | [docs](/reference/api/operations/put-api-v2-1-upload-links-token) |
+| `GET /api/v2.1/repos/{repo_id}/upload-links/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-upload-links) |
+| `GET /api/v2.1/groups/` | [docs](/reference/api/operations/get-api-v2-1-groups) |
+| `GET /api/v2.1/repos/{repo_id}/related-users/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-related-users) |
+| `GET /api/v2.1/repos/{repo_id}/metadata/tags-status/` | [docs](/reference/api/operations/get-api-v2-1-repos-repo-id-metadata-tags-status) |
+| `GET /api2/starredfiles/` | [docs](/reference/api/operations/get-api2-starredfiles) |
+| `GET /api2/repos/{repo_id}/download-info/` | [docs](/reference/api/operations/get-api2-repos-repo-id-download-info) |
 
 ## Behaviour differences {#behaviour}
 

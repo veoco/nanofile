@@ -1,46 +1,5 @@
 # API 密钥与凭据
 
-Nanofile 自己的凭据模型：给脚本与第三方工具用的受限 API 密钥，以及账号持有的全部长期凭据清单。这部分不属于 Seafile API，官方客户端不会使用。
-
-密钥管理**只接受会话**（包括 `POST /api2/auth-token/` 换来的账号令牌）：API 密钥永远不能签发或读取另一个密钥。能这么做的密钥就能自我提权。
-
-源码：`server/src/handler/api_key.rs`、`server/src/handler/credential.rs`、`server/src/handler/devices.rs`、`server/src/service/api_key.rs`、`server/src/domain/capability.rs`。
-
-## 能力
-
-密钥是一组可独立授予的能力，外加资料库范围。每个接口页会写明它需要的能力。能力按域分组：
-
-| 域 | 能力 id |
-| --- | --- |
-| account | `account.read`、`account.write` |
-| device | `device.read`、`device.write` |
-| library | `library.read`、`library.create`、`library.update`、`library.delete`、`library.password` |
-| file | `file.read`、`file.write`、`file.delete` |
-| trash | `trash.read`、`trash.write` |
-| history | `history.read` |
-| sharing | `share_link.read`、`share_link.write`、`upload_link.read`、`upload_link.write` |
-| metadata | `metadata.read`、`metadata.write`、`tag.read`、`tag.write` |
-| discovery | `star.read`、`star.write`、`activity.read`、`search.read`、`search.write`、`search.reindex` |
-| sync | `sync.read`、`sync.write`、`sync.token` |
-| notification | `notification.read` |
-| webdav | `webdav.read`、`webdav.write` |
-| admin | `admin.user.read`、`admin.user.write` |
-| key | `key.read`、`key.write`（保留：永不授予，密钥管理只接受会话） |
-
-写能力隐含对应的读能力；`sync.token` 还隐含 `sync.write` 与 `sync.read`。未知 id 会被拒绝。实时列表见 [`GET /api/keys/catalog/`](#get-api2-api-keys-catalog)，它同时返回每个能力的 `enforced_by` 路由。
-
-## 预设
-
-目录接口会返回预设；它们展开成普通能力集合，保存前可修改。
-
-| 预设 | 用途 |
-| --- | --- |
-| `sync_client_rw`、`sync_client_ro` | 第三方同步客户端 |
-| `webdav_rw`、`webdav_ro` | WebDAV 客户端 |
-| `ci_upload` | 只向一个资料库上传，不删除 |
-| `readonly_all` | 用户接口面的只读访问 |
-| `full` | 除保留的 `key.*` 之外全部 |
-
 ## 获取能力目录 {#get-api2-api-keys-catalog}
 
 `GET /api/keys/catalog/`

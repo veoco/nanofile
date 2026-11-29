@@ -1,22 +1,5 @@
 # 分享
 
-分享链接（下载文件或目录）、上传链接（让匿名访客上传）、管理员共享库、收藏与动态流。Nanofile 没有群组：下面的群组接口只是官方客户端加载链需要的空桩。
-
-源码：`server/src/handler/links.rs`、`server/src/handler/share.rs`、`server/src/handler/upload_link.rs`、`server/src/handler/library_share.rs`、`server/src/handler/starred.rs`、`server/src/handler/activities.rs`、`server/src/handler/groups.rs`、`server/src/handler/smart_link.rs`、`server/src/service/sharing/`；测试：`server/tests/share_link_test.rs`、`server/tests/upload_link_test.rs`、`server/tests/library_sharing_test.rs`。
-
-## 公开页面
-
-分享链接的 `link` 字段指向 HTML 页面，不是 API 接口：
-
-| URL | 内容 |
-| --- | --- |
-| `/f/{token}` | 共享文件的预览与下载页。`POST` 提交密码表单。 |
-| `/d/{token}` | 共享目录的列表页。`POST` 提交密码表单。 |
-| `/d/{token}/files/{path}` | 共享目录里的一个文件。 |
-| `/u/{token}` | 上传链接的匿名上传页。`POST` 上传（带密码表单）。 |
-
-这些页面给浏览器用；API 客户端用下面的 JSON 接口。
-
 ## 列出分享链接 {#get-api2-shared-links}
 
 `GET /api2/shared-links/`
@@ -49,7 +32,7 @@
 
 旧版创建接口。**请求体**（JSON）：`repo_id`、`path`、可选 `password` 与 `expires_at`（Unix 秒）。
 
-**响应 `200`** —— 列表形状的一项。需要 `share_link.write` 与资料库读权限；加密资料库会被拒绝。关闭分享下载（`server.share_download_enabled`）或资料库加密时拒绝。
+**响应 `200`** —— 与列表项同形状的一项。需要 `share_link.write` 与资料库读权限；加密资料库会被拒绝。关闭分享下载（`server.share_download_enabled`）或资料库加密时拒绝。
 
 ## 列出分享链接（v2.1） {#get-api-v2-1-share-links}
 
@@ -292,18 +275,6 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 一次同步提交算一个事件：其中的 `create`/`delete` 按对象类型分组，组内多于一个对象时用 `batch_create`/`batch_delete`，只有一个时用 `create`/`delete`。`count` 是本次操作的对象总数，而 `details` 最多返回 200 条，因此 `count` 可能大于 `details.length`。
 
 **Seafile** —— 路由与外层结构相同。Nanofile 不记录评论或分享事件，动态里只有文件与资料库操作。
-
-## 资料库共享 {#library-sharing}
-
-资料库默认只有 owner 可见。拥有该资料库的**管理员**可以把可见性设为三种互斥模式之一：
-
-| 可见性 | 谁可见 | 权限 |
-| --- | --- | --- |
-| `private` | owner | `rw` |
-| `shared` | `repo_members` 里的账号 | 每个成员 `r` 或 `rw`（默认 `r`） |
-| `public` | 所有启用账号 | 固定 `r` |
-
-只有拥有该库的管理员能修改共享；不支持群组共享，也不支持目录级共享（`p` 必须是 `/`）。加密库只能是 `private`。这些是 Nanofile 对 Seafile 接口的扩展：官方客户端把 `shared` 显示为 `srepo`（“共享给我的”），把 `public` 显示为没有群组 id 的 `grepo`（“Shared with all”）。`related-users` 只列 owner 与显式成员，不会把公开库的全部账号列出来。
 
 ### 列出资料库的用户共享 {#get-api2-repos-repo-id-dir-shared-items}
 

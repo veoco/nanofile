@@ -1,9 +1,5 @@
 # 资料库
 
-资料库（Seafile 的 `repo`）是用户同步与分享的顶层树。本页覆盖列表、创建、修改、传输链接，以及加密资料库的密码。目录与文件内容见 [目录](/zh/reference/api/directories) 与 [文件](/zh/reference/api/files)。
-
-源码：`server/src/handler/repos.rs`、`server/src/handler/password.rs`、`server/src/handler/chunked_upload.rs`、`server/src/service/repo/service.rs`、`server/src/service/repo/password.rs`。
-
 ## 列出资料库 {#get-api2-repos}
 
 `GET /api2/repos/`
@@ -124,7 +120,7 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 
 `GET /api/v2.1/repos/{repo_id}/`
 
-上表形状中的一项。需要 `library.read`。
+形状同列表项的单个资料库。需要 `library.read`。
 
 ## 删除资料库（v2.1） {#delete-api-v2-1-repos-repo-id}
 

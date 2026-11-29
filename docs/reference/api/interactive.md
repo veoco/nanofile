@@ -6,15 +6,16 @@ outline: false
 
 # Interactive API reference
 
-This page renders the OpenAPI 3.1 document generated from the rest of this
-reference: every REST operation on `/api2/`, `/api/v2.1/` and `/api/`, with its
-parameters, authentication and responses. Each operation ends in a Playground
-that sends a real request to a server you choose.
+This page renders the OpenAPI 3.1 document that describes every REST operation
+on `/api2/`, `/api/v2.1/` and `/api/`: its parameters, authentication and
+responses. Each operation ends in a Playground that sends a real request to a
+server you choose.
 
-The [hand-written reference](/reference/api/) is the source of this page and
-explains the Seafile differences in prose. Each operation also has its own page:
-the **API operations** sidebar group lists every one, grouped by tag, with its
-method badge.
+The reference describes each operation once, and this page and the operation's
+own page show the same description. The **API operations** group in the sidebar
+lists every operation, grouped by tag with its method badge. The sync protocol,
+WebDAV, the notification WebSocket and the transfer URLs are protocols rather
+than REST resources; they have their own pages under **Protocols**.
 
 ## Before you start
 
@@ -41,7 +42,8 @@ A few operations cannot be used from this page:
 
 ## Full specification
 
-- [OpenAPI 3.1 document (JSON)](/nanofile/openapi.json)
+- [OpenAPI 3.1 document (English, JSON)](/nanofile/openapi.json)
+- [OpenAPI 3.1 document (Chinese, JSON)](/nanofile/openapi.zh.json)
 
 <script setup lang="ts">
 import { useData } from 'vitepress'
@@ -55,6 +57,11 @@ useTheme({
     fallbackLocale: 'en',
   },
   server: { allowCustomServer: true },
+  markdown: {
+    // Descriptions are hard-wrapped in the source; a soft line break is a
+    // space, not a <br>.
+    config: (md) => md.set({ breaks: false }),
+  },
 })
 </script>
 

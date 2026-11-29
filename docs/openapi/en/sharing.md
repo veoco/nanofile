@@ -1,29 +1,11 @@
 # Sharing
 
-Share links (download a file or folder), upload links (let anonymous visitors
-upload), administrator-managed library sharing, starring and the activity feed.
-Nanofile has no groups: the group routes below are stateless stubs the official
-clients need on their load paths.
-
 Source: `server/src/handler/links.rs`, `server/src/handler/share.rs`,
 `server/src/handler/upload_link.rs`, `server/src/handler/library_share.rs`,
 `server/src/handler/starred.rs`, `server/src/handler/activities.rs`,
 `server/src/handler/groups.rs`, `server/src/handler/smart_link.rs`,
 `server/src/service/sharing/`; tests: `server/tests/share_link_test.rs`,
 `server/tests/upload_link_test.rs`, `server/tests/library_sharing_test.rs`.
-
-## Public pages
-
-A share link's `link` field points at an HTML page, not at an API endpoint:
-
-| URL | Serves |
-| --- | --- |
-| `/f/{token}` | A shared file's preview and download page. `POST` submits the password form. |
-| `/d/{token}` | A shared folder's listing page. `POST` submits the password form. |
-| `/d/{token}/files/{path}` | One file inside a shared folder. |
-| `/u/{token}` | An upload link's anonymous upload page. `POST` uploads (with the password form). |
-
-These pages are for browsers; API clients should use the JSON endpoints below.
 
 ## List share links {#get-api2-shared-links}
 
@@ -59,7 +41,7 @@ Every share link the caller created, restricted to libraries an API key may see.
 The legacy creation endpoint. **Body** (JSON): `repo_id`, `path`, optional
 `password` and optional `expires_at` (Unix seconds).
 
-**Response `200`** — one item in the list shape above. Requires
+**Response `200`** — one item, in the same shape as a list item. Requires
 `share_link.write` and read access to the library; an encrypted library is refused. Refused when share downloads
 are disabled (`server.share_download_enabled`) or when the library is encrypted.
 
@@ -335,25 +317,6 @@ objects in that operation, while `details` returns at most 200 entries, so
 
 **Seafile** — same route and envelope. Nanofile records no comment or share
 events, so the feed only carries file and library operations.
-
-## Library sharing {#library-sharing}
-
-A library is visible only to its owner by default. An **administrator** who owns
-a library can set one of three mutually exclusive visibility modes:
-
-| Visibility | Who can see it | Permission |
-| --- | --- | --- |
-| `private` | the owner | `rw` |
-| `shared` | the accounts in `repo_members` | per member: `r` or `rw` (default `r`) |
-| `public` | every active account | `r` only |
-
-Only an administrator who owns the library may change any of this; there is no
-group sharing and no folder-level sharing (the `p` parameter must be `/`).
-Encrypted libraries can only be `private`. These are Nanofile extensions to the
-Seafile surface: the official clients render a `shared` library as `srepo`
-(“Shared with me”) and a `public` library as `grepo` with no group id (“Shared
-with all”). `related-users` lists the owner and the explicit members, not every
-account that can read a public library.
 
 ### List the user shares of a library {#get-api2-repos-repo-id-dir-shared-items}
 

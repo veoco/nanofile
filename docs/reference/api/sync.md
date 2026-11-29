@@ -208,7 +208,7 @@ lives 3 days, and carries `repo_id`, `username` and `exp`.
 
 **Response `200`** — `{"success": true}`. Requires write permission. Locks are
 exclusive: another user cannot lock or unlock a path you hold (`403`); see
-[Files](/reference/api/files#put-api2-repos-repo-id-file).
+[Files](/reference/api/operations/put-api2-repos-repo-id-file).
 
 ## Unlock a file {#put-seafhttp-repo-repo-id-unlock-file}
 

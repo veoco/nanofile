@@ -1,9 +1,5 @@
 # 历史、版本与回收站
 
-文件版本历史、下载或恢复某个版本，以及两套回收站 API（seahub 的游标式 `/trash/` 与分页式 `/trash2/`）。
-
-源码：`server/src/handler/history.rs`、`server/src/handler/trash.rs`、`server/src/service/repo/history.rs`、`server/src/fs/core/trash.rs`；测试：`server/tests/api_v21_test.rs`、`server/tests/repo_trash_test.rs`、`server/tests/trash_restore_test.rs`。
-
 ## 一次提交的变更 {#get-api2-repo-history-changes-repo-id}
 
 `GET /api2/repo_history_changes/{repo_id}/?commit_id=<id>`

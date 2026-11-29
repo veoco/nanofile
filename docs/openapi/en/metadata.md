@@ -1,10 +1,5 @@
 # Metadata and search
 
-Seafile's metadata service (as Nanofile implements it), the tag endpoints, and
-the two search APIs plus the indexing controls. Metadata is a Seafile Pro
-feature upstream; here it is always available and stores only tags and
-per-file key/value records.
-
 Source: `server/src/handler/metadata.rs`, `server/src/handler/search.rs`,
 `server/src/handler/reindex.rs`, `server/src/service/fs/metadata.rs`,
 `server/src/service/fs/search.rs`; tests: `server/tests/metadata_test.rs`,

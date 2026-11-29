@@ -19,6 +19,10 @@ useTheme({
     fallbackLocale: 'en',
   },
   server: { allowCustomServer: true },
+  markdown: {
+    // 描述在源文件里是硬折行的；软换行应渲染成空格而不是 <br>。
+    config: (md) => md.set({ breaks: false }),
+  },
 })
 </script>
 

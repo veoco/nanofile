@@ -18,32 +18,97 @@ function operationSidebar(spec: unknown, linkPrefix: string) {
 const enOperationSidebar = operationSidebar(enSpec, '/reference/api/operations/')
 const zhOperationSidebar = operationSidebar(zhSpec, '/zh/reference/api/operations/')
 
-/** Sidebar shared by the interactive page and the per-operation pages. */
-function operationNavigation(
+type ReferenceLabels = {
+  apiReference: string
+  overview: string
+  interactive: string
+  authentication: string
+  compatibility: string
+  operations: string
+  protocols: string
+  sync: string
+  transfers: string
+  webdav: string
+  notification: string
+  commandLine: string
+  cli: string
+}
+
+const EN_REFERENCE: ReferenceLabels = {
+  apiReference: 'API reference',
+  overview: 'Overview',
+  interactive: 'Interactive reference',
+  authentication: 'Authentication and credentials',
+  compatibility: 'Seafile compatibility',
+  operations: 'API operations',
+  protocols: 'Protocols',
+  sync: 'Sync protocol',
+  transfers: 'Transfer URLs',
+  webdav: 'WebDAV',
+  notification: 'Notification WebSocket',
+  commandLine: 'Command line',
+  cli: 'Command line'
+}
+
+const ZH_REFERENCE: ReferenceLabels = {
+  apiReference: 'API 参考',
+  overview: '概述',
+  interactive: '交互式参考',
+  authentication: '认证与凭据',
+  compatibility: '与 Seafile API 的兼容性',
+  operations: 'API 接口',
+  protocols: '协议',
+  sync: '同步协议',
+  transfers: '传输 URL',
+  webdav: 'WebDAV',
+  notification: '通知 WebSocket',
+  commandLine: '命令行',
+  cli: '命令行'
+}
+
+/**
+ * The reference section's sidebar. It is keyed once for the whole section, so
+ * the operation groups are visible from every reference page instead of
+ * appearing only after navigating into an operation. A collapsed group expands
+ * on its own when it holds the active page (VitePress' sidebar control).
+ */
+function referenceSidebar(
   localePrefix: string,
-  overview: string,
-  allOperations: string,
+  labels: ReferenceLabels,
   groups: ReturnType<typeof operationSidebar>
 ) {
   return [
     {
-      text: localePrefix ? 'API 参考' : 'API reference',
+      text: labels.apiReference,
       items: [
-        { text: overview, link: `${localePrefix}/reference/api/` },
-        { text: allOperations, link: `${localePrefix}/reference/api/interactive` }
+        { text: labels.overview, link: `${localePrefix}/reference/api/` },
+        { text: labels.interactive, link: `${localePrefix}/reference/api/interactive` },
+        { text: labels.authentication, link: `${localePrefix}/reference/api/authentication` },
+        { text: labels.compatibility, link: `${localePrefix}/reference/api/compatibility` }
       ]
     },
     {
-      text: localePrefix ? 'API 接口' : 'API operations',
+      text: labels.operations,
       items: groups
+    },
+    {
+      text: labels.protocols,
+      items: [
+        { text: labels.sync, link: `${localePrefix}/reference/api/sync` },
+        { text: labels.transfers, link: `${localePrefix}/reference/api/transfers` },
+        { text: labels.webdav, link: `${localePrefix}/reference/api/webdav` },
+        { text: labels.notification, link: `${localePrefix}/reference/api/notification` }
+      ]
+    },
+    {
+      text: labels.commandLine,
+      items: [{ text: labels.cli, link: `${localePrefix}/reference/cli` }]
     }
   ]
 }
 
-const enOperationNavigation = () =>
-  operationNavigation('', 'Overview', 'All operations', enOperationSidebar)
-const zhOperationNavigation = () =>
-  operationNavigation('/zh', '概述', '全部接口', zhOperationSidebar)
+const enReferenceSidebar = referenceSidebar('', EN_REFERENCE, enOperationSidebar)
+const zhReferenceSidebar = referenceSidebar('/zh', ZH_REFERENCE, zhOperationSidebar)
 
 const enSidebar = {
   '/guide/': [
@@ -102,40 +167,7 @@ const enSidebar = {
       ]
     }
   ],
-  '/reference/': [
-    {
-      text: 'API reference',
-      items: [
-        { text: 'Overview', link: '/reference/api/' },
-        { text: 'Interactive reference', link: '/reference/api/interactive' },
-        { text: 'Authentication', link: '/reference/api/authentication' },
-        { text: 'API keys and credentials', link: '/reference/api/api-keys' },
-        { text: 'Accounts and administration', link: '/reference/api/accounts' },
-        { text: 'Libraries', link: '/reference/api/libraries' },
-        { text: 'Directories', link: '/reference/api/directories' },
-        { text: 'Files and batch operations', link: '/reference/api/files' },
-        { text: 'Uploads and downloads', link: '/reference/api/transfers' },
-        { text: 'History, revisions and trash', link: '/reference/api/history' },
-        { text: 'Sharing', link: '/reference/api/sharing' },
-        { text: 'Metadata and search', link: '/reference/api/metadata' },
-        { text: 'Seafile API compatibility', link: '/reference/api/compatibility' }
-      ]
-    },
-    {
-      text: 'Protocols',
-      items: [
-        { text: 'Sync protocol', link: '/reference/api/sync' },
-        { text: 'Notification WebSocket', link: '/reference/api/notification' },
-        { text: 'WebDAV', link: '/reference/api/webdav' }
-      ]
-    },
-    {
-      text: 'Command line',
-      items: [{ text: 'Command line', link: '/reference/cli' }]
-    }
-  ],
-  '/reference/api/operations/': enOperationNavigation(),
-  '/reference/api/interactive': enOperationNavigation(),
+  '/reference/': enReferenceSidebar,
   '/dev/': [
     {
       text: 'Development',
@@ -212,40 +244,7 @@ const zhSidebar = {
       ]
     }
   ],
-  '/zh/reference/': [
-    {
-      text: 'API 参考',
-      items: [
-        { text: '概述', link: '/zh/reference/api/' },
-        { text: '交互式参考', link: '/zh/reference/api/interactive' },
-        { text: '认证', link: '/zh/reference/api/authentication' },
-        { text: 'API 密钥与凭据', link: '/zh/reference/api/api-keys' },
-        { text: '账号与管理', link: '/zh/reference/api/accounts' },
-        { text: '资料库', link: '/zh/reference/api/libraries' },
-        { text: '目录', link: '/zh/reference/api/directories' },
-        { text: '文件与批量操作', link: '/zh/reference/api/files' },
-        { text: '上传与下载', link: '/zh/reference/api/transfers' },
-        { text: '历史、版本与回收站', link: '/zh/reference/api/history' },
-        { text: '分享', link: '/zh/reference/api/sharing' },
-        { text: '元数据与搜索', link: '/zh/reference/api/metadata' },
-        { text: '与 Seafile API 的兼容性', link: '/zh/reference/api/compatibility' }
-      ]
-    },
-    {
-      text: '协议',
-      items: [
-        { text: '同步协议', link: '/zh/reference/api/sync' },
-        { text: '通知 WebSocket', link: '/zh/reference/api/notification' },
-        { text: 'WebDAV', link: '/zh/reference/api/webdav' }
-      ]
-    },
-    {
-      text: '命令行',
-      items: [{ text: '命令行', link: '/zh/reference/cli' }]
-    }
-  ],
-  '/zh/reference/api/operations/': zhOperationNavigation(),
-  '/zh/reference/api/interactive': zhOperationNavigation(),
+  '/zh/reference/': zhReferenceSidebar,
   '/zh/dev/': [
     {
       text: '开发',

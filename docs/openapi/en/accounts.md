@@ -1,8 +1,5 @@
 # Accounts and administration
 
-The authenticated account's own profile, avatars, the small administrative user
-surface, and the public server-information endpoints.
-
 Source: `server/src/handler/account.rs`, `server/src/handler/avatar.rs`,
 `server/src/handler/user_avatar.rs`, `server/src/handler/users.rs`,
 `server/src/handler/server_info.rs`, `server/src/handler/notifications.rs`,
@@ -52,7 +49,6 @@ user edits their nickname.
 
 Requires `account.write`; keys carrying it may call this.
 
-
 ## Get an avatar {#get-api2-avatars-user-email-resized-size}
 
 `GET /api2/avatars/user/{email}/resized/{size}/`
@@ -70,22 +66,6 @@ image-binary route; `size` snaps to one of 32, 48, 64, 72, 80, 96, 128 or 256
 The endpoint never reveals whether an email exists: an unknown user or a user
 without an avatar returns the default-avatar URL with `is_default: true` and
 `mtime: 0`. Requires `account.read`.
-
-## Get an avatar image {#get-avatar-image}
-
-`GET /avatar/render_primary/{email}/{size}/`
-
-The image bytes behind `url` above. Served without authentication, because
-avatar URLs are embedded in pages and clients; an unknown user or an account
-without an avatar gets the default-avatar SVG. Thumbnails are generated and
-cached on first access (`Cache-Control: private, max-age=86400`).
-
-The path is seahub's public `avatar_render_primary` view — the one its
-`primary_avatar` template tag points `<img>` at. Seahub answers that view with a
-redirect to `/media/avatars/…`; this server has no `/media` prefix and serves the
-bytes directly instead, so a browser gets the image either way. The
-`/avatars/user/{email}/resized/{size}/` spelling released up to 0.1.23 answers a
-permanent redirect.
 
 ## Upload an avatar {#post-api-v2-1-user-avatar}
 
@@ -224,6 +204,7 @@ Administrator only; the segment is the email. Deletes the account and its data.
 An account that owns a shared or public library cannot be deleted until that
 library is made private again (`400`); this server refuses rather than silently
 revoking every recipient.
+
 ## Unseen messages {#get-api2-unseen-messages}
 
 `GET /api2/unseen_messages/`

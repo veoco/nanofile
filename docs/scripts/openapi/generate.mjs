@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Writes the committed OpenAPI documents from the hand-written API reference.
+// Writes the committed OpenAPI documents from the authored operation source.
 //
 //   npm run --prefix docs openapi
 //
-// Run it after changing a reference page, the route table or the overlay.
+// Run it after changing `docs/openapi/`, the route table or the overlay.
 // `npm run --prefix docs check` fails when the committed files are stale.
 //
 // Dependency-free on purpose: `npm run check` executes it before `npm ci`.
@@ -26,12 +26,12 @@ export function packageVersion() {
 const LOCALES = [
   {
     id: 'en',
-    pages: join(repoRoot, 'docs', 'reference', 'api'),
+    pages: join(repoRoot, 'docs', 'openapi', 'en'),
     target: join(repoRoot, 'docs', 'public', 'openapi.json'),
   },
   {
     id: 'zh',
-    pages: join(repoRoot, 'docs', 'zh', 'reference', 'api'),
+    pages: join(repoRoot, 'docs', 'openapi', 'zh'),
     target: join(repoRoot, 'docs', 'public', 'openapi.zh.json'),
   },
 ];

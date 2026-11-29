@@ -105,7 +105,7 @@ can change this; group sharing and folder-level sharing are not implemented. A
 public library is readable by every active account and can be synced read-only;
 the owner's quota still covers its content. An account that still owns a shared
 or public library cannot be deleted or demoted from administrator until the
-sharing is revoked. See the [API reference](/reference/api/sharing#library-sharing)
+sharing is revoked. See [Library sharing](/reference/api/#library-sharing)
 for the wire contract.
 
 `repo.size` is the logical size of the files in the library's HEAD, not the bytes on

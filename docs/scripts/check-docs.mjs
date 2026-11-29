@@ -12,6 +12,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  parseAnchors,
+  parseHeadings,
+  splitFrontmatter
+} from './lib/markdown.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../..')
@@ -40,62 +45,6 @@ function walk(dir) {
 
 function read(file) {
   return fs.readFileSync(file, 'utf8')
-}
-
-function splitFrontmatter(text) {
-  if (!text.startsWith('---\n')) return { frontmatter: '', body: text }
-  const end = text.indexOf('\n---\n', 4)
-  if (end === -1) return { frontmatter: '', body: text }
-  return { frontmatter: text.slice(4, end), body: text.slice(end + 5) }
-}
-
-function cleanHeadingText(value) {
-  return value
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/<[^>]+>/g, '')
-    .replace(/[*_`]/g, '')
-    .replace(/\s*\{#[^}]+\}\s*$/, '')
-    .trim()
-}
-
-function slugify(value) {
-  return encodeURIComponent(cleanHeadingText(value).toLowerCase().replace(/\s+/g, '-'))
-}
-
-function lenientSlug(value) {
-  return cleanHeadingText(value)
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
-}
-
-function parseHeadings(body) {
-  const headings = []
-  let fenced = false
-  for (const line of body.split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced
-      continue
-    }
-    if (fenced) continue
-    const match = /^(#{1,6})\s+(.*)$/.exec(line)
-    if (match) headings.push({ level: match[1].length, text: cleanHeadingText(match[2]) })
-  }
-  return headings
-}
-
-function parseAnchors(body, headings) {
-  const anchors = new Set()
-  for (const match of body.matchAll(/\{#([^}]+)\}/g)) anchors.add(match[1])
-  for (const heading of headings) {
-    const slug = slugify(heading.text)
-    anchors.add(slug)
-    anchors.add(decodeURIComponent(slug))
-    anchors.add(slug.toLowerCase())
-    anchors.add(lenientSlug(heading.text))
-  }
-  return anchors
 }
 
 function stripFences(body) {
@@ -169,6 +118,30 @@ function report(location, message) {
   errors.push(`${location}: ${message}`)
 }
 
+/** The operation ids of one committed OpenAPI document. */
+function readOperationIds(file) {
+  try {
+    const spec = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const ids = new Set()
+    for (const item of Object.values(spec.paths ?? {})) {
+      for (const operation of Object.values(item)) {
+        if (operation?.operationId) ids.add(operation.operationId)
+      }
+    }
+    return ids
+  } catch (error) {
+    report(path.relative(repoRoot, file), `cannot read the OpenAPI document (${error.message})`)
+    return new Set()
+  }
+}
+
+// The per-operation pages are VitePress dynamic routes, so the page map cannot
+// see them; their ids come from the committed documents instead.
+const operationIds = {
+  en: readOperationIds(path.join(docsDir, 'public', 'openapi.json')),
+  zh: readOperationIds(path.join(docsDir, 'public', 'openapi.zh.json'))
+}
+
 function warn(location, message) {
   warnings.push(`${location}: ${message}`)
 }
@@ -233,6 +206,12 @@ for (const section of SECTIONS) {
           href = decodeURIComponent(resolved)
         }
         const { pathname, hash } = normalizeUrl(href)
+        const operation = /^\/(zh\/)?reference\/api\/operations\/([a-z0-9-]+)$/.exec(pathname)
+        if (operation) {
+          const ids = operationIds[operation[1] ? 'zh' : 'en']
+          if (!ids.has(operation[2])) report(page.file, `link target does not exist: ${href}`)
+          continue
+        }
         const target = pages.get(pathname)
         if (!target) {
           report(page.file, `link target does not exist: ${href}`)
@@ -292,7 +271,18 @@ const MOVED = [
   ['/guide/start/clients', '/guide/use/clients'],
   ['/guide/start/people-tags', '/guide/use/people-tags'],
   ['/guide/start/ocr', '/guide/use/ocr'],
-  ['/guide/admin/account-security', '/guide/use/account-security']
+  ['/guide/admin/account-security', '/guide/use/account-security'],
+  // The per-topic endpoint pages became the interactive reference and the
+  // per-operation pages; the key-management prose moved into the credentials
+  // page.
+  ['/reference/api/accounts', '/reference/api/interactive'],
+  ['/reference/api/api-keys', '/reference/api/authentication'],
+  ['/reference/api/directories', '/reference/api/interactive'],
+  ['/reference/api/files', '/reference/api/interactive'],
+  ['/reference/api/history', '/reference/api/interactive'],
+  ['/reference/api/libraries', '/reference/api/interactive'],
+  ['/reference/api/metadata', '/reference/api/interactive'],
+  ['/reference/api/sharing', '/reference/api/interactive']
 ]
 for (const [from, to] of MOVED) {
   for (const prefix of ['', '/zh']) {
@@ -300,16 +290,16 @@ for (const [from, to] of MOVED) {
     const targetUrl = `${prefix}${to}`
     const target = pages.get(targetUrl)
     if (!target) {
-      warn(`redirect ${oldUrl}`, `target ${targetUrl} does not exist yet`)
+      report(`redirect ${oldUrl}`, `target ${targetUrl} does not exist`)
       continue
     }
     const redirectFile = path.join(docsDir, 'public', `${oldUrl.replace(/^\//, '')}.html`)
     if (!fs.existsSync(redirectFile)) {
-      warn(oldUrl, `missing static redirect ${path.relative(repoRoot, redirectFile)}`)
+      report(oldUrl, `missing static redirect ${path.relative(repoRoot, redirectFile)}`)
       continue
     }
     const html = read(redirectFile)
-    if (!html.includes(targetUrl)) warn(redirectFile, `does not point at ${targetUrl}`)
+    if (!html.includes(targetUrl)) report(redirectFile, `does not point at ${targetUrl}`)
   }
 }
 

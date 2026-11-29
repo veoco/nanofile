@@ -19,6 +19,11 @@ useTheme({
     fallbackLocale: 'en',
   },
   server: { allowCustomServer: true },
+  markdown: {
+    // Descriptions are hard-wrapped in the source; a soft line break is a
+    // space, not a <br>.
+    config: (md) => md.set({ breaks: false }),
+  },
 })
 </script>
 

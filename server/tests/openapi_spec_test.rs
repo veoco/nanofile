@@ -1,15 +1,15 @@
 //! Pins the committed OpenAPI documents to the route table.
 //!
 //! `docs/public/openapi.json` and `openapi.zh.json` are generated from the
-//! hand-written reference pages by `docs/scripts/openapi/generate.mjs`. This
-//! test is the other half of that contract: the operation set in the documents
-//! must equal `capability::route_inventory()` (which
-//! `capability_coverage_test` already pins to the router), the security
-//! requirements must match `required_access`, and the English and Chinese
-//! documents must describe the same operations.
+//! authored operation source in `docs/openapi/<locale>/` by
+//! `docs/scripts/openapi/generate.mjs`. This test is the other half of that
+//! contract: the operation set in the documents must equal
+//! `capability::route_inventory()` (which `capability_coverage_test` already
+//! pins to the router), the security requirements must match `required_access`,
+//! and the English and Chinese documents must describe the same operations.
 //!
-//! Regenerate with `npm run --prefix docs openapi` after a route or reference
-//! page change.
+//! Regenerate with `npm run --prefix docs openapi` after a route or source
+//! section change.
 
 use std::collections::{BTreeMap, BTreeSet};
 
