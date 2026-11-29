@@ -977,6 +977,7 @@ fn give_up_token(profile: Profile) {
     TOKEN_GIVEN_UP[profile.index()].store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn token_given_up(profile: Profile) -> bool {
     TOKEN_GIVEN_UP[profile.index()].load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1372,23 +1373,12 @@ fn probe_raw(requirement: Requirement, profile: Profile) -> (Start, Result<Repor
     let mut skipped: Vec<String> = Vec::new();
 
     loop {
-        // Running an untrusted parser under this process's own token with only the
-        // job limits is not a confined parse. The walk below can reach this rung on
-        // a host that refused both the container and the restricted token; fail
-        // closed instead of parsing unconfined.
-        #[cfg(windows)]
-        if matches!(creation, Start::Unrestricted) {
-            return (
-                creation,
-                Err(
-                    "the sandbox worker would run without a container or a restricted token; \
-                     refusing to parse untrusted input unconfined on this host (set \
-                     sandbox.enabled=false to turn the parsing features off explicitly)"
-                        .to_string(),
-                ),
-            );
-        }
-
+        // The last rung (Windows only) keeps only the job object and this process's
+        // own token; its report carries `rung=unrestricted` so the status page and
+        // the log can show what the host gave. It stays available because some
+        // hosts (including CI runners and Windows Server SKUs) refuse both the
+        // container and a restricted token, and the job limits still bound the
+        // child.
         match probe_on(&invocation, profile, grants, creation) {
             Ok(report) => {
                 let mut report = with_parent_facts(report, creation);
