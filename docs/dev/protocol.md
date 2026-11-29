@@ -73,9 +73,13 @@ Every request is classified as one of three credentials:
 - **Sync token** — bound to one library by construction and never accepted by the
   API surfaces; it is refused rather than treated as an account credential.
 
-The route-to-capability table lives in `server/src/domain/capability.rs`; a new
-route that is not classified fails closed. `server/tests/capability_coverage_test.rs`
-checks that the table covers every `/api2`, `/api/v2.1` and `/api` route.
+The route-to-capability table lives in `server/src/domain/capability/routes.rs`;
+a new route that is not classified fails closed. `server/tests/capability_coverage_test.rs`
+checks that the table covers every `/api2`, `/api/v2.1`, `/api` and `/repos/`
+route. A route that carries a library id outside the path must enforce it in the
+handler with `AuthUser::require_repo_read/write` or a `RepoScope` read/write
+filter, and add a case to `server/tests/scope_escape_test.rs`; the capability,
+denial and success matrices live in `server/tests/capabilities.rs`.
 
 ## Verified against upstream
 

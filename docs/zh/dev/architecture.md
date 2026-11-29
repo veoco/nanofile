@@ -33,7 +33,7 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 
 ## 领域模型
 
-`domain` 放的是授权模型而不是持久化实体：`Capability`/`CapabilitySet`（路由表按方法字符串分类）、`Credential`（会话、API 密钥或同步令牌及其资料库范围）、`RepoScope`、令牌过期规则、设备与会话来源取值，以及仓储返回的 API-key 视图（`ApiKeyLookup`、`ApiKeyBinding`）。它可以引用 `infra::entity` 的数据形状，但不持有数据库连接或 HTTP 类型；需要成员行的检查位于 `service::permission`。
+`domain` 放的是授权模型而不是持久化实体：`Capability`/`CapabilitySet`（路由表按方法字符串分类）、`Credential`（会话、API 密钥或同步令牌及其资料库范围）、`RepoScope`（每个绑定库的 `r`/`rw` 上限，读写过滤分开）、令牌过期规则、设备与会话来源取值，以及仓储返回的 API-key 视图（`ApiKeyLookup`、`ApiKeyBinding`）。它可以引用 `infra::entity` 的数据形状，但不持有数据库连接或 HTTP 类型；需要成员行的检查位于 `service::permission`。
 
 ## 依赖规则
 

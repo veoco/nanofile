@@ -162,6 +162,7 @@ pub mod metadata;
 pub mod notifications;
 pub mod password;
 pub mod reindex;
+pub mod repo_password;
 pub mod repos;
 pub mod search;
 pub mod server_info;

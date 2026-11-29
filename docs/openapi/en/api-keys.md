@@ -2,7 +2,7 @@
 
 Source: `server/src/handler/api_key.rs`, `server/src/handler/credential.rs`,
 `server/src/handler/devices.rs`, `server/src/service/api_key.rs`,
-`server/src/domain/capability.rs`.
+`server/src/domain/capability/`.
 
 ## Get the capability catalog {#get-api2-api-keys-catalog}
 

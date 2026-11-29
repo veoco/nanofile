@@ -38,7 +38,8 @@ and `inference` itself depends only on its two numeric kernels.
 `domain` holds the authorization model rather than the persisted entities:
 `Capability`/`CapabilitySet` (the route table classifies method strings),
 `Credential` (a session, API key or sync token plus its repository scope),
-`RepoScope`, the token-expiry rule, device/session-source values, and the API-key
+`RepoScope` (each bound library's `r`/`rw` ceiling, with separate read and write
+filters), the token-expiry rule, device/session-source values, and the API-key
 views (`ApiKeyLookup`, `ApiKeyBinding`) the repository returns. It may refer to
 `infra::entity` shapes, but never a database connection or an HTTP type; checks
 that need the membership row live in `service::permission`.
