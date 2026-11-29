@@ -6,10 +6,12 @@
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview",
-    "check": "node scripts/check-docs.mjs"
+    "openapi": "node scripts/openapi/generate.mjs",
+    "check": "node scripts/check-docs.mjs && node scripts/openapi/check.mjs"
   },
   "devDependencies": {
-    "vitepress": "^1.6.4"
+    "vitepress": "^1.6.4",
+    "vitepress-openapi": "^0.2.22"
   },
   "allowScripts": {
     "esbuild@0.21.5": true
