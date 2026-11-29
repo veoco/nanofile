@@ -101,6 +101,27 @@ same change.
   Chinese prose.
 - A native speaker reviews the Chinese page; the checker cannot judge meaning.
 
+## READMEs
+
+`README.md` and `README.zh-CN.md` are the project's landing page: GitHub shows
+them, and the release workflow copies `README.md` into every archive, so the text
+has to stand on its own offline.
+
+- The Features list is a landing summary, not a changelog: one bullet per topic,
+  one line each, at most eight. Eight cards are two rows of four on the home page,
+  because VitePress renders a feature count above three that is not a multiple of
+  three as `grid-4`; a ninth card leaves the second row short.
+- The same labels, in the same order, are the site home page's cards and
+  `what-is-nanofile`'s "What it is" list, which adds "One binary". Change the three
+  surfaces together; `node tools/check-readme.mjs` fails when they disagree.
+- Detail belongs on the owner page. A new capability joins an existing bullet
+  (admin console, optional media) or replaces one; it does not grow the bullet a
+  second sentence.
+- Both READMEs change in the same commit.
+- A site link in a README is a real link: moving a page means updating the
+  READMEs, and the same script resolves every link under
+  `https://veoco.github.io/nanofile/` against `docs/`.
+
 ## Links and anchors
 
 - Site-internal links are absolute and clean: `/guide/use/files-and-sharing`, not a
@@ -130,6 +151,7 @@ same change.
 - [ ] A concept page explains “why”, not only “what”.
 - [ ] UI labels match the locale files.
 - [ ] Every internal link and anchor resolves, in both languages.
+- [ ] The READMEs name the same features as the site home page and `what-is-nanofile`.
 - [ ] The Chinese page has the same depth and heading structure.
 - [ ] `npm run --prefix docs check` and `npm run --prefix docs build` pass.
 - [ ] The page is in the sidebar; a key page is also linked from the guide index.

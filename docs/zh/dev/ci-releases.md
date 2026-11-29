@@ -8,6 +8,8 @@
 
 - **`lint`**（Linux）—— `cargo fmt --check`、整个 workspace 的 clippy、rustdoc 与依赖守卫。
 - **`comment-hygiene`**（Linux）—— 用 `node tools/check-comments.mjs` 检查错位的模块文档与 mojibake。
+- **`readme`**（Linux）—— 用 `node tools/check-readme.mjs` 让 README 的特性列表与站内链接跟站点保持一致。
+- **`layering`**（Linux）—— 用 `node tools/check-layering.mjs` 把 `docs/dev/architecture.md` 里的模块依赖方向变成门禁。
 - **`lint-platforms`**（macOS、Windows）—— 针对 Linux runner 永远不会编译的 `cfg` 代码跑 clippy 与 rustdoc。
 - **`tray-check`**（Linux、macOS、Windows）—— 可选 tray feature 的 clippy 与单元测试。
 - **`tests`**（Linux x86_64 与 arm64、macOS arm64、Windows amd64）—— Rust 套件（不含 OCR）。

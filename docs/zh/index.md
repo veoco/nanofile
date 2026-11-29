@@ -19,22 +19,25 @@ features:
     details: 官方 Seafile 桌面端与移动端客户端可直接连接，无需另装 seaf-server + seahub。
   - icon: 🖥️
     title: 网页界面
-    details: 在浏览器里浏览、预览、下载、收藏，查看动态与回收站。
+    details: 在浏览器里浏览、预览、上传、下载、收藏、搜索，查看动态与回收站。
   - icon: 🔗
     title: 分享
     details: 分享链接支持密码、过期时间与查看次数；支持匿名上传链接。
   - icon: 🔐
-    title: 登录安全
-    details: 两步验证（TOTP）、受信设备、登录失败锁定，以及供第三方工具使用的 API 密钥。
+    title: 账号与安全
+    details: 两步验证（TOTP）、受信设备、登录失败锁定、会话，以及供第三方工具使用的 API 密钥。
   - icon: ⚙️
     title: 管理后台
-    details: 用户、配额、邮件、系统设置与后台任务，全部在网页里管理。
+    details: 用户、配额、注册、邮件、资料库共享、系统设置与后台任务，全部在网页里管理。
   - icon: 🧱
     title: 受限解析
     details: 所有读取用户内容的解析器都在独立进程中运行，受内存、CPU 与时间上限约束。
   - icon: 👤
     title: 自动人物标签
     details: 可选的人脸检测，给照片打上「人物 / 单人 / 合影」标签；只保存计数，不保存身份或生物特征模板。
+  - icon: 🔍
+    title: 图片与 PDF 文字识别（OCR）
+    details: 可选的本地 OCR 把图片与没有文本层的 PDF 页中的文字写入搜索索引。
 ---
 
 ## 从这里开始

@@ -89,6 +89,9 @@ release profile 说明与 `cargo bloat` 命令见[构建](/zh/dev/build#二进�
 | Job | 平台 | 内容 |
 |---|---|---|
 | `lint` | Linux | `cargo fmt --check`、clippy、rustdoc、依赖守卫 |
+| `comment-hygiene` | Linux | 错位的模块文档与 mojibake |
+| `readme` | Linux | README 特性列表与站内链接 |
+| `layering` | Linux | 模块依赖方向 |
 | `lint-platforms` | macOS、Windows | 针对平台 `cfg` 代码的 clippy 与 rustdoc |
 | `tray-check` | Linux、macOS、Windows | `tray` feature 的 clippy 与单元测试 |
 | `tests` | Linux x86_64/arm64、macOS arm64、Windows amd64 | Rust 套件（不含 OCR） |

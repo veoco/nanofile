@@ -11,14 +11,14 @@ seahub stack.
 
 ## Features
 
-- **File sync** — the official Seafile clients keep libraries in sync automatically.
-- **Web interface** — browse, preview, download, star, activity feed and trash.
-- **Sharing** — share links with a password, an expiry and a view count; anonymous upload links. Administrators can also share a library with selected users (read-only or read-write) or publish it read-only to every account.
-- **Sign-in security** — TOTP two-factor authentication, trusted devices, login lockout and API keys.
-- **Admin console** — users, quotas, email delivery, system settings and background tasks.
-- **Confined parsing** — document, image, EXIF, media, face detection and OCR parsing runs in bounded child processes.
-- **Automatic people tags** — optional local face detection tags photos as People / Single person / Group photo; no identity or biometric template is stored.
-- **Text in images and scanned PDFs** — optional local OCR adds the text in images and in PDF pages without a text layer to the full-text index, so they are found by their words.
+- **Seafile-compatible sync** — the official Seafile desktop and mobile clients keep libraries in sync.
+- **Web interface** — browse, preview, upload, download, star, search, activity feed and trash.
+- **Sharing** — share links with a password, an expiry and a view count, plus anonymous upload links.
+- **Accounts and security** — two-factor authentication, trusted devices, login lockout, sessions and API keys.
+- **Admin console** — users, quotas, registration, email, library sharing, system settings and background tasks.
+- **Confined parsing** — every parser that reads user content runs in a bounded child process.
+- **Automatic people tags** — optional local face detection labels photos People, Single person or Group photo.
+- **Text in images and PDFs (OCR)** — optional local OCR makes the text in images and scanned pages searchable.
 
 ## Quick start
 

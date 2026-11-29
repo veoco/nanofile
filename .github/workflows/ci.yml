@@ -71,6 +71,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust == 'true' || github.event.forced == true || inputs.force == true }}
       frontend: ${{ steps.filter.outputs.frontend == 'true' || github.event.forced == true || inputs.force == true }}
       comments: ${{ steps.filter.outputs.comments == 'true' || github.event.forced == true || inputs.force == true }}
+      readme: ${{ steps.filter.outputs.readme == 'true' || github.event.forced == true || inputs.force == true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -120,6 +121,18 @@ jobs:
               - '**/*.ts'
               - '**/*.toml'
               - '**/*.md'
+              - '.github/workflows/**'
+            # The README guard compares the two root READMEs with the site home
+            # page and `what-is-nanofile`, in both languages: an edit on either
+            # side has to run it.
+            readme:
+              - 'README.md'
+              - 'README.zh-CN.md'
+              - 'docs/index.md'
+              - 'docs/zh/index.md'
+              - 'docs/guide/start/what-is-nanofile.md'
+              - 'docs/zh/guide/start/what-is-nanofile.md'
+              - 'tools/check-readme.mjs'
               - '.github/workflows/**'
 
   # ── Formatting + linting (single job to reuse checkout/toolchain) ────
@@ -240,6 +253,24 @@ jobs:
         with:
           node-version: 24
       - run: node tools/check-comments.mjs
+
+  # ── README feature list ─────────────────────────────────────────────
+  # The root READMEs are the GitHub landing page and ship inside every release
+  # archive; their Features list is a copy of the site's. Nothing read the three
+  # surfaces together, so the list grew a bullet with a release and OCR reached
+  # the READMEs but never the home page. The guard also resolves the READMEs'
+  # site links, which the guide checker cannot see.
+  readme:
+    name: README guard
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.readme == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - run: node tools/check-readme.mjs
 
   # Module dependency directions are conventions, not compiler errors: a
   # `crate::service` import inside `repository` builds and reads like any other

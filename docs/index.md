@@ -19,22 +19,25 @@ features:
     details: The official Seafile desktop and mobile clients connect directly, with no separate seaf-server and seahub stack.
   - icon: 🖥️
     title: Web interface
-    details: Browse, preview, download, star, follow the activity feed and restore from the trash in the browser.
+    details: Browse, preview, upload, download, star, search, follow the activity feed and restore from the trash.
   - icon: 🔗
     title: Sharing
     details: Share links with a password, an expiry and a view count, plus anonymous upload links into a library.
   - icon: 🔐
-    title: Sign-in security
-    details: TOTP two-factor authentication, trusted devices, login lockout and API keys for third-party tools.
+    title: Accounts and security
+    details: TOTP two-factor authentication, trusted devices, login lockout, sessions and API keys for third-party tools.
   - icon: ⚙️
     title: Admin console
-    details: Users, quotas, email delivery, system settings and background tasks, all from the web interface.
+    details: Users, quotas, registration, email delivery, library sharing, system settings and background tasks, all from the web interface.
   - icon: 🧱
     title: Confined parsing
     details: Every parser that reads user content runs in a separate process with memory, CPU and time bounds.
   - icon: 👤
     title: Automatic people tags
     details: Optional local face detection tags photos as People, Single person or Group photo. Only a count is stored — no identity or biometric template.
+  - icon: 🔍
+    title: Text in images and PDFs (OCR)
+    details: Optional local OCR puts the text in images and in PDF pages without a text layer into the search index.
 ---
 
 ## Start here

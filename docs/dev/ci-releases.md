@@ -11,6 +11,10 @@ started manually with "Run workflow". A paths filter decides which jobs run:
   and the dependency guards.
 - **`comment-hygiene`** (Linux) — `node tools/check-comments.mjs` for misplaced
   module documents and mojibake.
+- **`readme`** (Linux) — `node tools/check-readme.mjs` keeps the README feature
+  list and the READMEs' site links in step with the site.
+- **`layering`** (Linux) — `node tools/check-layering.mjs` turns the module
+  dependency directions in `docs/dev/architecture.md` into a gate.
 - **`lint-platforms`** (macOS, Windows) — clippy and rustdoc for the `cfg`-gated code that the
   Linux runner never compiles.
 - **`tray-check`** (Linux, macOS, Windows) — clippy and unit tests for the optional

@@ -20,6 +20,7 @@ cargo machete
 NANOFILE_TEST_FFMPEG_PATH="$(command -v ffmpeg)" cargo test --workspace --no-fail-fast
 cargo test --workspace --doc
 node tools/check-comments.mjs
+node tools/check-readme.mjs
 node --test "server/frontend/**/*.test.js"
 cargo audit
 ```
@@ -63,6 +64,7 @@ npm run --prefix docs preview   # http://localhost:4173/nanofile/
 - 移动页面时，在 `docs/public/` 下加静态重定向，并更新 sidebar、指南索引与 README。
 - 正文里的 `<owner>` 这类尖括号占位符要放进反引号；代码块之外会被当成 HTML。
 - `docs/public/favicon.svg` 是 `server/static/img/favicon.svg` 的副本。
+- `node tools/check-readme.mjs` 让 README 的特性列表与站内链接跟 `docs/` 同步。
 - 页面类型、模板、术语与审校清单见[文档](/zh/dev/documentation)。checker 在 docs workflow 里运行，API 参考测试也在那里运行。
 
 ## 提交信息

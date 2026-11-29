@@ -20,6 +20,7 @@ cargo machete
 NANOFILE_TEST_FFMPEG_PATH="$(command -v ffmpeg)" cargo test --workspace --no-fail-fast
 cargo test --workspace --doc
 node tools/check-comments.mjs
+node tools/check-readme.mjs
 node --test "server/frontend/**/*.test.js"
 cargo audit
 ```
@@ -90,6 +91,8 @@ npm run --prefix docs preview   # http://localhost:4173/nanofile/
 - Put angle-bracket placeholders such as `<owner>` in backticks; outside code
   fences they are parsed as HTML.
 - `docs/public/favicon.svg` is a copy of `server/static/img/favicon.svg`.
+- `node tools/check-readme.mjs` keeps the README feature list and the READMEs'
+  site links in step with `docs/`.
 - See [Documentation](/dev/documentation) for page types, templates, terminology and
   the review checklist. The checker runs in the docs workflow; the API reference test
   runs there too.

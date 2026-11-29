@@ -88,6 +88,16 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 - 使用中文标点和中文引号。中文正文里不要留 ASCII 引号。
 - 中文由母语者审校；checker 判断不了语义。
 
+## README
+
+两个根 README 是项目门面：GitHub 直接展示，发布流程还会把 `README.md` 复制进每个归档，所以文字要能离线独立成立。
+
+- 特性列表是落地页摘要，不是更新日志：一个主题一条，每条一行，最多 8 条。首页 8 张卡片正好两行四列——VitePress 对「大于 3 且不是 3 的倍数」的数量渲染 `grid-4`，第 9 张会让第二行短一格。
+- 同一组标签、同一顺序，也是站点首页卡片与 `what-is-nanofile` 的「它是什么」列表（该列表多一条「一个二进制」）。三处一起改；`node tools/check-readme.mjs` 会在不一致时失败。
+- 细节写在 owner 页面。新能力并入已有的某条（管理后台、可选媒体）或替换掉一条，不要给某条再补一句。
+- 两个 README 在同一个提交里改。
+- README 里的站内链接是真实链接：移动页面时同步改 README，同一个脚本会把 `https://veoco.github.io/nanofile/` 下的每个链接对照 `docs/` 解析。
+
 ## 链接与锚点
 
 - 站内链接用绝对路径和 clean URL：`/guide/use/files-and-sharing`，不要用相对的 `.md` 路径。
@@ -110,6 +120,7 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 - [ ] 概念页解释“为什么”，不只说“是什么”。
 - [ ] UI 文案与 locale 文件一致。
 - [ ] 两种语言的所有内部链接和锚点都能解析。
+- [ ] README 与站点首页、`what-is-nanofile` 列出同一组特性。
 - [ ] 中文页面深度与标题结构一致。
 - [ ] `npm run --prefix docs check` 与 `npm run --prefix docs build` 通过。
 - [ ] 页面在 sidebar 中；关键页面还会从指南索引链接过去。

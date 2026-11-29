@@ -112,6 +112,9 @@ profile notes and the `cargo bloat` command.
 | Job | Platforms | What it does |
 |---|---|---|
 | `lint` | Linux | `cargo fmt --check`, clippy, rustdoc, dependency guards |
+| `comment-hygiene` | Linux | misplaced module documents and mojibake |
+| `readme` | Linux | the README feature list and its site links |
+| `layering` | Linux | module dependency directions |
 | `lint-platforms` | macOS, Windows | clippy and rustdoc for the platform-specific `cfg` code |
 | `tray-check` | Linux, macOS, Windows | clippy and unit tests for the `tray` feature |
 | `tests` | Linux x86_64/arm64, macOS arm64, Windows amd64 | the Rust suite minus OCR |

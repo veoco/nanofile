@@ -17,20 +17,22 @@ Seafile data directory.
 
 - **One binary.** The server, the web interface and the background workers are the
   same executable. There is no PHP, Python or Java runtime.
-- **Seafile clients.** The official desktop and mobile clients connect directly and
-  keep libraries in sync.
+- **Seafile-compatible sync.** The official desktop and mobile clients connect
+  directly and keep libraries in sync.
 - **Web interface.** Browse, preview, upload, download, star, search, follow the
   activity feed and restore from the trash in the browser.
 - **Sharing.** Password-protected share links with an expiry and a view count, plus
   anonymous upload links into a library.
 - **Accounts and security.** Two-factor authentication, trusted devices, login
   lockout, sessions, sync tokens and API keys.
-- **Admin console.** Users, quotas, registration, email, sharing policy, system
+- **Admin console.** Users, quotas, registration, email, library sharing, system
   settings and background tasks.
-- **Confined parsing.** Document, image, EXIF, media, face detection and OCR parsing
-  runs in bounded child processes, not inside the server process.
-- **Optional media features.** Automatic people tags and OCR for images and scanned
-  PDFs, both off by default.
+- **Confined parsing.** Every parser that reads user content runs in a bounded child
+  process, not inside the server process.
+- **Automatic people tags.** Optional local face detection labels photos as People,
+  Single person or Group photo; no identity or biometric template is stored.
+- **Text in images and PDFs (OCR).** Optional local OCR adds the text in images and
+  in PDF pages without a text layer to the full-text index.
 
 ## Seafile compatibility
 
