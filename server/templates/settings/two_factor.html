@@ -130,7 +130,11 @@
         <p class="desc">{{ t.tr("settings.two_factor_desc") }}</p>
         <p class="desc">{{ t.tr("twofactor.setup_need") }}</p>
         <div class="body">
-            <button type="submit" class="btn btn-solid">{{ t.tr("twofactor.setup") }}</button>
+            <label for="setup-password" class="form-label">{{ t.tr("common.password") }}</label>
+            <input type="password" name="password" id="setup-password" required
+                   autocomplete="current-password"
+                   class="mt-1 input">
+            <button type="submit" class="btn btn-solid mt-4">{{ t.tr("twofactor.setup") }}</button>
         </div>
     </form>
 </div>

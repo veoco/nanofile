@@ -1412,11 +1412,39 @@ async fn test_two_factor_qr_only_while_setup_pending() {
         "without a 2FA row there is no pending setup to serve"
     );
 
-    // Start setup from the POST form: the page GET is read-only.
+    // Start setup from the POST form: the page GET is read-only. Enabling a second
+    // factor requires the current password, so a stolen session alone cannot do it.
     let csrf = settings_csrf_token(&client, &base).await;
     let resp = client
         .post(format!("{base}/settings/two-factor/setup/"))
-        .form(&[("csrf_token", csrf.as_str())])
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("password", "wrong-password"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "a wrong password re-renders the page instead of starting setup"
+    );
+    assert!(
+        fixture
+            .server
+            .repos
+            .user_2fa
+            .find_by_user_id(fixture.user_id)
+            .await
+            .unwrap()
+            .is_none(),
+        "no pending secret may be created without the current password"
+    );
+
+    let csrf = settings_csrf_token(&client, &base).await;
+    let resp = client
+        .post(format!("{base}/settings/two-factor/setup/"))
+        .form(&[("csrf_token", csrf.as_str()), ("password", "password")])
         .send()
         .await
         .unwrap();

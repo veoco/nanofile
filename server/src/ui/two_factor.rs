@@ -52,6 +52,15 @@ pub struct VerifyForm {
 }
 
 #[derive(Deserialize)]
+pub struct SetupForm {
+    /// Current account password: starting a second factor is an account-security
+    /// boundary, and a stolen session alone must not be able to bind an attacker's
+    /// authenticator.
+    pub password: String,
+    pub csrf_token: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct DisableForm {
     pub password: String,
     pub csrf_token: Option<String>,
@@ -137,15 +146,17 @@ pub async fn setup_page(
 pub async fn setup_2fa(
     user: WebUser,
     State(state): State<Arc<AppState>>,
-    Form(form): Form<std::collections::HashMap<String, String>>,
+    Form(form): Form<SetupForm>,
 ) -> Result<impl IntoResponse, AppError> {
     crate::middleware::csrf::check_form_csrf(
         &state,
         &user.session_token,
-        form.get("csrf_token").map(|s| s.as_str()),
+        form.csrf_token.as_deref(),
     )?;
 
-    // Already enabled: never leak or rotate the existing secret/codes.
+    // Already enabled: never leak or rotate the existing secret/codes. Checked
+    // before the password so the page's normal "already enabled" answer does not
+    // depend on a password prompt.
     if state
         .repos
         .user_2fa
@@ -160,6 +171,44 @@ pub async fn setup_2fa(
             .await
             .map(|html| (StatusCode::OK, html).into_response());
     }
+
+    // Enabling a second factor is an account-security boundary: require the current
+    // password, not just the session. A session stolen before 2FA was on could
+    // otherwise bind the attacker's authenticator, locking the owner out even after
+    // a password reset. The attempt goes through the same budget the disable form
+    // uses, so this form is not a free password oracle.
+    let rate_key = format!("2fa_setup:{}", user.user_id);
+    if !state.auth_limiters.disable_2fa.check_and_record(&rate_key) {
+        return Err(AppError::TooManyRequests);
+    }
+    let user_record = state
+        .repos
+        .user
+        .find_by_id(user.user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    if !verify_password_async(
+        form.password.clone(),
+        user_record.password_hash.clone(),
+        state.config().auth.password_hash_iterations,
+    )
+    .await
+    {
+        return render_page(
+            &user,
+            &state,
+            Some(
+                I18n::get(user.language.as_deref())
+                    .tr("twofactor.incorrect_password")
+                    .to_string(),
+            ),
+            None,
+            None,
+        )
+        .await
+        .map(|html| (StatusCode::OK, html).into_response());
+    }
+    state.auth_limiters.disable_2fa.clear(&rate_key);
 
     // Creates a fresh secret when none is pending; keeps an existing pending
     // secret otherwise (idempotent against double submission).

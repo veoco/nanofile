@@ -72,6 +72,11 @@ test("enable 2FA, log in with a backup code, then disable it", async ({ browser 
     // GET is read-only now (no side effects): start setup via the POST form,
     // then read the pending secret it renders.
     await page.goto("/settings/two-factor/");
+    // Enabling a second factor requires the current password (a stolen session
+    // alone must not be able to bind an authenticator).
+    await page
+      .locator('form[action="/settings/two-factor/setup/"] input[name="password"]')
+      .fill(password);
     await page
       .locator('form[action="/settings/two-factor/setup/"] button[type="submit"]')
       .click();
