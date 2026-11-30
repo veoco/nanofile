@@ -41,8 +41,7 @@ pub struct KeyAuthority {
 impl KeyAuthority {
     /// Resolve a stored row into an authority. An unknown stored capability id is
     /// an internal error, never a silently dropped grant: a key must not end up
-    /// *more* permissive than the database says. Retired ids are the exception —
-    /// see [`CapabilitySet::parse_stored`]: they name grants nothing enforced.
+    /// *more* permissive than the database says.
     pub fn from_lookup(lookup: &ApiKeyLookup) -> Result<Self, AppError> {
         let ids: Vec<String> = lookup
             .key
@@ -52,7 +51,7 @@ impl KeyAuthority {
             .filter(|id| !id.is_empty())
             .map(str::to_string)
             .collect();
-        let capabilities = CapabilitySet::parse_stored(&ids).map_err(|error| {
+        let capabilities = CapabilitySet::parse(&ids).map_err(|error| {
             AppError::Internal(format!("api key {} has {error}", lookup.key.id))
         })?;
         let mut repos = HashMap::with_capacity(lookup.bindings.len());
@@ -184,17 +183,6 @@ mod tests {
             KeyAuthority::from_lookup(&lookup("file.rede", false, &[("a", "rw")])).is_err(),
             "an unreadable grant must not be ignored"
         );
-    }
-
-    #[test]
-    fn retired_stored_capabilities_are_dropped_not_rejected() {
-        // Retired ids name grants no build ever enforced; dropping them keeps an
-        // old key usable without widening it, because nothing consults them.
-        let authority =
-            KeyAuthority::from_lookup(&lookup("file.read,history.write", false, &[("a", "rw")]))
-                .expect("retired ids must not break the key");
-        assert!(authority.has(Capability::FileRead));
-        assert_eq!(authority.capabilities.len(), 1, "only the live id survives");
     }
 
     #[test]

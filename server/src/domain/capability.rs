@@ -127,7 +127,7 @@ impl Capability {
     /// Every capability, in discriminant order.
     ///
     /// Only capabilities with an enforcement point appear here: offering a grant
-    /// nothing consults would be a lie (removed ids live in [`RETIRED_IDS`]).
+    /// nothing consults would be a lie.
     pub const ALL: [Capability; 39] = [
         Capability::AccountRead,
         Capability::AccountWrite,
@@ -218,10 +218,6 @@ impl Capability {
         Capability::ALL.iter().copied().find(|c| c.id() == id)
     }
 
-    pub fn is_retired(id: &str) -> bool {
-        RETIRED_IDS.contains(&id)
-    }
-
     const fn bit(self) -> u128 {
         1u128 << (self as u32)
     }
@@ -301,22 +297,6 @@ impl Capability {
         matches!(self, Capability::KeyRead | Capability::KeyWrite)
     }
 }
-
-/// Identifiers that were once grantable and are not any more.
-///
-/// A capability is offered only while something enforces it. `history.write`
-/// was grantable from v0.1.15 until the revision restore became
-/// `operation=revert` on the file endpoint, so a key minted in that window may
-/// still name it. The other identifiers once listed here (`invitation.*`,
-/// `history.manage`, `member.*`, `group.read`) never left the initial-release
-/// window and no released key can carry them.
-///
-/// A stored list may still name `history.write`: a key minted from `full` or
-/// `readonly_all` before this build carries it. Stored lists drop it
-/// ([`CapabilitySet::parse_stored`]) — a grant nothing consults cannot make a key
-/// more permissive — while client input remains strict ([`CapabilitySet::parse`]
-/// rejects a retired id rather than accepting a no-op).
-pub const RETIRED_IDS: &[&str] = &["history.write"];
 
 /// Capabilities implied by another capability, applied on parse so a stored list
 /// never needs the implied entries: a client posting only `file.write` still gets
@@ -446,8 +426,8 @@ impl CapabilitySet {
     /// Parse an identifier list and expand the implication closure.
     ///
     /// An unknown id is an error rather than a silent drop: a typo must not
-    /// produce a key lacking the access its creator intended. Client input path;
-    /// stored lists use [`CapabilitySet::parse_stored`], which tolerates retirement.
+    /// produce a key lacking the access its creator intended. Stored lists are
+    /// strict as well; retired ids were rewritten by migration before this build.
     pub fn parse(ids: &[String]) -> Result<CapabilitySet, UnknownCapability> {
         let mut set = CapabilitySet::EMPTY;
         for id in ids {
@@ -457,19 +437,6 @@ impl CapabilitySet {
         }
         set.expand();
         Ok(set)
-    }
-
-    /// Parse an identifier list that came out of the database.
-    ///
-    /// Retired ids ([`RETIRED_IDS`]) are dropped, so a key minted before a
-    /// retirement keeps working; one that is neither live nor retired is an error.
-    pub fn parse_stored(ids: &[String]) -> Result<CapabilitySet, UnknownCapability> {
-        let live: Vec<String> = ids
-            .iter()
-            .filter(|id| !Capability::is_retired(id))
-            .cloned()
-            .collect();
-        CapabilitySet::parse(&live)
     }
 
     /// Expand every capability to its full implication closure.
@@ -503,7 +470,7 @@ impl CapabilitySet {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect();
-        CapabilitySet::parse_stored(&ids)
+        CapabilitySet::parse(&ids)
     }
 
     pub fn to_canonical(&self) -> String {
@@ -560,16 +527,6 @@ mod tests {
             assert_eq!(Capability::from_id(capability.id()), Some(capability));
         }
         assert_eq!(Capability::from_id("file.upload"), None);
-        // A retired id is out of the catalog but still recognised as retired.
-        for id in RETIRED_IDS {
-            assert_eq!(
-                Capability::from_id(id),
-                None,
-                "{id} must be out of the catalog"
-            );
-            assert!(Capability::is_retired(id));
-        }
-        assert!(!Capability::is_retired("file.upload"));
     }
 
     #[test]
@@ -702,24 +659,6 @@ mod tests {
         let err = CapabilitySet::parse(&["file.rede".to_string()]).unwrap_err();
         assert_eq!(err.0, "file.rede");
         assert_eq!(err.to_string(), "unknown capability: file.rede");
-    }
-
-    #[test]
-    fn retired_ids_are_dropped_from_stored_lists_but_rejected_as_input() {
-        // A key minted by an older build keeps working with what we can enforce.
-        let parsed = CapabilitySet::from_canonical("history.write,file.read")
-            .expect("stored lists tolerate retirement");
-        assert_eq!(parsed, set(&["file.read"]));
-        assert_eq!(parsed.to_canonical(), "file.read");
-
-        // Client input stays strict: a grant that does nothing must be refused,
-        // not silently accepted.
-        for id in RETIRED_IDS {
-            assert!(
-                CapabilitySet::parse(&[(*id).to_string()]).is_err(),
-                "{id} must not be accepted from a client"
-            );
-        }
     }
 
     #[test]

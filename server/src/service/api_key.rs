@@ -449,14 +449,13 @@ fn resolve_expiry(config: &AuthConfig, expiry: KeyExpiry) -> Result<Option<i64>,
 }
 
 fn view_of(key: api_key::Model, repos: Vec<(String, String)>) -> ApiKeyView {
-    // Splitting the stored list is lenient on purpose, so a row carrying an id this
-    // build does not know still lists; retired ids are the exception, as they can no
-    // longer be granted.
+    // The stored list is re-split for the view; unknown ids cannot reach here
+    // because the key would have failed to parse when it was loaded.
     let capabilities = key
         .capabilities
         .split(',')
         .map(str::trim)
-        .filter(|id| !id.is_empty() && !Capability::is_retired(id))
+        .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect();
     ApiKeyView {
@@ -535,16 +534,10 @@ mod tests {
             !entries.iter().any(|entry| entry.id.starts_with("admin.")),
             "admin capabilities are hidden from non-admins"
         );
-        // The catalog only offers what something enforces, and never a retired id.
+        // The catalog only offers what something enforces.
         assert!(
             entries.iter().all(|entry| !entry.enforced_by.is_empty()),
             "a capability with no enforcement point must not be offered"
-        );
-        assert!(
-            entries
-                .iter()
-                .all(|entry| !Capability::is_retired(entry.id)),
-            "retired capabilities must not be offered"
         );
         assert!(entries.iter().any(|entry| entry.id == "search.write"));
         let trash = entries
