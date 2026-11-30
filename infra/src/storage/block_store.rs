@@ -328,6 +328,7 @@ impl BlockStorage {
 
     // Layout / migration helpers. They work on raw files for the one-shot legacy
     // migration and live on the concrete backend, bypassing the encryption decorator.
+    // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
 
     /// Top-level directories of the legacy flat layout: entries of the block root whose
     /// name is exactly two hex digits. The per-repository layout keeps data under

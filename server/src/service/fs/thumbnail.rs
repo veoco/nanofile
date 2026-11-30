@@ -508,6 +508,9 @@ pub async fn purge_media_scratch(temp_dir: &Path) -> usize {
 /// Only this layout is assumed: one directory per repo (the name is a hash, so it is not decoded),
 /// each holding `…_<size>.<ext>` entries. Deeper levels are not descended into, and a file that does
 /// not end in `_<size>` is counted and skipped.
+///
+/// Upgrade compatibility: the old sizes were written up to 0.1.14; see
+/// `docs/dev/upgrade-compatibility.md`.
 pub async fn purge_legacy_cache_files(
     thumbnail_dir: &Path,
 ) -> Result<ThumbnailCachePurge, AppError> {

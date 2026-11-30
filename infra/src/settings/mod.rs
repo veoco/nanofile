@@ -427,6 +427,7 @@ impl SettingsPolicy {
         // sets the value, so silently dropping the key would stop it from winning.
         // The sharing master now stands for two settings, so one old name expands;
         // a plain rename is the same table with one new name.
+        // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
         const RENAMED_KEYS: &[(&str, &[&str])] = &[
             (
                 "server.share_link_enabled",

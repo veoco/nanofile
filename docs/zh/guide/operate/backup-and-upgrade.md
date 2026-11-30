@@ -77,6 +77,7 @@ sudo systemctl start nanofile
 - **静态加密**：一直以 `on` 模式运行的部署没有转换完成标记。升级后的第一次启动会进入迁移读窗口并在后台写下标记，不需要人工步骤；这次启动的日志里会有告警，转换被中断也会续跑。见[静态加密块存储](/zh/guide/admin/security#at-rest-block-encryption)。
 - **后台运行的部署**：换完二进制 `systemctl restart`（见[后台运行与自启动](/zh/guide/deploy/running-in-background)）；Windows 服务同样要先停再换，见[Windows 服务与桌面托盘](/zh/guide/deploy/desktop-and-service)。
 - **容器**：`docker compose pull && docker compose up -d`，数据卷保持不变；升级后若权限不对，先 `chown -R 1000:1000 data`（见[Docker 部署](/zh/guide/deploy/docker)）。
+- **旧数据格式仍会被读取。** 兼容层与最低可升级版本见[升级兼容性](/zh/dev/upgrade-compatibility)。
 
 ## 验证
 

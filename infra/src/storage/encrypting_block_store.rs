@@ -10,6 +10,9 @@
 //! Ciphertext is either the versioned `NFE1 || key_id` header plus tag or a
 //! header-less legacy tag. `decrypt` accepts both, and reported sizes must derive
 //! from the *stored* format or blocks under-report by six bytes.
+//!
+//! Upgrade compatibility: the header-less and plaintext forms are data written by
+//! older releases; see `docs/dev/upgrade-compatibility.md`.
 
 use async_trait::async_trait;
 use std::io;

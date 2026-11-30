@@ -5,6 +5,9 @@
 //! written before the versioned (`NFE1 || key_id || ciphertext || tag`) header
 //! existed. Both must converge before the server switches to `On`.
 //!
+//! Upgrade compatibility: header-less ciphertext and plaintext blocks predate the
+//! versioned header and are still readable; see `docs/dev/upgrade-compatibility.md`.
+//!
 //! A block is classified by probing the GCM-SIV tag: a body that decrypts is
 //! ciphertext (re-encrypted, header only); anything else is plaintext and is
 //! encrypted as-is. Block ids are `sha1(logical bytes)` and unchanged, so

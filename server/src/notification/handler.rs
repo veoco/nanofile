@@ -345,6 +345,8 @@ pub async fn post_event(
 /// `/seafhttp/repo/{id}/jwt-token` must not be usable to post events.
 /// `accept_legacy` additionally allows the undivided root key for external
 /// publishers on the old scheme; it is off by default.
+///
+/// Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
 fn validate_event_jwt(token: &str, private_key: &str, accept_legacy: bool) -> bool {
     let event_key = crate::notification::keys::event_key(private_key);
     if crate::service::auth::hs256::decode::<serde_json::Value>(token, &event_key).is_some() {

@@ -38,6 +38,9 @@ pub fn canonical_lock_path(path: &str) -> Result<String, AppError> {
 /// Key for reading a stored lock. Rows written before lock paths were
 /// canonicalized may still carry a leading `/`; they must address the same
 /// file as new rows.
+///
+/// Upgrade compatibility: those rows were written up to 0.1.22; see
+/// `docs/dev/upgrade-compatibility.md`.
 fn lock_path_key(path: &str) -> &str {
     path.trim_start_matches('/')
 }

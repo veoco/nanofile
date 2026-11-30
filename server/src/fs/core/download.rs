@@ -228,6 +228,7 @@ pub fn range_stream(
             // nothing is read while skipping, so a size that is even slightly off shifts
             // every byte after it (an at-rest decorator mis-sized header-less legacy
             // blocks and segmented downloads dropped bytes at the seam).
+            // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
             //
             // - E2EE reports ciphertext lengths (padding included), not logical offsets,
             //   so `enc_key` disables the skip.

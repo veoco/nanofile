@@ -100,3 +100,4 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 - [沙盒内部](/zh/dev/sandbox) — 受限 worker。
 - [测试](/zh/dev/testing) — 测试套件与平台矩阵。
 - [CI 与发布](/zh/dev/ci-releases) — 工作流。
+- [升级兼容性](/zh/dev/upgrade-compatibility) —— 本服务仍会读取的旧版本数据。

@@ -575,6 +575,8 @@ fn main() -> anyhow::Result<()> {
     if config.notification.private_key.is_empty()
         || config.notification.private_key == "nanofile-notification-secret"
     {
+        // Upgrade compatibility: the v0.1.0 config template wrote the placeholder;
+        // see docs/dev/upgrade-compatibility.md.
         use sha2::Digest;
         let mut hasher = sha2::Sha256::new();
         hasher.update(b"notify-v1:");
@@ -1122,6 +1124,7 @@ async fn run_server(
     // The legacy flat layout (`blocks/<2hex>/<id>`) has no read path in the running
     // server, so this must complete *before* anything serves: with the legacy tree
     // present every download would 404. A resumable copy that then removes it.
+    // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
     {
         let report = server::fs::core::block_migration::BlockLayoutMigration::run(
             &db,
@@ -1151,6 +1154,7 @@ async fn run_server(
     // The DB half runs in the `purge_legacy_thumbnail_sizes` migration; the bytes on
     // disk can only go here, where the cache directory is known, and only once (a
     // marker file records it). Spawned rather than awaited: a cache file is regenerated.
+    // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
     {
         let thumbnail_dir = config.storage.thumbnail_dir.clone();
         tokio::spawn(async move {
@@ -1235,6 +1239,7 @@ async fn run_server(
 
     // Rewrite legacy plaintext sync tokens as AEAD ciphertext: non-disruptive (clients keep
     // presenting the same raw token) and it must happen before the HTTP server serves.
+    // Upgrade compatibility: see docs/dev/upgrade-compatibility.md.
     server::repository::sync_token::encrypt_legacy_sync_tokens(
         state.db.as_ref(),
         &state.token_cipher,

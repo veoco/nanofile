@@ -46,6 +46,9 @@ impl TokenCipher {
     /// Legacy plaintext (no prefix) is returned unchanged so the migration window keeps
     /// working. `None` means an encrypted value cannot be decrypted (e.g. the server
     /// secret changed); callers must treat that as an invalid credential.
+    ///
+    /// Upgrade compatibility: plaintext values were written up to 0.1.14; see
+    /// `docs/dev/upgrade-compatibility.md`.
     pub fn decrypt(&self, stored: &str) -> Option<String> {
         let Some(hex_ct) = stored.strip_prefix(TOKEN_CIPHER_PREFIX) else {
             return Some(stored.to_string());

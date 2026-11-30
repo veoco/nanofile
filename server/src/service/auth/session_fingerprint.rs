@@ -11,6 +11,8 @@
 //!
 //! A missing fingerprint (first start after this feature, or a fresh install) is
 //! recorded without revoking anything, so upgrading does not log everybody out.
+//!
+//! Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
 
 use infra::entity::{api_token, instance_meta};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, DbErr, EntityTrait, Set};

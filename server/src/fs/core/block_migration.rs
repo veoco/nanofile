@@ -18,10 +18,10 @@
 //! leftovers (legacy directories, `.tmp` files). The reference set comes from
 //! `fs_objects`, already keyed by repository, so no FS tree walk is needed.
 //!
-//! The old layout was written by releases up to 0.1.14; 0.1.15 introduced the
-//! per-repository layout and this module has been the upgrade path ever since.
-//! The minimum supported upgrade source is 0.1.0, so it stays until that floor
-//! moves (see `docs/dev/upgrade-compatibility.md`).
+//! Upgrade compatibility: the old layout was written by releases up to 0.1.14;
+//! 0.1.15 introduced the per-repository layout and this module has been the
+//! upgrade path ever since. It stays until the minimum supported upgrade source
+//! (0.1.0) moves; see `docs/dev/upgrade-compatibility.md`.
 
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -126,6 +126,8 @@ Worth knowing:
 - **For a container**: `docker compose pull && docker compose up -d`, leaving the
   volume alone; if permissions are wrong afterwards, run
   `chown -R 1000:1000 data` first, see [Docker](/guide/deploy/docker).
+- **Old data formats are still read.** The compatibility layers and the version
+  floor are listed in [Upgrade compatibility](/dev/upgrade-compatibility).
 
 ## Verify
 

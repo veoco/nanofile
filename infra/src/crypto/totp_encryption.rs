@@ -49,6 +49,9 @@ impl TotpCipher {
     /// `None` means the value cannot be decrypted — for example after the server secret
     /// was rotated. Callers must treat that as "this user has to re-enrol", never as a
     /// successful verification.
+    ///
+    /// Upgrade compatibility: plaintext seeds were written up to 0.1.14; see
+    /// `docs/dev/upgrade-compatibility.md`.
     pub fn decrypt(&self, stored: &str) -> Option<String> {
         let Some(rest) = stored.strip_prefix(TOTP_CIPHER_PREFIX) else {
             return Some(stored.to_string());

@@ -464,6 +464,8 @@ mod tests {
     /// A `Range` starting after header-less legacy blocks must deliver the exact tail:
     /// the store reported every legacy block 6 bytes short, so a client segmenting by
     /// those offsets lost 18 bytes at the seam.
+    ///
+    /// Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
     #[tokio::test]
     async fn range_stream_keeps_offsets_with_headerless_at_rest_blocks() {
         let plaintexts: Vec<Vec<u8>> = [4096usize, 8192, 8192, 2048]

@@ -996,6 +996,8 @@ impl FileService {
 
     /// Find a lock row by its canonical path or by the legacy `/`-prefixed
     /// form written by older versions or by the other protocol surface.
+    ///
+    /// Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
     async fn find_lock(
         &self,
         repo_id: &str,

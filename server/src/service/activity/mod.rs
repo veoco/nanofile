@@ -18,6 +18,9 @@ pub const ACTIVITY_DETAIL_LIMIT: usize = 200;
 /// Hydrated view of one activity summary: the detail objects and count that the
 /// seahub-compatible API and the Web UI render. New rows read `activity_items`;
 /// rows written before the split (item_count = 0) fall back to `detail` JSON.
+///
+/// Upgrade compatibility: those rows were written up to 0.1.22; see
+/// `docs/dev/upgrade-compatibility.md`.
 pub struct ActivityDisplay {
     pub detail_value: serde_json::Value,
     pub details: serde_json::Value,

@@ -320,6 +320,9 @@ fn peer_query(
 /// `TOKEN_CIPHER_PREFIX` are skipped. Idempotent and cheap on a small table: the
 /// startup path runs it on every boot so a restored old backup is covered too.
 /// Returns the number of rows rewritten.
+///
+/// Upgrade compatibility: plaintext rows were written up to 0.1.14; see
+/// `docs/dev/upgrade-compatibility.md`.
 pub async fn encrypt_legacy_sync_tokens(
     db: &DatabaseConnection,
     cipher: &TokenCipher,

@@ -101,7 +101,8 @@ pub(crate) async fn fill_lock_fields(
 
     // One lock per canonical path. A legacy `/`-prefixed row addresses the
     // same file; when both forms exist, prefer the row owned by someone else
-    // so a shared lock is never presented as ours.
+    // so a shared lock is never presented as ours. Upgrade compatibility: see
+    // docs/dev/upgrade-compatibility.md.
     let mut by_path: HashMap<String, LockInfo> = HashMap::new();
     for lock in locks {
         let key = lock.path.trim_start_matches('/');

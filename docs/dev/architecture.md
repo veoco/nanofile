@@ -162,3 +162,5 @@ reload. Requirements, the `tray` feature and cross-compilation are in
 - [Sandbox internals](/dev/sandbox) — the confined worker.
 - [Testing](/dev/testing) — the suite and the platform matrix.
 - [CI and releases](/dev/ci-releases) — the workflows.
+- [Upgrade compatibility](/dev/upgrade-compatibility) — data written by older
+  releases that this server still reads.

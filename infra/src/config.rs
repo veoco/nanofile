@@ -1822,6 +1822,7 @@ pub enum ConfigPathOrigin {
     /// `NANOFILE_CONFIG=<path>`.
     Environment,
     /// `./config.toml`, kept for compatibility with pre-per-user deployments.
+    /// Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
     LegacyDefault,
     /// `<home>/.nanofile/config.toml`.
     UserDefault,

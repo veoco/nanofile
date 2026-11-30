@@ -65,6 +65,8 @@ impl SetupDefaults {
 /// The data directory a first run suggests: **never move existing state**, since a
 /// `data/` next to the binary is where earlier deployments kept their blocks, and a
 /// deleted configuration file must not make an installation look gone.
+///
+/// Upgrade compatibility: see `docs/dev/upgrade-compatibility.md`.
 pub fn default_data_dir(exe_dir: Option<&Path>, home: Option<&Path>) -> PathBuf {
     if let Some(exe_dir) = exe_dir {
         let legacy = exe_dir.join("data");

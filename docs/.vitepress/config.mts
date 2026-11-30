@@ -173,6 +173,7 @@ const enSidebar = {
       text: 'Development',
       items: [
         { text: 'Architecture', link: '/dev/architecture' },
+        { text: 'Upgrade compatibility', link: '/dev/upgrade-compatibility' },
         { text: 'Building', link: '/dev/build' },
         { text: 'Seafile compatibility', link: '/dev/protocol' },
         { text: 'Sandbox internals', link: '/dev/sandbox' },
@@ -250,6 +251,7 @@ const zhSidebar = {
       text: '开发',
       items: [
         { text: '架构', link: '/zh/dev/architecture' },
+        { text: '升级兼容性', link: '/zh/dev/upgrade-compatibility' },
         { text: '构建', link: '/zh/dev/build' },
         { text: 'Seafile 兼容性', link: '/zh/dev/protocol' },
         { text: '沙盒内部', link: '/zh/dev/sandbox' },

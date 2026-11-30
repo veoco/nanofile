@@ -59,6 +59,9 @@ struct ParsedHash {
 /// Current format: `pbkdf2_sha256$<iterations>$<hex salt>$<hex hash>`.
 /// Legacy format: `hex(salt):hex(hash)`, whose cost is not recorded and is
 /// supplied by the caller.
+///
+/// Upgrade compatibility: the legacy form was written up to 0.1.14 and is rehashed
+/// on a successful login; see `docs/dev/upgrade-compatibility.md`.
 fn parse_hash(password_hash: &str) -> Option<ParsedHash> {
     if let Some(rest) = password_hash.strip_prefix(&format!("{HASH_ALGO}$")) {
         let mut parts = rest.splitn(3, '$');
