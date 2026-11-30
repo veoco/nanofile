@@ -18,8 +18,4 @@ export const summaries = {
     en: 'Batch delete files and folders (POST)',
     zh: '批量删除文件与目录（POST）',
   },
-  'GET /api/transfers/blks/*/*/*': {
-    en: 'Download one block (pre-move URL)',
-    zh: '下载单个数据块（旧 URL）',
-  },
 };

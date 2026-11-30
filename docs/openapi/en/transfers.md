@@ -48,19 +48,3 @@ Creates a token for a zip archive of selected entries.
 The requested names are de-duplicated and bounded; an empty list is a `400`, a
 selection with no files a `404`, and exceeding the per-archive entry/byte caps
 `429`. Requires `file.read`.
-
-## Download one block (Nanofile namespace) {#get-api-transfers-blks-token-file-id-block-id}
-
-`GET /api/transfers/blks/{token}/{file_id}/{block_id}`
-
-The earlier self-contained spelling of the block URL, with the file id in the
-path. It is still served from the Nanofile namespace so links handed out before
-the change keep working. The token is minted by
-[`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link)
-and names the file whose blocks it may serve; the endpoint still checks that the
-requested block belongs to that file. Blocks are content-addressed and immutable,
-so the response carries `Cache-Control: max-age=3600`.
-
-**Nanofile** — this spelling is not part of Seafile's API; the fileserver shape
-`/blks/{token}/{block_id}` is on [Transfer URLs](/reference/api/transfers#get-blks-token-block-id).
-

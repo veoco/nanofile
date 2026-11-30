@@ -98,28 +98,17 @@ async fn test_avatar_image_oversized_size_rejected() {
     assert_eq!(resp.status(), 400);
 }
 
-/// The image route's pre-move root spelling answers a permanent redirect into the
-/// `/api/` namespace: avatar URLs are embedded in responses and pages, so a
-/// browser holding one must keep rendering the image.
+/// The image route's pre-move root spelling is gone: only seahub's
+/// `render_primary` path serves the bytes.
 #[tokio::test]
-async fn test_avatar_image_legacy_path_redirects() {
+async fn test_avatar_image_legacy_path_is_gone() {
     let f = TestFixture::new().await;
 
-    // The shared test client follows redirects; use the no-redirect flavour so
-    // the permanent redirect and its `Location` stay visible.
     let ui = common::client::TestClient::new_ui_session(&f.server.base_url);
     let resp = ui
         .get(&format!("/avatars/user/{}/resized/80/", f.email), None)
         .await;
-    assert_eq!(resp.status(), 308, "the old image path must redirect");
-    let expected = format!("/avatar/render_primary/{}/80/", f.email);
-    assert_eq!(
-        resp.headers()
-            .get("location")
-            .and_then(|value| value.to_str().ok()),
-        Some(expected.as_str()),
-        "the redirect must land on the render_primary avatar route"
-    );
+    assert_eq!(resp.status(), 404, "the old image path is gone");
 }
 
 #[tokio::test]

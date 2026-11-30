@@ -648,7 +648,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 
 ## 这里有、官方参考没有的接口 {#undocumented}
 
-这些路由已经提供，但不在官方参考的操作里。多数是 seahub 有、参考没写的接口（v2.1 变体、旧版传输辅助接口、trash2、related-users）。Nanofile 自有接口（`/api/` 命名空间）单独成页；本表现在只列 Seafile 服务端同样注册的路径。`/seafhttp/`、`/dav/`、`/notification`，以及根路径传输接口（`/upload-aj/`、`/zip/` 等）各有一页，不在这里重复；Nanofile 自有的传输表单、令牌下载与进度桩位于 `/api/transfers/`，见[上传与下载](/zh/reference/api/transfers)。
+这些路由已经提供，但不在官方参考的操作里。多数是 seahub 有、参考没写的接口（v2.1 变体、旧版传输辅助接口、trash2、related-users）。Nanofile 自有接口（`/api/` 命名空间）单独成页；本表现在只列 Seafile 服务端同样注册的路径。`/seafhttp/`、`/dav/`、`/notification`，以及根路径传输接口（`/upload-aj/`、`/zip/` 等）各有一页，不在这里重复。
 
 | 接口 | 文档位置 |
 | --- | --- |
@@ -711,6 +711,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 
 路由级的表格无法覆盖全部差异。以下差异适用于整个接口面；协议层细节见各接口页与 [Seafile 兼容性](/zh/dev/protocol#刻意保留的偏差)。
 
+- **破坏性变更。** 0.1.26：0.1.25 加的过渡垫片已删除。`/avatars/…` 返回 `404`；`GET /api/transfers/blks/{token}/{file_id}/{block_id}` 不再路由；`/settings/{devices,display-name,language,avatar}/` 别名已删除——改用 `/settings/credentials/` 与 `/settings/profile/`。
 - **破坏性变更。** 0.1.25：Nanofile 自有接口都位于 `/api/` 下；0.1.24 及更早版本混在 `/api2/`、`/api/v2.1/` 或根传输面上的旧拼写一律返回 404。重命名与移动改用 Seafile 文件/目录路由上的 `operation=`；版本下载在 `/api2/repos/{repo_id}/file/revision/`，恢复用文件端点的 `operation=revert`；下载 URL 改为签发 `/files/{token}/{filename}`；会话上传/更新表单、进度桩与旧版链接集合已删除（改用 `/api/v2.1/`）；块 URL 保持 Seafile 的两段形状 `/blks/{token}/{block_id}`，旧拼写在 `/api/transfers/blks/{token}/{file_id}/{block_id}`。头像的 `/avatars/…` 拼写永久重定向。Nanofile 的管理接口改为 `/api/v2.1/admin/users/`，路径段是账号邮箱。Seafile 兼容路由本身不变。
 - **凭据。** 除了账号令牌，Nanofile 还接受 API 密钥（按能力与资料库受限），`/seafhttp/` 上使用资料库同步令牌。Repo-Token 调用方请用绑定资料库的 API 密钥；不路由 `/via-repo-token/` 镜像。
 - **Authorization 头。** 所有 API 路由同时接受 `Bearer` 与旧式 `Token` 前缀，兼容 11 前后两个时代的客户端。
@@ -720,8 +721,8 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。
 - **搜索。** `/api/v2.1/search-file/` 最多 200 条；`/api2/search/` 忽略 Pro 专属过滤参数。
 - **传输。** 上传/更新链接指向 `/upload-api/` 与 `/update-api/`（没有 `/seafhttp/` 前缀），客户端原样使用返回的 URL。下载 URL 是根路径的 fileserver 形状 `/files/{token}/{filename}`。`zip-task` 用 `POST`。
-- **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。此前的自包含拼写 `/blks/{token}/{file_id}/{block_id}` 移到 `/api/transfers/blks/{token}/{file_id}/{block_id}`；旧的根路径返回 404。
-- **头像。** 图片字节由 `/avatar/render_primary/{email}/{size}/` 提供，这是 seahub 公开的头像视图（seahub 会把该视图重定向到 `/media/avatars/…`，本服务未实现那个前缀，直接返回字节）。0.1.24 及更早版本的 `/avatars/…` 拼写会永久重定向。
+- **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。自包含拼写 `/blks/{token}/{file_id}/{block_id}` 自 0.1.26 起返回 `404`。
+- **头像。** 图片字节由 `/avatar/render_primary/{email}/{size}/` 提供，这是 seahub 公开的头像视图（seahub 会把该视图重定向到 `/media/avatars/…`，本服务未实现那个前缀，直接返回字节）。`/avatars/…` 拼写自 0.1.26 起返回 `404`。
 - **分享与上传页面。** 链接打开的页面是 `/f/{token}`、`/d/{token}`、`/d/{token}/files/{path}` 与 `/u/{token}`；seahub 用的是 `/u/d/{token}/` 与 `/d/{token}/files/?p=`。本服务签发的链接用前一组形状；从 Seafile 部署复制过来的链接不会自动转换。
 - **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性也不强制执行锁。
 - **通知。** `/notification` 使用 Seafile 通知协议与按订阅签发的 JWT；它不属于 Web API 参考。

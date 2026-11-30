@@ -354,26 +354,6 @@ pub async fn block_download(
     serve_block(&state, &auth.repo_id, file_id, &block_id).await
 }
 
-/// `GET /api/transfers/blks/{token}/{file_id}/{block_id}`
-///
-/// The self-contained spelling this server minted before it adopted Seafile's
-/// block URL. It is kept, under the Nanofile namespace, for links handed out
-/// before the move (a capability URL lives an hour).
-pub async fn block_download_self_contained(
-    State(state): State<Arc<AppState>>,
-    Path((token, file_id, block_id)): Path<(String, String, String)>,
-) -> Result<Response, AppError> {
-    let auth = DownloadAuth::from_token(&state, &token, DownloadTokenKind::Blocks).await?;
-    // The token was minted for exactly one file. The Seafile-shape URL names only
-    // the token and the block, but this legacy spelling carries a file id too, and
-    // trusting the URL's value would let a token minted for file A read blocks of
-    // file B in the same library.
-    if auth.token.file_fs_id.as_deref() != Some(file_id.as_str()) {
-        return Err(AppError::NotFound("file not found".into()));
-    }
-    serve_block(&state, &auth.repo_id, &file_id, &block_id).await
-}
-
 /// Serve one block once the token and the file's block list both accept it.
 async fn serve_block(
     state: &AppState,

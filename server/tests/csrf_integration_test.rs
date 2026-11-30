@@ -692,7 +692,7 @@ async fn test_settings_unlink_device_requires_csrf() {
     let client = ui_login(&server).await;
 
     let resp = client
-        .post(format!("{}/settings/devices/", server.base_url))
+        .post(format!("{}/settings/credentials/unlink/", server.base_url))
         .form(&[("platform", "linux"), ("device_id", "some-client-id")])
         .send()
         .await
@@ -701,7 +701,7 @@ async fn test_settings_unlink_device_requires_csrf() {
 
     let token = settings_csrf_token(&client, &server.base_url).await;
     let resp = client
-        .post(format!("{}/settings/devices/", server.base_url))
+        .post(format!("{}/settings/credentials/unlink/", server.base_url))
         .form(&[
             ("platform", "linux"),
             ("device_id", "some-client-id"),

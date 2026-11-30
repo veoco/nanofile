@@ -2180,62 +2180,6 @@
         "x-nanofile-try-it": true
       }
     },
-    "/api/transfers/blks/{token}/{file_id}/{block_id}": {
-      "get": {
-        "summary": "下载单个数据块（旧 URL）",
-        "description": "块下载 URL 的自包含旧拼写，文件 id 在路径里。为了让变更前签发出去的链接继续可用，它仍由 Nanofile 命名空间提供。令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/nanofile/zh/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，记下它可服务的文件；接口仍会校验所请求的块属于该文件。块按内容寻址且不可变，因此响应带 `Cache-Control: max-age=3600`。\n\n**Nanofile** —— 这个拼写不属于 Seafile 的 API；fileserver 的形状 `/blks/{token}/{block_id}` 见[传输 URL](/nanofile/zh/reference/api/transfers#get-blks-token-block-id)。",
-        "operationId": "get-api-transfers-blks-token-file-id-block-id",
-        "tags": [
-          "上传与下载"
-        ],
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "required": true,
-            "description": "路径参数。",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "file_id",
-            "in": "path",
-            "required": true,
-            "description": "路径参数。",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "block_id",
-            "in": "path",
-            "required": true,
-            "description": "路径参数。",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "文件内容，以字节流返回。",
-            "content": {
-              "application/octet-stream": {}
-            }
-          },
-          "403": {
-            "description": "凭据缺少该接口所需的能力或资料库权限。",
-            "content": {
-              "application/json": {}
-            }
-          }
-        },
-        "security": [],
-        "x-nanofile-access": "public",
-        "x-nanofile-try-it": false
-      }
-    },
     "/api/v2.1/activities/": {
       "get": {
         "summary": "动态流",

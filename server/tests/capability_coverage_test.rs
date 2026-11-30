@@ -149,9 +149,6 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET",    "/api/v2.1/admin/users/{user_id}/"),
     ("PUT",    "/api/v2.1/admin/users/{user_id}/"),
     ("DELETE", "/api/v2.1/admin/users/{user_id}/"),
-    // The pre-move self-contained block URL (upstream's is
-    // `/blks/{token}/{block_id}`).
-    ("GET",    "/api/transfers/blks/{token}/{file_id}/{block_id}"),
     ("GET",    "/api/keys/"),
     ("POST",   "/api/keys/"),
     ("GET",    "/api/keys/catalog/"),
@@ -288,12 +285,6 @@ fn sensitive_routes_have_the_expected_access() {
         Some(RouteAccess::Capability(
             server::domain::capability::Capability::SearchReindex
         ))
-    );
-    // The pre-move block URL is a bearer surface: it validates its own
-    // capability token, so it cannot require a credential.
-    assert_eq!(
-        required_access("GET", "/api/transfers/blks/t/file/block"),
-        Some(RouteAccess::Public)
     );
     // A WebDAV preset grants only `webdav.*`, so no `/api2` route may be
     // satisfiable by a WebDAV capability.

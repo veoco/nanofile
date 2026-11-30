@@ -32,8 +32,6 @@ description: 搬运字节的能力 URL——下载、上传、块传输与 ZIP �
 
 URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，绑定资料库与调用者，并记下它可服务的文件；接口仍会校验所请求的块属于该文件。
 
-带文件 id 的自包含旧拼写仍由 Nanofile 命名空间提供，供变更前签发出去的链接使用；见[下载单个块（Nanofile 命名空间）](/zh/reference/api/operations/get-api-transfers-blks-token-file-id-block-id)。
-
 ## 上传文件 {#post-upload-api-token}
 
 `POST /upload-api/{token}`
@@ -125,7 +123,7 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 
 [`GET /api2/avatars/user/{email}/resized/{size}/`](/zh/reference/api/operations/get-api2-avatars-user-email-resized-size) 返回的头像 URL 背后的图片字节。不要求认证，因为头像 URL 会被嵌进页面与客户端；未知用户或没有头像的账号得到默认头像 SVG。缩略图首次访问时生成并缓存（`Cache-Control: private, max-age=86400`）。
 
-路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签把 `<img>` 指向那个视图。seahub 用跳转到 `/media/avatars/…` 的方式应答；本服务器没有 `/media` 前缀，直接返回字节，浏览器两种方式都能拿到图。0.1.24 及以前发布的 `/avatars/user/{email}/resized/{size}/` 拼写会返回永久跳转。
+路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签把 `<img>` 指向那个视图。seahub 用跳转到 `/media/avatars/…` 的方式应答；本服务器没有 `/media` 前缀，直接返回字节，浏览器两种方式都能拿到图。
 
 ## Seafile 差异 {#seafile-differences}
 

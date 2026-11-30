@@ -135,9 +135,7 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
         .route("/settings/", get(settings::settings_page))
         .route("/settings/profile/", get(settings::profile_page))
         .route("/settings/security/", get(settings::security_page))
-        // The credential inventory. `/settings/devices/` is the path this page
-        // used to live at; it redirects so old links and bookmarks still land.
-        // Review for removal after the 0.1.26 release.
+        // The credential inventory.
         .route("/settings/credentials/", get(settings::credentials_page))
         .route(
             "/settings/credentials/revoke/",
@@ -152,14 +150,6 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
             axum::routing::post(settings::unlink_device),
         )
         .route(
-            "/settings/devices/",
-            get(settings::redirect_credentials).post(settings::unlink_device),
-        )
-        .route(
-            "/settings/devices/revoke/",
-            axum::routing::post(settings::revoke_credential),
-        )
-        .route(
             "/settings/password/",
             axum::routing::post(settings::change_password),
         )
@@ -169,16 +159,6 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/settings/profile/language/",
-            axum::routing::post(settings::update_language),
-        )
-        // Legacy profile-form paths, kept as aliases so bookmarked or cached
-        // pages keep working. Review for removal after the 0.1.26 release.
-        .route(
-            "/settings/display-name/",
-            axum::routing::post(settings::update_display_name),
-        )
-        .route(
-            "/settings/language/",
             axum::routing::post(settings::update_language),
         )
         .route("/settings/api-keys/", get(api_keys::list_page))
@@ -204,10 +184,6 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
         )
         .route(
             "/settings/profile/avatar/",
-            axum::routing::post(settings::upload_avatar),
-        )
-        .route(
-            "/settings/avatar/",
             axum::routing::post(settings::upload_avatar),
         )
         .route("/settings/two-factor/", get(two_factor::setup_page))

@@ -706,13 +706,6 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
         "/api/v2.1/admin/users/{user_id}/",
         RouteAccess::Capability(Capability::AdminUserWrite),
     ),
-    // The pre-move block URL (file id in the path), kept for the links minted
-    // under it: the token validates itself, like the block endpoint's.
-    (
-        "GET",
-        "/api/transfers/blks/{token}/{file_id}/{block_id}",
-        RouteAccess::Public,
-    ),
     // Session-only, catalog included: a key that can mint keys could grant itself
     // more than it holds, so no part of this surface accepts key authentication.
     ("GET", "/api/keys/catalog/", RouteAccess::SessionOnly),

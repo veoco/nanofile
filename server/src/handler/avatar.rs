@@ -1,8 +1,8 @@
 use axum::{
     Json, Router,
-    extract::{OriginalUri, Path, State},
+    extract::{Path, State},
     http::{StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -130,32 +130,4 @@ pub fn render_primary_routes() -> Router<Arc<AppState>> {
         "/avatar/render_primary/{email}/{size}/",
         axum::routing::get(serve_avatar_image),
     )
-}
-
-/// `/avatars/user/{email}/resized/{size}/` — the image route's home through 0.1.24.
-///
-/// It answers a permanent redirect, not a 404: the URLs are embedded in
-/// responses and pages, so a browser holding one keeps rendering the image.
-/// Review for removal after the 0.1.26 release.
-pub fn legacy_image_routes() -> Router<Arc<AppState>> {
-    Router::new().route(
-        "/avatars/user/{email}/resized/{size}/",
-        axum::routing::get(redirect_legacy_image),
-    )
-}
-
-/// Move the old image path onto seahub's `render_primary` path, query string and
-/// all.
-///
-/// Built from the request URI rather than the decoded path parameters so the
-/// redirect target keeps the caller's own percent-encoding.
-async fn redirect_legacy_image(OriginalUri(uri): OriginalUri) -> Redirect {
-    let path = uri.path();
-    let rest = path.strip_prefix("/avatars/user/").unwrap_or(path);
-    let mapped = rest.replacen("/resized/", "/", 1);
-    let target = match uri.query() {
-        Some(query) => format!("/avatar/render_primary/{mapped}?{query}"),
-        None => format!("/avatar/render_primary/{mapped}"),
-    };
-    Redirect::permanent(&target)
 }

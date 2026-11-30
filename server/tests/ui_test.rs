@@ -9,6 +9,37 @@ fn no_redirect_client() -> reqwest::Client {
         .unwrap()
 }
 
+/// The settings aliases released up to 0.1.24 are gone: only the canonical
+/// `/settings/credentials/` and `/settings/profile/` paths answer.
+#[tokio::test]
+async fn test_removed_settings_aliases_answer_not_found() {
+    let server = TestServer::start().await;
+    let client = reqwest::Client::new();
+
+    for path in [
+        "/settings/devices/",
+        "/settings/devices/revoke/",
+        "/settings/display-name/",
+        "/settings/language/",
+        "/settings/avatar/",
+    ] {
+        let resp = client
+            .post(format!("{}{path}", server.base_url))
+            .form(&[("device_id", "x")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404, "POST {path} must be gone");
+    }
+
+    let resp = client
+        .get(format!("{}/settings/devices/", server.base_url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "GET /settings/devices/ must be gone");
+}
+
 #[tokio::test]
 async fn test_login_page_returns_200() {
     let server = TestServer::start().await;

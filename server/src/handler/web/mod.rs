@@ -1,12 +1,9 @@
 //! File serving and transfer handlers.
 //!
-//! Three route groups live here. [`web_page_routes`] serves the HTML pages a
+//! Two route groups live here. [`web_page_routes`] serves the HTML pages a
 //! browser opens for a share or an upload link. [`web_api_routes`] serves the
 //! fileserver/seahub wire paths: the URLs the API hands out and the official
 //! clients POST to, so they stay exactly where Seafile registers them.
-//! [`nanofile_transfer_routes`] is the Nanofile-only remainder, mounted under
-//! `/api/transfers/` (see `crate::routes::nanofile_routes`) so the root surface
-//! keeps reading as Seafile's own route table.
 
 use axum::Router;
 use axum::routing::{get, post};
@@ -58,8 +55,7 @@ pub fn web_page_routes() -> Router<Arc<AppState>> {
 /// The endpoints the frontend calls itself (chunked uploads, block uploads, the
 /// zip task); they keep their wire bodies because the browser parses them.
 ///
-/// Every path here is also registered by Seafile's fileserver or seahub; the
-/// Nanofile-only transfer endpoints live in [`nanofile_transfer_routes`].
+/// Every path here is also registered by Seafile's fileserver or seahub.
 pub fn web_api_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/upload-aj/{token}", post(upload::upload_aj_token))
@@ -77,8 +73,7 @@ pub fn web_api_routes() -> Router<Arc<AppState>> {
         )
         .route(
             // Seafile's own block URL: the token is bound to the file, so the
-            // path names only the token and the block (the file id used to be a
-            // third segment; that spelling lives under `/api/transfers/blks/`).
+            // path names only the token and the block.
             "/blks/{token}/{block_id}",
             get(download::block_download),
         )
@@ -103,21 +98,4 @@ pub fn web_api_routes() -> Router<Arc<AppState>> {
             )),
         )
         .route("/zip/{token}", get(zip_download::zip_download_handler))
-}
-
-/// The one surviving Nanofile-only transfer route, mounted under
-/// `/api/transfers/`: the pre-move self-contained block URL. The token download
-/// moved to the fileserver's `/files/{token}/{filename}`, and the session
-/// upload/update forms and progress shims are gone. Review for removal after the
-/// 0.1.26 release; the links it serves from 0.1.24 lived for one hour.
-pub fn nanofile_transfer_routes() -> Router<Arc<AppState>> {
-    Router::new()
-        // The self-contained block URL this server used to mint (file id in the
-        // path). Seafile's shape is `/blks/{token}/{block_id}`, so the extra
-        // segment lives here; links handed out before the move keep working for
-        // their one-hour lifetime.
-        .route(
-            "/blks/{token}/{file_id}/{block_id}",
-            get(download::block_download_self_contained),
-        )
 }

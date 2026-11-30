@@ -29,12 +29,3 @@
 **响应 `200`** —— `{"zip_token": "…"}`。压缩包从 [`GET /zip/{token}`](#get-zip-token) 取。
 
 请求的名称会去重并限制数量；空列表返回 `400`，选不出文件返回 `404`，超过单包条目/字节上限返回 `429`。需要 `file.read`。
-
-## 下载单个块（Nanofile 命名空间） {#get-api-transfers-blks-token-file-id-block-id}
-
-`GET /api/transfers/blks/{token}/{file_id}/{block_id}`
-
-块下载 URL 的自包含旧拼写，文件 id 在路径里。为了让变更前签发出去的链接继续可用，它仍由 Nanofile 命名空间提供。令牌由 [`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/zh/reference/api/libraries#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link) 签发，记下它可服务的文件；接口仍会校验所请求的块属于该文件。块按内容寻址且不可变，因此响应带 `Cache-Control: max-age=3600`。
-
-**Nanofile** —— 这个拼写不属于 Seafile 的 API；fileserver 的形状 `/blks/{token}/{block_id}` 见[传输 URL](/zh/reference/api/transfers#get-blks-token-block-id)。
-

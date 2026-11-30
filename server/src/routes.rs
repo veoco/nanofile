@@ -378,11 +378,4 @@ pub fn nanofile_routes() -> Router<Arc<AppState>> {
             "/api/repos",
             crate::handler::library_share::nanofile_repo_routes(),
         )
-        // The pre-move block URL, kept for links minted before the move (a
-        // capability URL lives an hour). Nothing else belongs to the transfer
-        // group: the session forms and the token download are gone.
-        .nest(
-            "/api/transfers",
-            crate::handler::web::nanofile_transfer_routes(),
-        )
 }

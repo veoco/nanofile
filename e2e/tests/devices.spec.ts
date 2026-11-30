@@ -42,9 +42,3 @@ test("unlink a device from the credentials page", async ({ page }) => {
   await page.locator(".js-confirm-ok").click();
   await expect(card).toHaveCount(0);
 });
-
-test("the old devices URL still leads to the credentials page", async ({ page }) => {
-  await page.goto("/settings/devices/");
-  await expect(page).toHaveURL(/\/settings\/credentials\/$/);
-  await expect(page.locator('nav[aria-label="Settings sections"]')).toBeVisible();
-});

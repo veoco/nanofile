@@ -38,7 +38,6 @@ export const PUBLIC_OPERATIONS = [
   'POST /api2/client-sso-link/',
   'GET /api2/client-sso-link/{token}/',
   'GET /api/v2.1/upload-links/{token}/upload/',
-  'GET /api/transfers/blks/{token}/{file_id}/{block_id}',
 ]
 
 // Operations classified as `RouteAccess::SessionOnly`: a browser session may
@@ -61,7 +60,6 @@ export const BINARY_OPERATIONS = [
   'GET /api2/repos/{repo_id}/file/revision/',
   'GET /api2/repos/{repo_id}/thumbnail/',
   'GET /repos/{repo_id}/files/{path}',
-  'GET /api/transfers/blks/{token}/{file_id}/{block_id}',
 ]
 
 // POST/PUT routes that take no request body: the credential is the request

@@ -57,7 +57,7 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 
 账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号密码换取。API 密钥是 Nanofile 自己的凭据，带显式的能力与资料库范围；能力模型、预设以及令牌与密钥的区别见 [认证与凭据](/zh/reference/api/authentication)。
 
-公开接口是 `POST /api2/auth-token/`、`GET /api2/ping/`、`GET /api2/server-info/`、两个 `/api2/client-sso-link/` 接口、`POST /api2/device-wiped/`、`GET /api/v2.1/upload-links/{token}/upload/` 与 `GET /api/transfers/blks/{token}/{file_id}/{block_id}`。其余接口没有凭据一律 `401`。
+公开接口是 `POST /api2/auth-token/`、`GET /api2/ping/`、`GET /api2/server-info/`、两个 `/api2/client-sso-link/` 接口、`POST /api2/device-wiped/`、`GET /api/v2.1/upload-links/{token}/upload/`。其余接口没有凭据一律 `401`。
 
 资料库只读成员（`r`）只能读；写操作返回 `403`。API 密钥还需要对应能力——每个接口页会写明所需的能力 id。
 

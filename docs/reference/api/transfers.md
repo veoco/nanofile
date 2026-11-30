@@ -61,10 +61,6 @@ The URL keeps the fileserver's two-segment shape; the token is minted by
 is bound to the library and caller, and names the file whose blocks it may
 serve. The endpoint still checks that the requested block belongs to that file.
 
-The earlier self-contained spelling, with the file id in the path, is still
-served from the Nanofile namespace for links handed out before the change; see
-[Download one block (Nanofile namespace)](/reference/api/operations/get-api-transfers-blks-token-file-id-block-id).
-
 ## Upload a file {#post-upload-api-token}
 
 `POST /upload-api/{token}`
@@ -211,9 +207,7 @@ default-avatar SVG. Thumbnails are generated and cached on first access
 The path is seahub's public `avatar_render_primary` view — the one its
 `primary_avatar` template tag points `<img>` at. Seahub answers that view with a
 redirect to `/media/avatars/…`; this server has no `/media` prefix and serves
-the bytes directly instead, so a browser gets the image either way. The
-`/avatars/user/{email}/resized/{size}/` spelling released up to 0.1.24 answers a
-permanent redirect.
+the bytes directly instead, so a browser gets the image either way.
 
 ## Seafile differences {#seafile-differences}
 

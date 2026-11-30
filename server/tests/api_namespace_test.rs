@@ -14,9 +14,7 @@
 //! administration is `/api/v2.1/admin/users/`.
 //!
 //! These tests pin both splits:
-//! * every moved method+path answers `404` (no alias, no redirect); the avatar
-//!   bytes are the exception, answering a permanent redirect because their URLs
-//!   are embedded in pages and clients,
+//! * every moved method+path answers `404` (no alias, no redirect),
 //! * none of them is still listed in the capability route table,
 //! * every replacement route exists and still demands its credential,
 //! * the Seafile paths that merely shared a prefix (`/api2/account/info/`,
@@ -137,12 +135,6 @@ const MOVED_TRANSFER_ROUTES: &[(&str, &str)] = &[
     ("GET", "/upload_progress"),
     ("GET", "/idx_progress"),
 ];
-
-/// The transfer endpoints this server invented under `/api/transfers/` have been
-/// replaced by the fileserver's own routes (downloads) or deleted (the session
-/// forms and the progress shims). Only the pre-move block URL remains.
-const NEW_TRANSFER_ROUTES: &[(&str, &str)] =
-    &[("GET", "/api/transfers/blks/{token}/{file_id}/{block_id}")];
 
 /// Expand the template placeholders to concrete segments.
 fn expand(path: &str, repo_id: &str) -> String {
@@ -397,9 +389,8 @@ async fn seafile_transfer_paths_stay_at_the_root() {
 }
 
 /// The avatar bytes are served on seahub's public `render_primary` view: the JSON
-/// endpoint mints that path, the bytes come from it without a credential, and the
-/// root spelling released up to 0.1.24 answers a permanent redirect because avatar
-/// URLs are embedded in pages and clients.
+/// endpoint mints that path and the bytes come from it without a credential.
+/// The root spelling released up to 0.1.24 is gone.
 #[tokio::test]
 async fn the_avatar_image_lives_on_the_seahub_path() {
     let f = TestFixture::new().await;
@@ -446,14 +437,7 @@ async fn the_avatar_image_lives_on_the_seahub_path() {
     let resp = ui
         .get(&format!("/avatars/user/{}/resized/80/", f.email), None)
         .await;
-    assert_eq!(resp.status(), 308, "the old image path must redirect");
-    assert_eq!(
-        resp.headers()
-            .get("location")
-            .and_then(|value| value.to_str().ok()),
-        Some(format!("/avatar/render_primary/{}/80/", f.email).as_str()),
-        "the redirect must land on the render_primary route"
-    );
+    assert_eq!(resp.status(), 404, "the old image path is gone");
 }
 
 /// The moved transfer routes are gone: the root belongs to the fileserver's own
@@ -473,8 +457,9 @@ async fn moved_transfer_routes_answer_not_found() {
     }
 }
 
-/// The new transfer routes are classified; the old spellings must not linger in
-/// the table, or the fail-closed default would deny the new paths.
+/// The moved transfer routes are classified by their new Seafile homes; no old
+/// spelling may linger in the table, or the fail-closed default would deny the
+/// replacement.
 #[test]
 fn transfer_routes_are_classified_on_the_new_namespace() {
     let inventory: Vec<(&str, &str)> = route_inventory().collect();
@@ -489,31 +474,27 @@ fn transfer_routes_are_classified_on_the_new_namespace() {
             "{method} {path} is still classified after the move"
         );
     }
-    for (method, path) in NEW_TRANSFER_ROUTES {
-        assert!(
-            has(method, path),
-            "{method} {path} is missing from the capability table"
-        );
-    }
 }
 
-/// The one remaining Nanofile transfer route answers on `/api/transfers/` and
-/// validates its own capability token; the session forms and progress shims are
-/// gone, so nothing else lives there.
+/// The Nanofile transfer namespace went with the pre-move block URL: nothing is
+/// routed under `/api/transfers/` and nothing is left in the capability table.
 #[tokio::test]
-async fn new_transfer_routes_exist_on_the_new_namespace() {
+async fn the_api_transfers_namespace_is_gone() {
     let f = TestFixture::new().await;
 
-    let resp = f
-        .client
-        .get(
-            "/api/transfers/blks/not-a-token/0000000000000000000000000000000000000000/aa",
-            None,
-        )
-        .await;
+    let path = "/api/transfers/blks/not-a-token/0000000000000000000000000000000000000000/aa";
+    let inventory: Vec<(&str, &str)> = route_inventory().collect();
+    assert!(
+        !inventory
+            .iter()
+            .any(|(m, p)| *m == "GET" && template(p) == template(path)),
+        "the pre-move block URL is still classified"
+    );
+
+    let resp = f.client.get(path, None).await;
     assert_eq!(
         resp.status(),
-        400,
-        "the legacy block URL must validate its capability token"
+        404,
+        "the Nanofile transfer namespace is gone"
     );
 }

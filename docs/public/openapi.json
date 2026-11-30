@@ -2180,62 +2180,6 @@
         "x-nanofile-try-it": true
       }
     },
-    "/api/transfers/blks/{token}/{file_id}/{block_id}": {
-      "get": {
-        "summary": "Download one block (pre-move URL)",
-        "description": "The earlier self-contained spelling of the block URL, with the file id in the\npath. It is still served from the Nanofile namespace so links handed out before\nthe change keep working. The token is minted by\n[`GET /api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/`](/nanofile/reference/api/operations/get-api2-repos-repo-id-files-file-id-blks-block-id-download-link)\nand names the file whose blocks it may serve; the endpoint still checks that the\nrequested block belongs to that file. Blocks are content-addressed and immutable,\nso the response carries `Cache-Control: max-age=3600`.\n\n**Nanofile** — this spelling is not part of Seafile's API; the fileserver shape\n`/blks/{token}/{block_id}` is on [Transfer URLs](/nanofile/reference/api/transfers#get-blks-token-block-id).",
-        "operationId": "get-api-transfers-blks-token-file-id-block-id",
-        "tags": [
-          "Uploads and downloads"
-        ],
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "required": true,
-            "description": "Path parameter.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "file_id",
-            "in": "path",
-            "required": true,
-            "description": "Path parameter.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "block_id",
-            "in": "path",
-            "required": true,
-            "description": "Path parameter.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The file content, streamed as bytes.",
-            "content": {
-              "application/octet-stream": {}
-            }
-          },
-          "403": {
-            "description": "The credential lacks the capability or library permission this call needs.",
-            "content": {
-              "application/json": {}
-            }
-          }
-        },
-        "security": [],
-        "x-nanofile-access": "public",
-        "x-nanofile-try-it": false
-      }
-    },
     "/api/v2.1/activities/": {
       "get": {
         "summary": "Activity feed",

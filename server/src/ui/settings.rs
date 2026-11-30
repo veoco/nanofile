@@ -221,7 +221,7 @@ pub async fn profile_page(
     Ok(Html(html))
 }
 
-/// POST /settings/profile/display-name/ and its legacy alias — update the name.
+/// POST /settings/profile/display-name/ — update the name.
 pub async fn update_display_name(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -248,7 +248,7 @@ pub async fn update_display_name(
     Ok((StatusCode::FOUND, [("Location", "/settings/profile/")]).into_response())
 }
 
-/// POST /settings/profile/language/ and its legacy alias.
+/// POST /settings/profile/language/.
 pub async fn update_language(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -824,7 +824,7 @@ async fn render_credentials_error(
     Ok((status, Html(html)).into_response())
 }
 
-/// POST /settings/credentials/unlink/ (legacy `/settings/devices/`) — drop a device's tokens.
+/// POST /settings/credentials/unlink/ — drop a device's tokens.
 pub async fn unlink_device(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -861,12 +861,7 @@ pub async fn unlink_device(
         .into_response())
 }
 
-/// GET /settings/devices/ — legacy route, redirects to the credentials page.
-pub async fn redirect_credentials() -> impl IntoResponse {
-    (StatusCode::FOUND, [("Location", "/settings/credentials/")])
-}
-
-/// POST /settings/profile/avatar/ and its legacy alias — upload a new avatar.
+/// POST /settings/profile/avatar/ — upload a new avatar.
 pub async fn upload_avatar(
     user: WebUser,
     State(state): State<Arc<AppState>>,

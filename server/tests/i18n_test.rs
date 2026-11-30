@@ -34,7 +34,7 @@ async fn login_ui(server: &TestServer, email: &str, password: &str) -> (reqwest:
     (client, csrf)
 }
 
-/// POST /settings/language/ persists the user's UI language preference.
+/// POST /settings/profile/language/ persists the user's UI language preference.
 #[tokio::test]
 async fn test_update_language_persists() {
     let server = TestServer::start().await;
@@ -42,7 +42,7 @@ async fn test_update_language_persists() {
     let (client, csrf) = login_ui(&server, "i18n@test.com", "password").await;
 
     let resp = client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "zh"), ("csrf_token", &csrf)])
         .send()
         .await
@@ -50,7 +50,7 @@ async fn test_update_language_persists() {
     assert_eq!(
         resp.status(),
         302,
-        "language update should redirect to /settings/"
+        "language update should redirect to /settings/profile/"
     );
 
     let user = server
@@ -71,7 +71,7 @@ async fn test_update_language_back_to_en() {
     let (client, csrf) = login_ui(&server, "i18n2@test.com", "password").await;
 
     let resp = client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "en"), ("csrf_token", &csrf)])
         .send()
         .await
@@ -95,7 +95,7 @@ async fn test_update_language_rejects_unsupported() {
     let (client, csrf) = login_ui(&server, "i18n3@test.com", "password").await;
 
     let resp = client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "de"), ("csrf_token", &csrf)])
         .send()
         .await
@@ -124,7 +124,7 @@ async fn test_settings_page_uses_chosen_language() {
     let (client, csrf) = login_ui(&server, "i18n4@test.com", "password").await;
 
     let resp = client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "zh"), ("csrf_token", &csrf)])
         .send()
         .await
@@ -162,7 +162,7 @@ async fn test_libraries_page_uses_language() {
     assert!(body.contains("New Library"), "default should be English");
 
     client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "zh"), ("csrf_token", &csrf)])
         .send()
         .await
@@ -201,7 +201,7 @@ async fn test_a_key_without_an_expiry_is_not_read_as_never_happened() {
     let (client, csrf) = login_ui(&server, "i18n6@test.com", "password").await;
 
     client
-        .post(format!("{}/settings/language/", server.base_url))
+        .post(format!("{}/settings/profile/language/", server.base_url))
         .form(&[("language", "zh"), ("csrf_token", &csrf)])
         .send()
         .await
