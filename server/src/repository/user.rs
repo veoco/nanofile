@@ -48,7 +48,6 @@ pub trait UserRepository: Send + Sync {
         &self,
         email: String,
         password_hash: String,
-        invited_by: Option<i32>,
         email_verified: bool,
     ) -> Result<user::Model, AppError>;
 }
@@ -295,7 +294,6 @@ impl UserRepository for DbUserRepository {
         &self,
         email: String,
         password_hash: String,
-        invited_by: Option<i32>,
         email_verified: bool,
     ) -> Result<user::Model, AppError> {
         let now = chrono::Utc::now().timestamp();
@@ -306,7 +304,6 @@ impl UserRepository for DbUserRepository {
             is_admin: Set(false),
             created_at: Set(now),
             email_verified: Set(email_verified),
-            invited_by: Set(invited_by),
             ..Default::default()
         };
         let result = model.insert(self.db.as_ref()).await?;

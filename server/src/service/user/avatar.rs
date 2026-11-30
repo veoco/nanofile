@@ -83,13 +83,6 @@ impl AvatarService {
             )));
         }
 
-        let mime_type = match ext.as_str() {
-            "jpg" | "jpeg" => "image/jpeg",
-            "png" => "image/png",
-            "gif" => "image/gif",
-            _ => "image/png",
-        };
-
         let storage_dir = self.avatar_storage_dir(email);
         tokio::fs::create_dir_all(&storage_dir)
             .await
@@ -136,10 +129,7 @@ impl AvatarService {
         }
 
         let now = chrono::Utc::now().timestamp();
-        self.repos
-            .avatar
-            .upsert(email, &file_name, mime_type, data_len, now)
-            .await?;
+        self.repos.avatar.upsert(email, data_len, now).await?;
 
         Ok(primary_avatar_url(email, 256))
     }

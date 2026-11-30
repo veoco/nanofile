@@ -13,7 +13,7 @@ pub trait User2faRepository: Send + Sync {
         user_id: i32,
         totp_secret: String,
     ) -> Result<user_2fa::Model, AppError>;
-    async fn set_enabled(&self, user_id: i32, enabled: bool, now: i64) -> Result<(), AppError>;
+    async fn set_enabled(&self, user_id: i32, enabled: bool) -> Result<(), AppError>;
     /// Record the highest TOTP time step accepted for this user (replay guard).
     async fn set_last_used_step(&self, user_id: i32, step: i64) -> Result<(), AppError>;
     /// Atomically claim `step` as used, returning `true` only for the winner. Prefer this to
@@ -81,11 +81,7 @@ impl User2faRepository for DbUser2faRepository {
             let model = user_2fa::ActiveModel {
                 user_id: Set(user_id),
                 totp_secret: Set(stored),
-                algorithm: Set("SHA1".to_string()),
-                digits: Set(6i16),
-                period: Set(30i16),
                 enabled: Set(false),
-                enabled_at: Set(None),
                 last_used_step: Set(None),
             };
             let inserted = model.insert(self.db.as_ref()).await?;
@@ -96,12 +92,11 @@ impl User2faRepository for DbUser2faRepository {
         }
     }
 
-    async fn set_enabled(&self, user_id: i32, enabled: bool, now: i64) -> Result<(), AppError> {
+    async fn set_enabled(&self, user_id: i32, enabled: bool) -> Result<(), AppError> {
         let result = user_2fa::Entity::update_many()
             .filter(user_2fa::Column::UserId.eq(user_id))
             .set(user_2fa::ActiveModel {
                 enabled: Set(enabled),
-                enabled_at: Set(if enabled { Some(now) } else { None }),
                 ..Default::default()
             })
             .exec(self.db.as_ref())

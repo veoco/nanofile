@@ -8,14 +8,6 @@ pub struct Model {
     pub id: i32,
     #[sea_orm(unique, length = 255)]
     pub email: String,
-    /// Write-only historical column: the served path derives the extension from
-    /// the original file on disk, not from this row.
-    #[sea_orm(length = 512)]
-    pub avatar_file_name: String,
-    /// Write-only historical column: the served MIME type is re-derived from the
-    /// file extension.
-    #[sea_orm(length = 64)]
-    pub mime_type: String,
     pub file_size: i32,
     pub date_uploaded: i64,
 }

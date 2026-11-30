@@ -365,7 +365,7 @@ async fn totp_code_cannot_be_replayed() {
     f.server
         .repos
         .user_2fa
-        .set_enabled(f.user_id, true, chrono::Utc::now().timestamp())
+        .set_enabled(f.user_id, true)
         .await
         .expect("enable 2FA");
 
@@ -696,7 +696,7 @@ async fn disabling_2fa_drops_device_trusts_and_keeps_the_session() {
     f.server
         .repos
         .user_2fa
-        .set_enabled(f.user_id, true, chrono::Utc::now().timestamp())
+        .set_enabled(f.user_id, true)
         .await
         .expect("enable 2FA");
     seed_s2fa_token(&f, "device-trust").await;

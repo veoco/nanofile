@@ -22,10 +22,6 @@ pub struct Model {
     /// `adduser` are verified; only open self-registration starts unverified.
     #[sea_orm(not_null)]
     pub email_verified: bool,
-    /// User who invited this user (FK → users.id). None for the admin/root user.
-    /// Write-only historical column: the inviter is recorded on the invitation
-    /// code row (`used_by`), and nothing reads this copy.
-    pub invited_by: Option<i32>,
     /// Per-user storage quota in bytes (null = use global default, 0 = unlimited).
     pub storage_quota: Option<i64>,
     pub name: Option<String>,

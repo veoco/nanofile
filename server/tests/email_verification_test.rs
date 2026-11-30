@@ -79,7 +79,6 @@ async fn open_registration_creates_an_unverified_account_and_queues_mail() {
         .unwrap()
         .expect("the account exists");
     assert!(!user.email_verified, "open registration starts unverified");
-    assert!(user.invited_by.is_none(), "nobody invited an open signup");
     assert!(
         user.last_login_at.is_none(),
         "registration must not count as a sign-in"

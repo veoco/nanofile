@@ -243,11 +243,7 @@ async fn test_login_2fa_required_no_otp() {
     let user_2fa = infra::entity::user_2fa::ActiveModel {
         user_id: sea_orm::Set(1),
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
-        algorithm: sea_orm::Set("SHA1".to_string()),
-        digits: sea_orm::Set(6),
-        period: sea_orm::Set(30),
         enabled: sea_orm::Set(true),
-        enabled_at: sea_orm::NotSet,
         last_used_step: sea_orm::NotSet,
     };
     user_2fa.insert(server.db.as_ref()).await.unwrap();
@@ -277,11 +273,7 @@ async fn test_login_2fa_invalid_otp() {
     let user_2fa = infra::entity::user_2fa::ActiveModel {
         user_id: sea_orm::Set(1),
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
-        algorithm: sea_orm::Set("SHA1".to_string()),
-        digits: sea_orm::Set(6),
-        period: sea_orm::Set(30),
         enabled: sea_orm::Set(true),
-        enabled_at: sea_orm::NotSet,
         last_used_step: sea_orm::NotSet,
     };
     user_2fa.insert(server.db.as_ref()).await.unwrap();
@@ -347,11 +339,7 @@ async fn enable_2fa(db: &sea_orm::DatabaseConnection, user_id: i32) {
     let user_2fa = infra::entity::user_2fa::ActiveModel {
         user_id: sea_orm::Set(user_id),
         totp_secret: sea_orm::Set(totp_secret().to_string()),
-        algorithm: sea_orm::Set("SHA1".to_string()),
-        digits: sea_orm::Set(6),
-        period: sea_orm::Set(30),
         enabled: sea_orm::Set(true),
-        enabled_at: sea_orm::NotSet,
         last_used_step: sea_orm::NotSet,
     };
     user_2fa.insert(db).await.unwrap();
@@ -809,7 +797,6 @@ async fn test_legacy_password_hash_verifies_and_is_upgraded() {
         created_at: sea_orm::Set(now),
         last_login_at: sea_orm::NotSet,
         email_verified: sea_orm::Set(true),
-        invited_by: sea_orm::Set(None),
         storage_quota: sea_orm::NotSet,
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,

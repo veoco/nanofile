@@ -256,12 +256,7 @@ pub async fn verify_2fa(
     };
 
     if code_valid || backup_valid {
-        let now = chrono::Utc::now().timestamp();
-        state
-            .repos
-            .user_2fa
-            .set_enabled(user.user_id, true, now)
-            .await?;
+        state.repos.user_2fa.set_enabled(user.user_id, true).await?;
 
         crate::service::auth::backup_codes::BackupCodeManager::delete_all_for_user(
             &state.repos,

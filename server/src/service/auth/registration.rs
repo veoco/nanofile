@@ -112,12 +112,7 @@ impl RegistrationService {
         let new_user = match self
             .repos
             .user
-            .create_self_registered(
-                email.clone(),
-                password_hash,
-                invitation.as_ref().map(|code| code.creator_id),
-                params.require_invitation,
-            )
+            .create_self_registered(email.clone(), password_hash, params.require_invitation)
             .await
         {
             Ok(user) => user,

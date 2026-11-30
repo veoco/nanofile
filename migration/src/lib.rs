@@ -113,6 +113,7 @@ migrations!(
     m20261124_000001_create_instance_meta,
     m20261127_000001_add_repo_visibility,
     m20261130_000001_drop_orphan_schema,
+    m20261130_000002_drop_write_only_columns,
 );
 
 #[cfg(test)]

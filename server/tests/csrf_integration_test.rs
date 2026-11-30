@@ -451,11 +451,7 @@ async fn test_form_pages_include_csrf_tokens() {
     let _ = infra::entity::user_2fa::ActiveModel {
         user_id: Set(user_id),
         totp_secret: Set("JBSWY3DPEHPK3PXP".to_string()),
-        algorithm: Set("SHA1".to_string()),
-        digits: Set(6),
-        period: Set(30),
         enabled: Set(false),
-        enabled_at: Set(None),
         last_used_step: sea_orm::NotSet,
     }
     .insert(db)

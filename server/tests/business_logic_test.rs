@@ -417,11 +417,7 @@ async fn enable_2fa_row(f: &TestFixture) {
     let user_2fa = infra::entity::user_2fa::ActiveModel {
         user_id: sea_orm::Set(f.user_id),
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
-        algorithm: sea_orm::Set("SHA1".to_string()),
-        digits: sea_orm::Set(6),
-        period: sea_orm::Set(30),
         enabled: sea_orm::Set(true),
-        enabled_at: sea_orm::NotSet,
         last_used_step: sea_orm::NotSet,
     };
     user_2fa.insert(f.server.db.as_ref()).await.unwrap();
