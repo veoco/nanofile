@@ -90,6 +90,7 @@ release profile 说明与 `cargo bloat` 命令见[构建](/zh/dev/build#二进�
 |---|---|---|
 | `lint` | Linux | `cargo fmt --check`、clippy、rustdoc、依赖守卫 |
 | `comment-hygiene` | Linux | 错位的模块文档与 mojibake |
+| `commit-messages` | Linux | 每条提交信息中主题与正文之间的空行 |
 | `readme` | Linux | README 特性列表与站内链接 |
 | `layering` | Linux | 模块依赖方向 |
 | `lint-platforms` | macOS、Windows | 针对平台 `cfg` 代码的 clippy 与 rustdoc |

@@ -8,6 +8,7 @@
 
 - **`lint`**（Linux）—— `cargo fmt --check`、整个 workspace 的 clippy、rustdoc 与依赖守卫。
 - **`comment-hygiene`**（Linux）—— 用 `node tools/check-comments.mjs` 检查错位的模块文档与 mojibake。
+- **`commit-messages`**（Linux）—— 用 `node tools/check-commits.mjs` 拒绝主题后没有空行、正文从第二行开始的提交；release changelog 只读每条提交信息的第一行。
 - **`readme`**（Linux）—— 用 `node tools/check-readme.mjs` 让 README 的特性列表与站内链接跟站点保持一致。
 - **`layering`**（Linux）—— 用 `node tools/check-layering.mjs` 把 `docs/dev/architecture.md` 里的模块依赖方向变成门禁。
 - **`lint-platforms`**（macOS、Windows）—— 针对 Linux runner 永远不会编译的 `cfg` 代码跑 clippy 与 rustdoc。
@@ -19,7 +20,7 @@
 - **`e2e`** —— 用 debug 二进制跑 Playwright。
 - **`audit`** —— `cargo audit`。
 
-强推（force-push）或手动触发会忽略过滤器跑全部 job，因为历史被改写后，与上一个提交的 diff 不可信。
+强推（force-push）或手动触发会忽略过滤器跑全部 job，因为历史被改写后，与上一个提交的 diff 不可信。`commit-messages` 不挂路径过滤器：提交信息不是路径，每次 push 或 PR 都有。
 
 ### 固定 action
 
@@ -49,7 +50,7 @@ Rust 构建通过 `Swatinem/rust-cache` 共享，分成三个 `shared-key` 家�
 - 带版本号的镜像（`v<version>`、`v<major>.<minor>`，默认分支上还有 `latest`），
 - 带归档与发布说明的 GitHub Release。
 
-交叉构建的产物（musl、arm64 与 loong64）不会在 runner 上实际运行，镜像 probe 也只跑 runner 自身的架构。发布归档包含 README。
+交叉构建的产物（musl、arm64 与 loong64）不会在 runner 上实际运行，镜像 probe 也只跑 runner 自身的架构。发布归档包含 README。changelog 取每条提交信息的第一行，因此正文从第二行开始也不会被并进发布说明。
 
 ## `docs.yml`
 

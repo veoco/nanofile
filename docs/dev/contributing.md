@@ -100,6 +100,14 @@ npm run --prefix docs preview   # http://localhost:4173/nanofile/
 ## Commit messages
 
 Write the subject in English and keep it imperative. A short subject plus a few
-bullets describing what changed is enough. Do not record local test results,
-counts or timings in a commit message; those belong in the conversation or the pull
-request.
+bullets describing what changed is enough. Separate the subject from the body
+with one blank line: Git treats everything up to the first blank line as the
+subject, and the release notes quote only the first line of it. A message whose
+body starts on the second line still commits, but that whole paragraph becomes
+the subject and the changelog would quote it as one long line.
+
+Do not record local test results, counts or timings in a commit message; those
+belong in the conversation or the pull request.
+
+`node tools/check-commits.mjs <range>` checks a range before pushing; CI runs it
+for every pushed or proposed commit.

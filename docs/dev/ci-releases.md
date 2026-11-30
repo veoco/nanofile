@@ -11,6 +11,9 @@ started manually with "Run workflow". A paths filter decides which jobs run:
   and the dependency guards.
 - **`comment-hygiene`** (Linux) — `node tools/check-comments.mjs` for misplaced
   module documents and mojibake.
+- **`commit-messages`** (Linux) — `node tools/check-commits.mjs` rejects a commit
+  whose body starts on the line after the subject; the release changelog reads
+  only the first line of each message.
 - **`readme`** (Linux) — `node tools/check-readme.mjs` keeps the README feature
   list and the READMEs' site links in step with the site.
 - **`layering`** (Linux) — `node tools/check-layering.mjs` turns the module
@@ -32,6 +35,8 @@ started manually with "Run workflow". A paths filter decides which jobs run:
 
 A force-push or a manual dispatch runs every job regardless of the filter, because
 the diff against the previous commit is not trustworthy after a rewrite.
+`commit-messages` has no paths filter: a commit message is not a path, and every
+push or pull request has one.
 
 ### Pinned actions
 
@@ -88,7 +93,9 @@ builds the multi-architecture container image and publishes:
 
 The cross-built binaries (musl, arm64 and loong64) are not executed on the
 runner, and the image probe runs on the runner's own architecture only. The
-release archive includes the README.
+release archive includes the README. The changelog is built from the first line
+of every commit message, so a body that starts on the second line cannot fold
+into the notes.
 
 ## `docs.yml`
 

@@ -113,6 +113,7 @@ profile notes and the `cargo bloat` command.
 |---|---|---|
 | `lint` | Linux | `cargo fmt --check`, clippy, rustdoc, dependency guards |
 | `comment-hygiene` | Linux | misplaced module documents and mojibake |
+| `commit-messages` | Linux | the subject/body blank line in each commit message |
 | `readme` | Linux | the README feature list and its site links |
 | `layering` | Linux | module dependency directions |
 | `lint-platforms` | macOS, Windows | clippy and rustdoc for the platform-specific `cfg` code |

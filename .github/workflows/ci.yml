@@ -135,6 +135,40 @@ jobs:
               - 'tools/check-readme.mjs'
               - '.github/workflows/**'
 
+  # ── Commit message layout ─────────────────────────────────────────────
+  # The release changelog quotes the first line of each commit message, so a
+  # body that starts on the line after the subject would be folded into the
+  # subject by Git. Commit messages are not paths; this job is deliberately
+  # outside the changed-file filter.
+  commit-messages:
+    name: Commit messages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: Check the pushed or proposed commits
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            range="$PR_BASE..$PR_HEAD"
+          elif [ -n "$BEFORE" ] \
+            && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+            && git rev-parse --verify -q "$BEFORE^{commit}" >/dev/null; then
+            range="$BEFORE..$AFTER"
+          else
+            range="${AFTER:-HEAD}^!"
+          fi
+          node tools/check-commits.mjs "$range"
+
   # ── Formatting + linting (single job to reuse checkout/toolchain) ────
   lint:
     name: Lint
