@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Nanofile API",
-    "version": "0.1.24",
+    "version": "0.1.25",
     "description": "Every classified REST endpoint this server serves on `/api2/`, `/api/v2.1/` and `/api/` — the surface an API key or an account token can call. The sync protocol, WebDAV, the notification WebSocket and the transfer URLs are documented separately in the reference."
   },
   "servers": [
