@@ -35,7 +35,6 @@ async fn flatten_to_legacy_layout(block_dir: &std::path::Path) {
     }
     assert!(moved > 0, "fixture must have produced at least one block");
     std::fs::remove_dir_all(&repos_root).unwrap();
-    let _ = std::fs::remove_file(block_dir.join(".block_layout"));
 }
 
 /// A legacy installation is migrated on the spot, after which downloads work
@@ -118,7 +117,7 @@ async fn legacy_layout_migrates_and_downloads_keep_working() {
     entries.sort();
     assert_eq!(
         entries,
-        vec![".block_layout".to_string(), "repos".to_string()],
+        vec!["repos".to_string()],
         "no legacy directory or temp file may survive the migration"
     );
     assert!(

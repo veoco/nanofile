@@ -87,10 +87,10 @@ together. The key is never written into `config.toml`: it comes from
 from `server.secret_key`, so restoring the master secret restores it. See
 [Security](/guide/admin/security).
 
-`blocks/` also carries the bookkeeping dotfiles the migrations write into it:
-`.block_layout`, and with at-rest encryption `.encryption_converted`. Copy them
-with the directory; a restore that loses the conversion marker costs one background
-conversion pass on the next start, not data.
+`blocks/` also carries the bookkeeping dotfile the encryption migration writes into
+it: `.encryption_converted`. Copy it with the directory; a restore that loses the
+conversion marker costs one background conversion pass on the next start, not data.
+A `.block_layout` file from a release before 0.1.26 is no longer read or written.
 
 ## Upgrade
 

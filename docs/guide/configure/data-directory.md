@@ -39,11 +39,12 @@ data/
 └── index/             # full-text search index
 ```
 
-`blocks/` also holds a few dotfiles the migrations write: `.block_layout` (the block
-layout is current), and with at-rest encryption `.encryption_converted` (the block
-conversion finished) plus, while it runs, `.encryption_convert.log` (its progress).
-Copy them with the directory; losing the conversion marker costs one background
-conversion pass on the next start, not data.
+`blocks/` also holds the bookkeeping dotfiles the encryption migration writes:
+`.encryption_converted` (the block conversion finished) plus, while it runs,
+`.encryption_convert.log` (its progress). Copy them with the directory; losing the
+conversion marker costs one background conversion pass on the next start, not data.
+A `.block_layout` file left by a release before 0.1.26 is no longer read or written
+and can be deleted.
 
 The parts are not alike, which matters when you back up or clean up:
 

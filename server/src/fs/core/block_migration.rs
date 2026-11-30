@@ -15,9 +15,13 @@
 //!
 //! It copies rather than links (same behaviour on Windows, exFAT and network
 //! shares), is idempotent and resumable, verifies before it deletes, and leaves no
-//! leftovers (legacy directories, `.tmp` files) plus a layout marker for later
-//! startups. The reference set comes from `fs_objects`, already keyed by repository,
-//! so no FS tree walk is needed.
+//! leftovers (legacy directories, `.tmp` files). The reference set comes from
+//! `fs_objects`, already keyed by repository, so no FS tree walk is needed.
+//!
+//! The old layout was written by releases up to 0.1.14; 0.1.15 introduced the
+//! per-repository layout and this module has been the upgrade path ever since.
+//! The minimum supported upgrade source is 0.1.0, so it stays until that floor
+//! moves (see `docs/dev/upgrade-compatibility.md`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -88,7 +92,7 @@ impl MigrationReport {
 pub enum MigrationMode {
     /// Report what would happen; never touch the filesystem.
     DryRun,
-    /// Copy, verify, purge the legacy tree and write the layout marker.
+    /// Copy, verify and purge the legacy tree.
     Apply,
 }
 
@@ -142,18 +146,14 @@ impl BlockLayoutMigration {
         };
 
         if references.is_empty() && legacy_files.is_empty() {
-            // Fresh install, or a previous run already finished: make the current
-            // layout explicit and clear any partial copy left behind.
+            // Fresh install, or a previous run already finished: clear any partial
+            // copy left behind by an interrupted migration.
             report.already_migrated = true;
             if mode == MigrationMode::Apply {
                 report.stale_temp_files = store
                     .purge_layout_temp_files()
                     .await
                     .map_err(|e| AppError::internal(format!("remove stale temp files: {e}")))?;
-                store
-                    .write_layout_marker()
-                    .await
-                    .map_err(|e| AppError::internal(format!("write layout marker: {e}")))?;
             }
             return Ok(report);
         }
@@ -213,16 +213,12 @@ impl BlockLayoutMigration {
             .await
             .map_err(|e| AppError::internal(format!("remove legacy block layout: {e}")))?;
 
-        // Clear partial copies and record completion so the next startup skips the scan.
+        // Clear partial copies left behind by an interrupted run.
         report.stale_temp_files = store
             .purge_layout_temp_files()
             .await
             .map_err(|e| AppError::internal(format!("remove stale temp files: {e}")))?
             as u64;
-        store
-            .write_layout_marker()
-            .await
-            .map_err(|e| AppError::internal(format!("write layout marker: {e}")))?;
 
         Ok(report)
     }
@@ -380,13 +376,6 @@ mod tests {
         assert_eq!(report.missing_sources, 0);
 
         let store = BlockStorage::new(block_dir.clone());
-        assert_eq!(
-            tokio::fs::read_to_string(store.layout_marker_path())
-                .await
-                .unwrap()
-                .trim(),
-            infra::storage::block_store::LAYOUT_VERSION
-        );
         assert!(!store.legacy_layout_present().await.unwrap());
         assert!(store.has_block(REPO_A, &shared_id).await);
         assert!(store.has_block(REPO_B, &shared_id).await);
@@ -400,16 +389,13 @@ mod tests {
             "unreferenced legacy blocks are dropped, not copied"
         );
 
-        // Zero leftovers: the block root holds exactly the current layout and its marker.
+        // Zero leftovers: the block root holds exactly the current layout.
         let mut entries: Vec<String> = std::fs::read_dir(&block_dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         entries.sort();
-        assert_eq!(
-            entries,
-            vec![".block_layout".to_string(), "repos".to_string()]
-        );
+        assert_eq!(entries, vec!["repos".to_string()]);
     }
 
     /// A dry run reports the work without touching a single file.
@@ -434,7 +420,6 @@ mod tests {
 
         let store = BlockStorage::new(block_dir.clone());
         assert!(store.legacy_layout_present().await.unwrap());
-        assert!(!store.layout_marker_path().exists());
         assert!(!store.has_block(REPO_A, &id).await);
     }
 

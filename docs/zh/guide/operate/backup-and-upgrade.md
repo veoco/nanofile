@@ -60,7 +60,7 @@ sudo systemctl start nanofile
 
 **静态加密的部署**：`blocks/` 依赖块密钥与 `storage.block_encryption_mode`，这两者与块必须一起备份、一起恢复。块密钥从不写进 `config.toml`：它来自 `NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE`，两者都没设置时由 `server.secret_key` 派生，因此恢复主密钥也就恢复了块密钥。详见[安全](/zh/guide/admin/security)。
 
-`blocks/` 里还有迁移写下的记账 dotfile：`.block_layout`，启用静态加密时还有 `.encryption_converted`。它们随目录一起备份；恢复时丢了完成标记，代价是下次启动在后台补一遍转换，不是丢数据。
+`blocks/` 里还有加密迁移写下的记账 dotfile：`.encryption_converted`。它随目录一起备份；恢复时丢了完成标记，代价是下次启动在后台补一遍转换，不是丢数据。0.1.26 之前版本留下的 `.block_layout` 已不再读写。
 
 ## 升级
 

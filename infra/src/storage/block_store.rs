@@ -18,12 +18,6 @@ pub const REPOS_DIR: &str = "repos";
 /// hashed directory maps back to its repository for the GC orphan sweep.
 pub const REPO_MARKER_FILE: &str = ".repo_id";
 
-/// Marker file written in the block root once the layout migration completed.
-pub const LAYOUT_MARKER_FILE: &str = ".block_layout";
-
-/// Contents of [`LAYOUT_MARKER_FILE`].
-pub const LAYOUT_VERSION: &str = "v2";
-
 /// Block ids are content-addressed SHA-1 hashes: exactly 40 lowercase hex.
 ///
 /// Seafile's own `is_object_id_valid` (`seafile-server/lib/utils.c`) uses the same
@@ -335,19 +329,9 @@ impl BlockStorage {
     // Layout / migration helpers. They work on raw files for the one-shot legacy
     // migration and live on the concrete backend, bypassing the encryption decorator.
 
-    /// Path of the layout marker in the block root.
-    pub fn layout_marker_path(&self) -> PathBuf {
-        self.base_dir.join(LAYOUT_MARKER_FILE)
-    }
-
-    /// Record that the block root is on the per-repository layout.
-    pub async fn write_layout_marker(&self) -> io::Result<()> {
-        tokio::fs::write(self.layout_marker_path(), LAYOUT_VERSION.as_bytes()).await
-    }
-
     /// Top-level directories of the legacy flat layout: entries of the block root whose
     /// name is exactly two hex digits. The per-repository layout keeps data under
-    /// [`REPOS_DIR`] and dot-prefixed markers, so this is unambiguous.
+    /// [`REPOS_DIR`], so this is unambiguous.
     pub async fn legacy_layout_dirs(&self) -> io::Result<Vec<PathBuf>> {
         let mut out = Vec::new();
         let mut entries = match tokio::fs::read_dir(&self.base_dir).await {
@@ -1230,17 +1214,6 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         assert_eq!(dirs[0].0, REPO);
         assert_eq!(dirs[0].1, store.repo_dir(REPO));
-    }
-
-    #[tokio::test]
-    async fn layout_marker_roundtrip() {
-        let (_root, store) = temp_storage();
-        assert!(!store.layout_marker_path().exists());
-        store.write_layout_marker().await.unwrap();
-        let marker = tokio::fs::read_to_string(store.layout_marker_path())
-            .await
-            .unwrap();
-        assert_eq!(marker.trim(), LAYOUT_VERSION);
     }
 
     #[tokio::test]
