@@ -22,7 +22,6 @@ sea-orm-migration = { version = "2", default-features = false, features = [
     "runtime-tokio",
 ] }
 tokio = { workspace = true }
-flate2 = { workspace = true }
 
 [dev-dependencies]
 sea-orm = { version = "2", features = [

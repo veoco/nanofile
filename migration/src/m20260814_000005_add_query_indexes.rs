@@ -29,6 +29,10 @@ impl MigrationTrait for Migration {
             )
             .await?;
 
+        // Superseded by `idx_commits_repo_ctime_id`, which
+        // `m20260814_000008_add_remaining_indexes` creates and then drops this index
+        // in the same release. It therefore never survived a released schema; the DDL
+        // stays because the applied chain must replay unchanged.
         manager
             .create_index(
                 Index::create()

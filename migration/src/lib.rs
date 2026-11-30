@@ -11,9 +11,10 @@ macro_rules! migrations {
     ($($name:ident),* $(,)?) => {
         $(mod $name;)*
 
-        /// Registered migration names in chain order, so a test can locate one without
-        /// hard-coding the chain length.
-        pub fn migration_names() -> Vec<&'static str> {
+        /// Registered migration names in chain order, for tests that need to locate
+        /// one step without hard-coding the chain length.
+        #[cfg(test)]
+        pub(crate) fn migration_names() -> Vec<&'static str> {
             vec![$(stringify!($name)),*]
         }
 
