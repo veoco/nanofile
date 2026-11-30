@@ -366,7 +366,18 @@ jobs:
           fi
 
           # ── Filter and categorize commits ───────────────────────────
-          ALL_COMMITS=$(git log --oneline --no-decorate "$LOG_RANGE" \
+          # One line per commit: "<sha> <first line of the message>".
+          # `git log --oneline` uses %s (the whole first paragraph), so a body
+          # written without a blank line after the subject would fold into the
+          # changelog line. Read the first non-blank line of the raw message.
+          ALL_COMMITS=$(
+            git log --format='%H' "$LOG_RANGE" | while read -r sha; do
+              subject=$(git show -s --format=%B "$sha" | awk 'NF { print; exit }')
+              [ -n "$subject" ] || continue
+              printf '%s %s\n' "$sha" "$subject"
+            done
+          )
+          ALL_COMMITS=$(printf '%s\n' "$ALL_COMMITS" \
             | grep -v -E "^[a-f0-9]+ (chore|style|test|ci)(\([^)]+\))?:" || true)
 
           # Extract function: get commits of specified type, remove hash, type and scope
