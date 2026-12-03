@@ -24,13 +24,18 @@ static REPO_WRITE_LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
 /// Acquire the per-repo write lock, blocking until no other FS tree mutation is
 /// in progress for that repo.
 pub(crate) async fn acquire_repo_lock(repo_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-    let mut map = REPO_WRITE_LOCKS.lock().await;
-    let lock = map
-        .entry(repo_id.to_string())
-        .or_insert_with(|| Arc::new(Mutex::new(())));
-    let guard = lock.clone().lock_owned().await;
-    drop(map); // release the hashmap lock before the long-running operation
-    guard
+    // Only the map lookup/insert runs under the global lock. The wait for the
+    // per-repo lock must happen *after* it is released: a writer queued on one
+    // contended repository would otherwise hold the map lock while it waits, and
+    // every other repository's writes would stall behind the holder's whole
+    // tree-update + commit.
+    let lock = {
+        let mut map = REPO_WRITE_LOCKS.lock().await;
+        map.entry(repo_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }; // global map lock released here, before the per-repo wait
+    lock.lock_owned().await
 }
 
 /// Sentinel for "no pre-computed ancestor chain": `walk_up_ancestors` then
@@ -1226,5 +1231,47 @@ mod tests {
             app_new_ids.is_empty(),
             "both passes store the same bytes, so the second writes nothing new"
         );
+    }
+
+    /// Waiting for one repository's write lock must not hold the global map lock:
+    /// otherwise a writer queued on a contended repository stalls every other
+    /// repository's writes for as long as the holder's tree update + commit runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_waiter_on_one_repo_does_not_block_other_repos() {
+        use std::time::Duration;
+
+        let held = acquire_repo_lock("__lock_order_a").await;
+
+        // A second writer queues on repo A. With the old ordering it also holds
+        // the global map lock while blocked, so nothing else can acquire a lock.
+        let waiter = tokio::spawn(async move {
+            let _guard = acquire_repo_lock("__lock_order_a").await;
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Same-repo writes must still serialize; the timeout drops this future.
+        let same_repo = tokio::time::timeout(
+            Duration::from_millis(100),
+            acquire_repo_lock("__lock_order_a"),
+        )
+        .await;
+        assert!(
+            same_repo.is_err(),
+            "same-repo writers must still serialize behind the held lock"
+        );
+
+        // Another repository must not wait behind repo A's waiter.
+        let other_repo = tokio::time::timeout(
+            Duration::from_millis(200),
+            acquire_repo_lock("__lock_order_b"),
+        )
+        .await;
+        assert!(
+            other_repo.is_ok(),
+            "acquiring another repo's lock must not block on repo A's waiter"
+        );
+
+        drop(held);
+        waiter.await.expect("waiter task must finish");
     }
 }
