@@ -98,8 +98,11 @@ impl BlockStorageBackend for PendingBlockStore {
             .await
     }
 
-    /// The one method this wrapper exists for: mark first, then write, then drop the
-    /// marker if the block turned out to be a deduplicated write.
+    /// The one method this wrapper exists for: mark first, then write. The marker
+    /// stays on a deduplicated write too: the block existed, but not necessarily
+    /// inside any retained commit, and a separate-process GC trusts this ledger.
+    /// The commit drops the row for every block it references, and the expiry sweep
+    /// re-checks references, so a stale row is reclaimed rather than leaked.
     async fn write_block_with_id_tracked(
         &self,
         repo_id: &str,
@@ -113,10 +116,7 @@ impl BlockStorageBackend for PendingBlockStore {
             .await
         {
             Ok((id, true)) => Ok((id, true)),
-            Ok((id, false)) => {
-                self.forget(repo_id, &id).await;
-                Ok((id, false))
-            }
+            Ok((id, false)) => Ok((id, false)),
             Err(e) => {
                 self.forget(repo_id, block_id).await;
                 Err(e)
@@ -232,10 +232,11 @@ mod tests {
         )))
     }
 
-    /// A tracked write is announced before it happens; a deduplicated write drops the
-    /// announcement instead of leaving a row for a block someone else owns.
+    /// A tracked write is announced before it happens, and the announcement
+    /// survives a deduplicated write: the block may still be an uncommitted orphan,
+    /// and a separate-process GC only has this ledger to trust.
     #[tokio::test]
-    async fn tracked_writes_are_announced_and_dedupes_are_not_kept() {
+    async fn tracked_writes_are_announced_and_dedupes_keep_the_guard() {
         let repos = repos().await;
         let dir = tempfile::tempdir().unwrap();
         let raw: DynBlockStorage = infra::storage::new_block_store(dir.path());
@@ -269,8 +270,8 @@ mod tests {
                 .written_after("repo", std::slice::from_ref(&id), 0)
                 .await
                 .unwrap()
-                .is_empty(),
-            "a deduplicated write must not keep the guard"
+                .contains(&id),
+            "a deduplicated write must keep the guard until the commit clears it"
         );
     }
 
