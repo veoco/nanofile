@@ -411,6 +411,7 @@ pub(crate) async fn gate_post(
         addr,
         headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     let rl_key = format!("link_password:{client_ip}");
     if !state.auth_limiters.link_password.check_and_record(&rl_key) {

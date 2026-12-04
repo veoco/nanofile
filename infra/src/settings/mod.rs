@@ -759,6 +759,7 @@ mod tests {
             "server.trusted_proxies",
             "server.allowed_hosts",
             "server.trust_request_host",
+            "server.trust_cf_connecting_ip",
             "server.max_propfind_entries",
             "server.hsts_include_subdomains",
             "server.tray",

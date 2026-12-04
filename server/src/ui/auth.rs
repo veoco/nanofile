@@ -165,6 +165,7 @@ pub async fn login_page(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     let tpl = LoginTemplate {
         urls: crate::static_assets::template_urls(),
@@ -435,6 +436,7 @@ pub async fn login(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
 
     // Throttle keys: the client address, the (address, account) pair, and the
@@ -660,6 +662,7 @@ pub async fn two_factor_auth(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
 
     // From here on every failure means the pending 2FA session cannot be used,
@@ -898,6 +901,7 @@ pub async fn register(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     let rl_key = format!("register:{}", client_ip);
     if !state.auth_limiters.registration.check_and_record(&rl_key) {
@@ -1248,6 +1252,7 @@ pub async fn password_reset(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     let rl_key = format!("password_reset:{}", client_ip);
     if !state.auth_limiters.password_reset.check_and_record(&rl_key) {

@@ -142,6 +142,7 @@ pub async fn login(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
 
     let s2fa_header = headers.get("X-SEAFILE-S2FA").and_then(|v| v.to_str().ok());

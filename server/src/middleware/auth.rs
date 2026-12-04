@@ -279,6 +279,7 @@ impl FromRequestParts<std::sync::Arc<AppState>> for SyncAuth {
                             &ci.0,
                             &parts.headers,
                             &state.config().server.trusted_proxies,
+                            state.config().server.trust_cf_connecting_ip,
                         )
                     });
                 let _ = repos

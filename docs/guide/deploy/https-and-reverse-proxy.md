@@ -126,11 +126,15 @@ peer. Set:
 [server]
 site_url = "https://files.example.com"
 trusted_proxies = ["private"]
+trust_cf_connecting_ip = true
 ```
 
 Bind the origin to `127.0.0.1` or isolate it on the Docker network. Cloudflare then
 supplies the visitor in `CF-Connecting-IP`, which is preferred over
-`X-Forwarded-For`.
+`X-Forwarded-For` once `trust_cf_connecting_ip` is enabled. It defaults to off,
+because a generic reverse proxy passes a client-supplied `CF-Connecting-IP`
+through unchanged; with it on and the origin reachable by anything except
+Cloudflare, a visitor could choose its own rate-limit bucket.
 
 Only trust `private` when nothing else can reach the origin; otherwise a LAN peer
 could forge the header.

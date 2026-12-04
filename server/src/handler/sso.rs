@@ -29,6 +29,7 @@ pub async fn client_sso_link(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     if !state.auth_limiters.sso_link.check_and_record(&client_ip) {
         return Err(AppError::TooManyRequests);

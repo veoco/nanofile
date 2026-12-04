@@ -104,9 +104,10 @@ Caddy 会转发 `X-Forwarded-For` 与 `X-Forwarded-Proto`；照上面的方式�
 [server]
 site_url = "https://files.example.com"
 trusted_proxies = ["private"]
+trust_cf_connecting_ip = true
 ```
 
-把源站绑定到 `127.0.0.1`，或在 Docker 网络中隔离。Cloudflare 会通过 `CF-Connecting-IP` 提供真实访客 IP，其优先级高于 `X-Forwarded-For`。
+把源站绑定到 `127.0.0.1`，或在 Docker 网络中隔离。开启 `trust_cf_connecting_ip` 后，Cloudflare 通过 `CF-Connecting-IP` 提供的真实访客 IP 优先于 `X-Forwarded-For`。该设置默认关闭：普通反向代理会原样转发客户端自带的 `CF-Connecting-IP`，若源站还能被 Cloudflare 之外的来源访问，访客即可自选限流桶。
 
 只有在源站无法被其他来源访问时才可信任 `private`，否则同网段设备可伪造该头。
 

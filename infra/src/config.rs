@@ -603,6 +603,17 @@ pub struct ServerConfig {
     /// Env: NANOFILE_SERVER_TRUST_REQUEST_HOST
     #[serde(default = "default_true")]
     pub trust_request_host: bool,
+    /// Whether a trusted proxy's `CF-Connecting-IP` header may supply the client
+    /// address for rate limiting.
+    ///
+    /// Off by default: the header is client-controlled unless the proxy in front
+    /// overwrites it, so honouring it for every trusted proxy lets any visitor
+    /// choose its own rate-limit bucket by inventing the header. Enable it only
+    /// when the origin is reachable exclusively through Cloudflare (which
+    /// overwrites the header), e.g. a Cloudflare Tunnel with the origin bound to
+    /// loopback. Env: NANOFILE_SERVER_TRUST_CF_CONNECTING_IP
+    #[serde(default)]
+    pub trust_cf_connecting_ip: bool,
     /// Max resources one WebDAV `PROPFIND` may return (0 = unlimited).
     ///
     /// RFC 4918 makes `Depth: infinity` the default, so one request can ask for an
@@ -692,6 +703,7 @@ impl Default for ServerConfig {
             trusted_proxies: Vec::new(),
             allowed_hosts: Vec::new(),
             trust_request_host: default_true(),
+            trust_cf_connecting_ip: false,
             max_propfind_entries: default_max_propfind_entries(),
             hsts_include_subdomains: false,
             tray: default_true(),

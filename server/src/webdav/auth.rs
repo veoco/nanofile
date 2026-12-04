@@ -93,6 +93,7 @@ impl FromRequestParts<Arc<AppState>> for WebDavAuth {
                 &addr,
                 &parts.headers,
                 &state.config().server.trusted_proxies,
+                state.config().server.trust_cf_connecting_ip,
             ),
             // Without connect info every such request shares one bucket: that
             // throttles more aggressively, never less.

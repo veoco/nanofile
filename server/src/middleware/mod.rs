@@ -248,14 +248,18 @@ pub fn effective_client_ip(
     addr: &SocketAddr,
     headers: &axum::http::HeaderMap,
     trusted_proxies: &[String],
+    trust_cf_connecting_ip: bool,
 ) -> String {
     let peer = addr.ip();
     if !proxy_matches(&peer, trusted_proxies) {
         return peer.to_string();
     }
 
-    // Cloudflare sets a single, spoof-proof client address; prefer it over XFF.
-    if let Some(ip) = cf_connecting_ip(headers) {
+    // `CF-Connecting-IP` is only spoof-proof when the proxy overwrites it, which
+    // is a property of the deployment rather than of the header: a generic
+    // reverse proxy passes the client's value through. It is therefore opt-in,
+    // and XFF (which the trusted-hop walk below can filter) is the default.
+    if trust_cf_connecting_ip && let Some(ip) = cf_connecting_ip(headers) {
         return ip;
     }
 
@@ -503,7 +507,7 @@ mod ip_tests {
             ("x-forwarded-for", "198.51.100.9, 203.0.113.7"),
         ]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &[]),
+            effective_client_ip(&addr, &hdrs, &[], false),
             "203.0.113.7",
             "an untrusted peer must not honour client-supplied headers"
         );
@@ -511,17 +515,33 @@ mod ip_tests {
 
     // The cloudflared scenario: loopback peer, real visitor in the CF header.
     #[test]
-    fn trusted_peer_prefers_cf_connecting_ip() {
+    fn trusted_peer_prefers_cf_connecting_ip_when_enabled() {
         let addr = sock("127.0.0.1");
         let hdrs = headers(&[("cf-connecting-ip", "203.0.113.4")]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["private".into()]),
+            effective_client_ip(&addr, &hdrs, &["private".into()], true),
             "203.0.113.4"
         );
     }
 
+    // A generic reverse proxy forwards a client-supplied CF header untouched, so
+    // the default must ignore it and use the XFF hop the proxy appended.
     #[test]
-    fn cf_connecting_ip_wins_over_xff() {
+    fn cf_connecting_ip_is_ignored_unless_enabled() {
+        let addr = sock("127.0.0.1");
+        let hdrs = headers(&[
+            ("cf-connecting-ip", "198.51.100.9"),
+            ("x-forwarded-for", "203.0.113.7"),
+        ]);
+        assert_eq!(
+            effective_client_ip(&addr, &hdrs, &["private".into()], false),
+            "203.0.113.7",
+            "a forwarded CF header must not choose the rate-limit bucket"
+        );
+    }
+
+    #[test]
+    fn cf_connecting_ip_wins_over_xff_when_enabled() {
         let addr = sock("127.0.0.1");
         let hdrs = headers(&[
             ("cf-connecting-ip", "203.0.113.4"),
@@ -529,7 +549,7 @@ mod ip_tests {
             ("x-forwarded-for", "203.0.113.4, 162.158.1.1"),
         ]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["private".into()]),
+            effective_client_ip(&addr, &hdrs, &["private".into()], true),
             "203.0.113.4"
         );
     }
@@ -540,7 +560,7 @@ mod ip_tests {
         // ordinary reverse proxy: single client hop, no CF header
         let hdrs = headers(&[("x-forwarded-for", "203.0.113.9")]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["10.0.0.2".into()]),
+            effective_client_ip(&addr, &hdrs, &["10.0.0.2".into()], false),
             "203.0.113.9"
         );
     }
@@ -548,15 +568,18 @@ mod ip_tests {
     #[test]
     fn trusted_by_cidr() {
         let addr = sock("172.17.0.1");
-        let hdrs = headers(&[("cf-connecting-ip", "203.0.113.4")]);
+        let hdrs = headers(&[
+            ("cf-connecting-ip", "203.0.113.4"),
+            ("x-forwarded-for", "203.0.113.4"),
+        ]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["172.16.0.0/12".into()]),
+            effective_client_ip(&addr, &hdrs, &["172.16.0.0/12".into()], true),
             "203.0.113.4"
         );
         // A peer just outside the range is not trusted.
         let outside = sock("172.32.0.1");
         assert_eq!(
-            effective_client_ip(&outside, &hdrs, &["172.16.0.0/12".into()]),
+            effective_client_ip(&outside, &hdrs, &["172.16.0.0/12".into()], true),
             "172.32.0.1"
         );
     }
@@ -566,7 +589,7 @@ mod ip_tests {
         let addr = sock("::1");
         let hdrs = headers(&[("cf-connecting-ip", "203.0.113.4")]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["loopback".into()]),
+            effective_client_ip(&addr, &hdrs, &["loopback".into()], true),
             "203.0.113.4"
         );
     }
@@ -579,7 +602,7 @@ mod ip_tests {
             ("x-forwarded-for", "203.0.113.9"),
         ]);
         assert_eq!(
-            effective_client_ip(&addr, &hdrs, &["private".into()]),
+            effective_client_ip(&addr, &hdrs, &["private".into()], true),
             "203.0.113.9"
         );
     }

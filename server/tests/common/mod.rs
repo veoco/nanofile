@@ -691,6 +691,7 @@ impl TestServer {
                 trusted_proxies: vec![],
                 allowed_hosts: vec![],
                 trust_request_host: true,
+                trust_cf_connecting_ip: false,
                 max_propfind_entries: 100_000,
                 hsts_include_subdomains: false,
                 tray: false,

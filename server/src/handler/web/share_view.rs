@@ -68,6 +68,7 @@ fn check_share_download_rate(
         addr,
         headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
     let key = format!("share_download:{client_ip}");
     if !state.auth_limiters.share_download.check_and_record(&key) {

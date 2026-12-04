@@ -34,6 +34,7 @@ pub async fn ws_upgrade(
         &addr,
         &headers,
         &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
     );
 
     // Enforce caps before the upgrade is committed: `on_upgrade` is never

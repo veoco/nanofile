@@ -359,6 +359,18 @@ pub static CATALOG: &[SettingDef] = &[
             Ok(())
         }
     ),
+    setting!(
+        "server.trust_cf_connecting_ip",
+        Security,
+        "NANOFILE_SERVER_TRUST_CF_CONNECTING_IP",
+        Kind::Bool,
+        Apply::Live,
+        |c| fmt_bool(c.server.trust_cf_connecting_ip),
+        |c, v| {
+            c.server.trust_cf_connecting_ip = parse_bool(v)?;
+            Ok(())
+        }
+    ),
     // · Response headers & request caps
     setting!(
         "server.hsts_include_subdomains",
@@ -1761,6 +1773,7 @@ pub static GROUPS: &[GroupDef] = &[
             "server.trusted_proxies",
             "server.allowed_hosts",
             "server.trust_request_host",
+            "server.trust_cf_connecting_ip",
         ],
     },
     GroupDef {

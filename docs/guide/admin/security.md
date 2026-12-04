@@ -22,10 +22,12 @@ server, bind `127.0.0.1` and close the port in the firewall.
 
 ## Trusted proxies
 
-`trusted_proxies` decides which peer addresses may supply `CF-Connecting-IP` or
-`X-Forwarded-For`. Without it those headers are ignored, every client collapses into
-the proxy address, and per-IP rate limits become one shared bucket. The entry forms
-and examples are in
+`trusted_proxies` decides which peer addresses may supply `X-Forwarded-For` (and
+`CF-Connecting-IP` when `trust_cf_connecting_ip` is enabled). Without it those
+headers are ignored, every client collapses into the proxy address, and per-IP
+rate limits become one shared bucket. Leave `trust_cf_connecting_ip` off unless
+only Cloudflare can reach the origin; a generic proxy forwards a client-supplied
+`CF-Connecting-IP` unchanged. The entry forms and examples are in
 [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy#trusted-proxies).
 
 ## Proof-of-work challenges

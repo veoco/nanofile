@@ -17,7 +17,7 @@ nginx/Caddy 配置、Cloudflare Tunnel、受信代理的关键字与验证步骤
 
 ## 受信代理
 
-`trusted_proxies` 决定哪些对端地址提供的 `CF-Connecting-IP` / `X-Forwarded-For` 会被采信。未设置时这些头一律被忽略，所有客户端都会塌缩成代理地址，按 IP 的限流退化为同一个桶。可填的形式与示例见 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy#受信代理)。
+`trusted_proxies` 决定哪些对端地址提供的 `X-Forwarded-For`（以及开启 `trust_cf_connecting_ip` 后的 `CF-Connecting-IP`）会被采信。未设置时这些头一律被忽略，所有客户端都会塌缩成代理地址，按 IP 的限流退化为同一个桶。除非源站只能被 Cloudflare 访问，否则保持 `trust_cf_connecting_ip` 关闭——普通代理会原样转发客户端自带的 `CF-Connecting-IP`。可填的形式与示例见 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy#受信代理)。
 
 ## 工作量证明挑战
 
