@@ -112,6 +112,10 @@ pub struct SettingsService {
     broken_secrets: RwLock<BTreeSet<String>>,
     /// The effective value of each key as last applied, so a reload can tell what changed.
     applied: RwLock<BTreeMap<String, String>>,
+    /// Serializes reload, save and reset against each other: each reads the saved
+    /// rows, decides, and writes them back, and without the lock a periodic reload
+    /// that read an older snapshot can overwrite a just-saved one (or the reverse).
+    save_lock: tokio::sync::Mutex<()>,
 }
 
 /// The configuration a process starts with: every layer applied. Also returns
@@ -176,6 +180,7 @@ impl SettingsService {
             rows: RwLock::new(layers.rows),
             broken_secrets: RwLock::new(broken),
             applied: RwLock::new(applied),
+            save_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -295,6 +300,9 @@ impl SettingsService {
     /// is picked up. The environment and config file are *not* re-read:
     /// process-level inputs must not change under a running process.
     pub async fn reload(&self) -> Result<SaveOutcome, AppError> {
+        // Hold the write lock across read/compare/replace so a concurrent save
+        // cannot be overwritten by a snapshot this call read before it landed.
+        let _guard = self.save_lock.lock().await;
         let mut fresh = self.repo.load_all().await?;
         normalize_paths(&mut fresh);
         {
@@ -320,6 +328,7 @@ impl SettingsService {
         updated_by: Option<i32>,
     ) -> Result<SaveOutcome, AppError> {
         let now = chrono::Utc::now().timestamp();
+        let _guard = self.save_lock.lock().await;
 
         // Start from the fully-layered configuration, so a cross-field rule can
         // be checked against what the server would actually use.
@@ -366,12 +375,9 @@ impl SettingsService {
 
         self.validate(&candidate)?;
 
-        if !writes.is_empty() {
-            self.repo.upsert_many(&writes, updated_by, now).await?;
-        }
-        if !clears.is_empty() {
-            self.repo.delete_keys(&clears).await?;
-        }
+        self.repo
+            .apply_changes(&writes, &clears, updated_by, now)
+            .await?;
 
         {
             let mut rows = self

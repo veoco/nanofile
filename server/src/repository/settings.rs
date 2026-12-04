@@ -26,6 +26,16 @@ pub trait SettingsRepository: Send + Sync {
     ) -> Result<(), AppError>;
     /// Drop the rows for `keys`, so those settings fall back to the config file or built-in default.
     async fn delete_keys(&self, keys: &[String]) -> Result<usize, AppError>;
+    /// Apply a save's writes and clears in one transaction: a failure between the
+    /// two leaves neither half applied, which a save that both sets and clears
+    /// keys needs.
+    async fn apply_changes(
+        &self,
+        values: &BTreeMap<String, String>,
+        clears: &[String],
+        updated_by: Option<i32>,
+        now: i64,
+    ) -> Result<(), AppError>;
 }
 
 pub struct DbSettingsRepository {
@@ -107,5 +117,49 @@ impl SettingsRepository for DbSettingsRepository {
             .exec(self.db.as_ref())
             .await?;
         Ok(result.rows_affected as usize)
+    }
+
+    async fn apply_changes(
+        &self,
+        values: &BTreeMap<String, String>,
+        clears: &[String],
+        updated_by: Option<i32>,
+        now: i64,
+    ) -> Result<(), AppError> {
+        if values.is_empty() && clears.is_empty() {
+            return Ok(());
+        }
+        let txn = self.db.begin().await?;
+        if !values.is_empty() {
+            let models: Vec<settings::ActiveModel> = values
+                .iter()
+                .map(|(key, value)| settings::ActiveModel {
+                    key: Set(key.clone()),
+                    value: Set(value.clone()),
+                    updated_at: Set(now),
+                    updated_by: Set(updated_by),
+                })
+                .collect();
+            settings::Entity::insert_many(models)
+                .on_conflict(
+                    OnConflict::column(settings::Column::Key)
+                        .update_columns([
+                            settings::Column::Value,
+                            settings::Column::UpdatedAt,
+                            settings::Column::UpdatedBy,
+                        ])
+                        .to_owned(),
+                )
+                .exec(&txn)
+                .await?;
+        }
+        if !clears.is_empty() {
+            settings::Entity::delete_many()
+                .filter(settings::Column::Key.is_in(clears.to_vec()))
+                .exec(&txn)
+                .await?;
+        }
+        txn.commit().await?;
+        Ok(())
     }
 }
