@@ -652,27 +652,49 @@ impl TaskSystem {
             .clone()
     }
 
-    /// Re-submit durable runs whose process died before they finished, once at
+    /// Re-submit durable runs whose process died before they finished, at
     /// start-up. The catalog only lets an idempotent job declare `Durable`, so
     /// a destructive run is never repeated; the old attempt is closed as
     /// interrupted rather than dropped.
+    ///
+    /// A starting process is the only executor for these rows, so a lease left by
+    /// the dead process must not hide work: a run that dies inside the lease
+    /// window would otherwise stay unfinished until the next restart. The attempt
+    /// counter still arbitrates between two processes that start together.
     pub async fn recover(&self) {
         let Some(journal) = self.journal() else {
             return;
         };
         let now = chrono::Utc::now().timestamp();
         let lease = crate::tasks::queue::QueuePolicy::DEFAULT;
-        let rows = match journal.recoverable(now, 50).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                tracing::warn!("could not read the run journal for recovery: {e}");
+        loop {
+            let rows = match journal.recoverable(i64::MAX, 50).await {
+                Ok(rows) => rows,
+                Err(e) => {
+                    tracing::warn!("could not read the run journal for recovery: {e}");
+                    return;
+                }
+            };
+            if rows.is_empty() {
                 return;
             }
-        };
-        if rows.is_empty() {
-            return;
+            if !self.recover_rows(journal.as_ref(), rows, now, lease).await {
+                // A full page with nothing claimed means another process owns
+                // these rows; stop instead of spinning on them.
+                return;
+            }
         }
+    }
 
+    /// Replay one page of recoverable rows, returning whether anything moved.
+    async fn recover_rows(
+        &self,
+        journal: &dyn crate::repository::job_run::JobRunRepository,
+        rows: Vec<infra::entity::job_run::Model>,
+        now: i64,
+        lease: crate::tasks::queue::QueuePolicy,
+    ) -> bool {
+        let mut progressed = false;
         for row in rows {
             let Some(key) = JobKey::from_slug(&row.kind) else {
                 let _ = journal
@@ -685,6 +707,7 @@ impl TaskSystem {
                         now,
                     )
                     .await;
+                progressed = true;
                 continue;
             };
             let replayable = self
@@ -701,15 +724,18 @@ impl TaskSystem {
                         now,
                     )
                     .await;
+                progressed = true;
                 continue;
             }
             // Take the row over before re-submitting, so two servers starting
-            // together cannot both replay it.
+            // together cannot both replay it. The lease is ignored here for the
+            // same reason the read above ignores it; the attempt check is what
+            // keeps the takeover exclusive.
             match journal
-                .claim_for_recovery(&row.id, row.attempt, now, lease.lease_until(now))
+                .claim_for_recovery(&row.id, row.attempt, i64::MAX, lease.lease_until(now))
                 .await
             {
-                Ok(true) => {}
+                Ok(true) => progressed = true,
                 Ok(false) => continue,
                 Err(e) => {
                     tracing::warn!(run = %row.id, "could not claim a run for recovery: {e}");
@@ -770,6 +796,7 @@ impl TaskSystem {
                 }
             }
         }
+        progressed
     }
 
     /// Fill the lifetime counters a restart emptied, from the journal.
@@ -2457,6 +2484,60 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "and never recovered"
+        );
+    }
+
+    /// A crash inside the lease window leaves a lease that has not expired. A
+    /// starting process is the only executor, so recovery must not wait it out.
+    #[tokio::test]
+    async fn a_durable_run_with_an_unexpired_lease_is_recovered() {
+        let (system, repos) = journal_system().await;
+        repos
+            .job_run
+            .enqueue(
+                crate::repository::job_run::NewJobRun {
+                    id: "leased-run".to_string(),
+                    kind: "reindex".to_string(),
+                    owner: Some(7),
+                    summary: "Reindex \"r1\"".to_string(),
+                    params: Some(serde_json::json!({"repo_id": "r1"}).to_string()),
+                    created_at: 0,
+                },
+                -1,
+            )
+            .await
+            .unwrap();
+        // A lease the dead process took seconds before it crashed.
+        let live_lease = chrono::Utc::now().timestamp() + 300;
+        repos
+            .job_run
+            .mark_running("leased-run", 0, live_lease)
+            .await
+            .unwrap();
+        assert!(
+            repos
+                .job_run
+                .recoverable(chrono::Utc::now().timestamp(), 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "the live lease is what hides the row from a normal recovery scan"
+        );
+
+        system.recover().await;
+
+        let mut replayed = false;
+        for _ in 0..200 {
+            let recent = repos.job_run.recent(10).await.unwrap();
+            if recent.iter().any(|row| row.id != "leased-run") {
+                replayed = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(
+            replayed,
+            "a run inside its lease window must still be recovered after a crash"
         );
     }
 
