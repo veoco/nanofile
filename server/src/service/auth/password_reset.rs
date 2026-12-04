@@ -75,19 +75,12 @@ impl PasswordResetService {
         let now = chrono::Utc::now().timestamp();
         let (raw_token, token_hash) = generate_reset_token();
 
-        // Invalidate previously issued reset links so old tokens stop working.
-        let old_tokens = self
-            .repos
-            .password_reset_token
-            .find_by_user(user.id)
-            .await?;
-        for old in old_tokens {
-            self.repos.password_reset_token.delete_by_id(old.id).await?;
-        }
-
+        // Invalidate previously issued reset links so old tokens stop working,
+        // and do it in one transaction with the insert: two concurrent requests
+        // must not each delete the old rows and then both insert a live link.
         self.repos
             .password_reset_token
-            .create(user.id, token_hash, now, now + RESET_TOKEN_TTL_SECONDS)
+            .replace_for_user(user.id, token_hash, now, now + RESET_TOKEN_TTL_SECONDS)
             .await?;
 
         let base = site_url.trim_end_matches('/');

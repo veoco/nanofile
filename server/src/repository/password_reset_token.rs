@@ -24,6 +24,15 @@ pub trait PasswordResetTokenRepository: Send + Sync {
         created_at: i64,
         expires_at: i64,
     ) -> Result<password_reset_token::Model, AppError>;
+    /// Replace every outstanding reset link of `user_id` with the new one, in one
+    /// transaction: two concurrent requests must not both leave a live link.
+    async fn replace_for_user(
+        &self,
+        user_id: i32,
+        token_hash: String,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<(), AppError>;
     /// Atomically claim a token, returning `true` only for the caller that won.
     ///
     /// The `used = false` predicate is what makes single-use real: a caller that validates first
@@ -87,6 +96,33 @@ impl PasswordResetTokenRepository for DbPasswordResetTokenRepository {
             used: Set(false),
         };
         Ok(model.insert(self.db.as_ref()).await?)
+    }
+
+    async fn replace_for_user(
+        &self,
+        user_id: i32,
+        token_hash: String,
+        created_at: i64,
+        expires_at: i64,
+    ) -> Result<(), AppError> {
+        use sea_orm::TransactionTrait;
+        let txn = self.db.begin().await?;
+        password_reset_token::Entity::delete_many()
+            .filter(password_reset_token::Column::UserId.eq(user_id))
+            .exec(&txn)
+            .await?;
+        password_reset_token::Entity::insert(password_reset_token::ActiveModel {
+            id: sea_orm::NotSet,
+            user_id: Set(user_id),
+            token_hash: Set(token_hash),
+            created_at: Set(created_at),
+            expires_at: Set(expires_at),
+            used: Set(false),
+        })
+        .exec(&txn)
+        .await?;
+        txn.commit().await?;
+        Ok(())
     }
 
     async fn mark_as_used(&self, id: i32) -> Result<bool, AppError> {

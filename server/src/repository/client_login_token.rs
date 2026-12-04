@@ -20,6 +20,9 @@ pub trait ClientLoginTokenRepository: Send + Sync {
         token: &str,
     ) -> Result<Option<client_login_token::Model>, AppError>;
     async fn delete(&self, model: client_login_token::Model) -> Result<(), AppError>;
+    /// Atomically consume a token: `false` means another request already used it.
+    async fn delete_by_token(&self, token: &str) -> Result<bool, AppError>;
+
     async fn create_client_login_token(
         &self,
         params: CreateClientLoginTokenParams,
@@ -61,6 +64,15 @@ impl ClientLoginTokenRepository for DbClientLoginTokenRepository {
     async fn delete(&self, model: client_login_token::Model) -> Result<(), AppError> {
         model.delete(self.db.as_ref()).await?;
         Ok(())
+    }
+
+    async fn delete_by_token(&self, token: &str) -> Result<bool, AppError> {
+        use sea_orm::{ColumnTrait, QueryFilter};
+        let result = client_login_token::Entity::delete_many()
+            .filter(client_login_token::Column::Token.eq(sha256_hex(token)))
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(result.rows_affected == 1)
     }
 
     async fn create_client_login_token(

@@ -152,11 +152,20 @@ async fn complete_login(
         return Ok(Redirect::to(&next).into_response());
     }
 
-    // Token is valid — get the username before deleting
+    // Token is valid — get the username before deleting. The delete is the
+    // one-time-use gate: two concurrent confirmations both reach this line, and
+    // only the request whose conditional delete rows the token may sign in.
     let username = record.username.clone();
-
-    // Delete the token (one-time use)
-    let _ = state.repos.client_login_token.delete(record).await;
+    if !state
+        .repos
+        .client_login_token
+        .delete_by_token(token_str)
+        .await
+        .map_err(|_| AppError::internal("database error"))?
+    {
+        let next = resolve_next(next, &allowed_origin);
+        return Ok(Redirect::to(&next).into_response());
+    }
 
     let user_record = state
         .repos
