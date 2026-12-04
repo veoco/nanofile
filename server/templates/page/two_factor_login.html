@@ -41,6 +41,9 @@
     {% if !next.is_empty() %}
     <input type="hidden" name="next" value="{{ next }}">
     {% endif %}
+    {% if remember %}
+    <input type="hidden" name="remember" value="1">
+    {% endif %}
 
     <button type="submit" class="btn btn-solid h-9 w-full text-[13px]">
         {{ t.tr("auth.verify") }}

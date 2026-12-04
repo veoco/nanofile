@@ -92,6 +92,9 @@ pub enum WebLogin {
     /// and redirects to the TOTP page.
     TwoFactorPending {
         pending_token: String,
+        /// The "remember me" choice from the password form, carried through the
+        /// second step (its page has no checkbox of its own).
+        remember_me: bool,
     },
     RateLimited,
     BadCredentials,
@@ -383,7 +386,10 @@ impl LoginService {
             && tfa.enabled
         {
             let pending_token = self.create_pending_token(user_record.id).await?;
-            return Ok(WebLogin::TwoFactorPending { pending_token });
+            return Ok(WebLogin::TwoFactorPending {
+                pending_token,
+                remember_me,
+            });
         }
 
         let now = chrono::Utc::now().timestamp();
@@ -391,11 +397,7 @@ impl LoginService {
         // "Remember me" keeps the configured lifetime; unchecked gives a
         // one-day session. A configured lifetime of 0 means no expiry, which a
         // session cookie (no Max-Age) expresses.
-        let max_age_seconds = if remember_me {
-            self.configured_web_session_seconds()
-        } else {
-            Some(UNREMEMBERED_WEB_SESSION_SECONDS)
-        };
+        let max_age_seconds = self.web_session_seconds(remember_me);
         self.create_web_session(
             user_record.id,
             &token,
@@ -424,6 +426,7 @@ impl LoginService {
         otp: &str,
         client_ip: &str,
         user_agent: Option<String>,
+        remember_me: bool,
     ) -> Result<WebLogin, AppError> {
         let Some(record) = self.repos.api_token.find_by_token(pending_token).await? else {
             return Ok(WebLogin::PendingExpired(PendingTokenFailure::Unknown));
@@ -503,10 +506,9 @@ impl LoginService {
 
         let now = chrono::Utc::now().timestamp();
         let token = generate_api_token();
-        // The TOTP step does not carry the "remember me" checkbox, so the
-        // configured lifetime applies; a configured 0 means no expiry, the same
-        // reading `begin_web_login` and the API login path use.
-        let max_age_seconds = self.configured_web_session_seconds();
+        // The password step's "remember me" choice decides the same lifetime as
+        // the non-2FA path: the second step must not silently extend or shorten it.
+        let max_age_seconds = self.web_session_seconds(remember_me);
         self.create_web_session(
             user_id,
             &token,
@@ -584,6 +586,17 @@ impl LoginService {
 
     /// Lifetime of a configured browser session, or `None` when the setting is 0
     /// (no expiry: the cookie is then a browser-session cookie).
+    /// Session lifetime for a password-form sign-in. A configured token lifetime
+    /// of 0 means no expiry when remembered, and one day when not; the 2FA step
+    /// reads the same rule instead of pinning the configured value.
+    fn web_session_seconds(&self, remember_me: bool) -> Option<u64> {
+        if remember_me {
+            self.configured_web_session_seconds()
+        } else {
+            Some(UNREMEMBERED_WEB_SESSION_SECONDS)
+        }
+    }
+
     fn configured_web_session_seconds(&self) -> Option<u64> {
         (self.api_token_ttl_days > 0).then(|| self.api_token_ttl_days.saturating_mul(86400))
     }

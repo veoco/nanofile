@@ -53,6 +53,8 @@ pub struct TwoFactorLoginTemplate {
     pub error: Option<String>,
     /// URL to redirect to after 2FA verification.
     pub next: String,
+    /// The password step's "remember me" choice, echoed into the form.
+    pub remember: bool,
 }
 
 /// `?next=` carried on the login pages (e.g. the SSO local-browser bounce redirect).
@@ -62,6 +64,8 @@ pub struct LoginNextQuery {
     /// Why the visitor was sent back, as a key listed in `LOGIN_ERROR_KEYS`; any
     /// other value is ignored, so the banner cannot reflect arbitrary text.
     pub err: Option<String>,
+    /// The password step's "remember me" choice, carried across the 2FA redirect.
+    pub remember: Option<String>,
 }
 
 /// Reasons the sign-in form will display. The 2FA step has no page to report a
@@ -99,6 +103,8 @@ pub struct TwoFactorAuthForm {
     pub code: String,
     /// Hidden form field echoing the original `?next=` query value.
     pub next: Option<String>,
+    /// Hidden form field echoing the password step's "remember me" choice.
+    pub remember: Option<String>,
 }
 
 /// Whether the current policy asks the sign-in form for a proof-of-work.
@@ -515,7 +521,10 @@ pub async fn login(
             );
             redirect_with_cookies(&next, &[cookie.as_str(), csrf_cookie.as_str()])
         }
-        WebLogin::TwoFactorPending { pending_token } => {
+        WebLogin::TwoFactorPending {
+            pending_token,
+            remember_me,
+        } => {
             let cookie = session_cookie(
                 "seahub-session-pending",
                 &pending_token,
@@ -527,7 +536,10 @@ pub async fn login(
             let encoded_next: String =
                 percent_encoding::utf8_percent_encode(&next, percent_encoding::NON_ALPHANUMERIC)
                     .collect();
-            let two_fa_location = format!("/accounts/two-factor-auth/?next={encoded_next}");
+            let mut two_fa_location = format!("/accounts/two-factor-auth/?next={encoded_next}");
+            if remember_me {
+                two_fa_location.push_str("&remember=1");
+            }
 
             Ok((
                 StatusCode::FOUND,
@@ -584,6 +596,7 @@ pub async fn two_factor_auth_page(
         urls: crate::static_assets::template_urls(),
         t: I18n::from_headers(&headers, &state.config().ui.default_language),
         error: None,
+        remember: query.remember.as_deref() == Some("1"),
         next: query.next.unwrap_or_default(),
     };
     let html = tpl
@@ -675,6 +688,7 @@ pub async fn two_factor_auth(
         return back_to_login(&next, Some("auth.session_expired"), secure_cookies);
     };
 
+    let remember = form.remember.as_deref().or(query.remember.as_deref()) == Some("1");
     let outcome = state
         .login_service()
         .complete_web_two_factor(
@@ -682,6 +696,7 @@ pub async fn two_factor_auth(
             &form.code,
             &client_ip,
             user_agent::from_headers(&headers),
+            remember,
         )
         .await?;
 
@@ -716,6 +731,7 @@ pub async fn two_factor_auth(
                 t,
                 error: Some(t.tr("auth.invalid_code").to_string()),
                 next: next.clone(),
+                remember,
             };
             let html = tpl
                 .render()
@@ -1456,6 +1472,7 @@ mod tests {
         LoginNextQuery {
             next: None,
             err: err.map(str::to_string),
+            remember: None,
         }
     }
 
