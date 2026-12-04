@@ -10,6 +10,25 @@ export function escapeHtml(str) {
 
 // HTML-escape for attribute values. Also escapes single/double quotes, so it
 // is safe to interpolate into double-quoted HTML attributes.
+// localStorage can throw (blocked site data in some enterprise/privacy
+// configurations). A throw from a module top level aborts the whole bundle, so
+// every read/write goes through these wrappers instead.
+export function storageGet(key) {
+  try {
+    return globalThis.localStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+export function storageSet(key, value) {
+  try {
+    globalThis.localStorage.setItem(key, value);
+  } catch (e) {
+    // Storage is a preference, not a feature: losing it must not break the page.
+  }
+}
+
 export function escapeAttr(str) {
   return neutraliseBidi(str)
     .replace(/&/g, "&amp;")

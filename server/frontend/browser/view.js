@@ -1,3 +1,4 @@
+import { storageGet, storageSet } from "../core/utils.js";
 // view — view mode (list/grid/gallery), sort controls, and tag filtering.
 // Dispatches "nanofile:viewchange" instead of calling into selection/pagination
 // directly, so the module graph stays acyclic.
@@ -28,7 +29,7 @@ function setMode(m) {
   } else {
     listView.classList.remove("hidden");
   }
-  localStorage.setItem("fileViewMode", m);
+  storageSet("fileViewMode", m);
   document.documentElement.dataset.view = m;
   document.dispatchEvent(new CustomEvent("nanofile:viewchange"));
 }
@@ -51,7 +52,7 @@ document.addEventListener("click", function (e) {
   if (btn) { switchTo("gallery"); }
 });
 
-var mode = localStorage.getItem("fileViewMode") || "list";
+var mode = storageGet("fileViewMode") || "list";
 setMode(mode);
 
 function applySortUI(field, order) {
@@ -72,8 +73,8 @@ function initSortUI() {
 function setSort(field) {
   var s = getSort();
   var order = nextSortOrder(field, s.sort, s.sort_order);
-  localStorage.setItem("fileSortField", field);
-  localStorage.setItem("fileSortOrder", order);
+  storageSet("fileSortField", field);
+  storageSet("fileSortOrder", order);
   applySortUI(field, order);
   refreshFileList();
 }
@@ -104,5 +105,5 @@ initSortUI();
 // sort-bar DOM) and restore the current view mode.
 document.addEventListener("nanofile:list-refreshed", function () {
   initSortUI();
-  setMode(localStorage.getItem("fileViewMode") || "list");
+  setMode(storageGet("fileViewMode") || "list");
 });

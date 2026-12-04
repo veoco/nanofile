@@ -1,3 +1,4 @@
+import { storageGet } from "../core/utils.js";
 // state — pure read accessors for the current view/sort/tag state. Split out so
 // both view.js (writes) and list.js (reads while building URLs) can depend on it
 // without forming a module cycle.
@@ -7,7 +8,7 @@ export function getSort() {
   if (sortBar) {
     return { sort: sortBar.dataset.sortField || "name", sort_order: sortBar.dataset.sortOrder || "asc" };
   }
-  return { sort: localStorage.getItem("fileSortField") || "name", sort_order: localStorage.getItem("fileSortOrder") || "asc" };
+  return { sort: storageGet("fileSortField") || "name", sort_order: storageGet("fileSortOrder") || "asc" };
 }
 
 export function getTagFilter() {

@@ -1,3 +1,4 @@
+import { storageGet, storageSet } from "./utils.js";
 // nav — global chrome interactions: mobile panel, user menu, dark mode,
 // quick search, keyboard shortcuts, and the star toggle. Loaded once for all
 // pages (side effects only).
@@ -107,7 +108,7 @@ if (darkToggle) {
       document.documentElement.classList.contains("dark")
     );
   });
-  if (localStorage.getItem("darkMode") === "true") {
+  if (storageGet("darkMode") === "true") {
     document.documentElement.classList.add("dark");
   }
 }
