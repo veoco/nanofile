@@ -471,6 +471,25 @@ mod tests {
         drop(dir);
     }
 
+    /// A preview must get plaintext even though the on-disk block carries a
+    /// versioned header: the stored-bytes prefix is not a readable prefix.
+    #[tokio::test]
+    async fn the_logical_prefix_is_plaintext_not_the_stored_header() {
+        for mode in [BlockEncryptionMode::On, BlockEncryptionMode::Lazy] {
+            let (dir, store, raw) = temp_store(mode);
+            let data = b"plaintext prefix for a preview";
+            let id = store.write_block(REPO, data).await.unwrap();
+            assert_ne!(raw.read_block(REPO, &id).await.unwrap(), data);
+
+            let prefix = store
+                .read_block_prefix_plaintext(REPO, &id, 9)
+                .await
+                .unwrap();
+            assert_eq!(prefix, b"plaintext", "{mode:?}");
+            drop(dir);
+        }
+    }
+
     #[tokio::test]
     async fn write_block_with_id_preserves_id() {
         let (dir, store, raw) = temp_store(BlockEncryptionMode::On);

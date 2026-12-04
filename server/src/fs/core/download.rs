@@ -77,10 +77,22 @@ impl Downloader {
             if out.len() >= max_bytes {
                 break;
             }
-            let block_data = block_store
-                .read_block(repo_id, block_id)
-                .await
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            // An unencrypted preview needs at most `remaining` bytes, so ask for
+            // that prefix: the logical bytes a decorator returns after its own
+            // decryption. A caller-level ciphertext (repository encryption) has to
+            // be read whole to authenticate it.
+            let block_data = if dec_key.is_some() {
+                block_store
+                    .read_block(repo_id, block_id)
+                    .await
+                    .map_err(|e| AppError::internal(e.to_string()))?
+            } else {
+                let remaining = max_bytes - out.len();
+                block_store
+                    .read_block_prefix_plaintext(repo_id, block_id, remaining)
+                    .await
+                    .map_err(|e| AppError::internal(e.to_string()))?
+            };
             let block_data = if let Some((key, iv)) = dec_key {
                 decrypt_block_offload(block_data, key, iv)
                     .await

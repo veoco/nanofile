@@ -514,6 +514,17 @@ impl BlockStorageBackend for BlockStorage {
         tokio::fs::read(self.block_path(repo_id, block_id)).await
     }
 
+    /// The stored bytes are already the logical bytes in this store, so the
+    /// bounded partial read is enough.
+    async fn read_block_prefix_plaintext(
+        &self,
+        repo_id: &str,
+        block_id: &str,
+        max: usize,
+    ) -> io::Result<Vec<u8>> {
+        self.read_block_prefix(repo_id, block_id, max).await
+    }
+
     /// Read at most `min(max, MAX_BLOCK_PREFIX_LEN)` leading bytes with a bounded read,
     /// so probing an on-disk header never pulls a whole block off disk (`get_block_map`
     /// and `range_stream` probe every block of a file).
@@ -882,6 +893,24 @@ mod tests {
         let blocks = root.join("data").join("blocks");
         std::fs::create_dir_all(&blocks).unwrap();
         (root, BlockStorage::new(blocks))
+    }
+
+    #[tokio::test]
+    async fn a_logical_prefix_never_exceeds_the_request() {
+        let (_root, store) = temp_storage();
+        let data = b"prefix-readable block";
+        let id = store.write_block(REPO, data).await.unwrap();
+        let prefix = store
+            .read_block_prefix_plaintext(REPO, &id, 6)
+            .await
+            .unwrap();
+        assert_eq!(prefix, b"prefix");
+        // A max past the block length still returns only the block.
+        let whole = store
+            .read_block_prefix_plaintext(REPO, &id, 10_000)
+            .await
+            .unwrap();
+        assert_eq!(whole, data);
     }
 
     #[tokio::test]

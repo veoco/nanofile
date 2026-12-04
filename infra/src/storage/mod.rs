@@ -65,6 +65,25 @@ pub trait BlockStorageBackend: Send + Sync + std::fmt::Debug {
         Ok(data[..take].to_vec())
     }
 
+    /// Read at most `max` leading **logical** bytes: plaintext after the store's
+    /// own decryption, but before any caller-level decryption.
+    ///
+    /// [`Self::read_block_prefix`] returns stored bytes, headers included, so a
+    /// preview path that showed them to a user would expose a ciphertext header;
+    /// this method is the one a caller that only needs a readable prefix uses. The
+    /// default reads the whole block and truncates; plaintext stores with a real
+    /// partial read override it.
+    async fn read_block_prefix_plaintext(
+        &self,
+        repo_id: &str,
+        block_id: &str,
+        max: usize,
+    ) -> Result<Vec<u8>, std::io::Error> {
+        let data = self.read_block(repo_id, block_id).await?;
+        let take = max.min(data.len());
+        Ok(data[..take].to_vec())
+    }
+
     /// Write raw block data, computing and returning its SHA-1 ID.
     async fn write_block(&self, repo_id: &str, data: &[u8]) -> Result<String, std::io::Error>;
 
