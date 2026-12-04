@@ -2019,6 +2019,17 @@ impl Config {
         if self.server.port == 0 {
             return Err("server.port must be between 1 and 65535".to_string());
         }
+        let addr = self.server.addr.trim();
+        if addr.is_empty() {
+            return Err("server.addr must not be empty".to_string());
+        }
+        // The listener string is built as `{addr}:{port}`, so an embedded colon
+        // (IPv6) or whitespace produces an address the bind cannot parse.
+        if addr.contains([':', '/', ' ', '\t']) || addr.chars().any(char::is_control) {
+            return Err(format!(
+                "server.addr {addr:?} cannot be used: give a host name or an IPv4 address"
+            ));
+        }
         if self.server.max_json_body_mb == 0 {
             return Err(
                 "server.max_json_body_mb must be at least 1; 0 would reject every JSON \

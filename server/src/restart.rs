@@ -118,13 +118,19 @@ impl BoundListener {
         const DELAY: Duration = Duration::from_millis(500);
         let attempts = if retry { ATTEMPTS } else { 1 };
 
+        // Release the old socket *before* binding the new address: a wildcard
+        // listener keeps the same port busy for a specific address, so binding
+        // first made "0.0.0.0:P -> 127.0.0.1:P" fail with EADDRINUSE until the
+        // retry window ran out, even though the address is available.
+        // Take the old socket out of `current` and drop it before binding: keeping
+        // it alive in a local would hold the port the new address asks for.
+        let previous = current.take();
+        let previous_addr = previous.as_ref().map(|bound| bound.addr.clone());
+        drop(previous);
         let mut last_err = None;
         for attempt in 0..attempts {
             match std::net::TcpListener::bind(addr) {
                 Ok(listener) => {
-                    // Dropping the old socket is what releases the previous
-                    // address; the new one is already bound, so a failure in
-                    // between cannot leave the server without a listener.
                     *current = Some(BoundListener {
                         listener,
                         addr: addr.to_string(),
@@ -136,6 +142,18 @@ impl BoundListener {
             if attempt + 1 < attempts {
                 tokio::time::sleep(DELAY).await;
             }
+        }
+
+        // The new address could not be bound. Restore the address this generation
+        // was already serving on rather than leaving the process without a
+        // listener; the caller reports the failure and keeps serving.
+        if let Some(old_addr) = previous_addr
+            && let Ok(listener) = std::net::TcpListener::bind(&old_addr)
+        {
+            *current = Some(BoundListener {
+                listener,
+                addr: old_addr,
+            });
         }
         Err(last_err.unwrap_or_else(|| io::Error::other("no bind attempt made")))
     }
@@ -261,6 +279,25 @@ mod tests {
             new_port
         );
         assert_ne!(old, new_port);
+    }
+
+    /// Changing only the bind address (same port) must rebind: a wildcard
+    /// listener holds the port for every address, so the old socket has to be
+    /// released before the new bind.
+    #[tokio::test]
+    async fn a_changed_bind_address_on_the_same_port_rebinds() {
+        let mut bound = None;
+        BoundListener::acquire(&mut bound, "0.0.0.0:0", false)
+            .await
+            .unwrap();
+        let port = bound.as_ref().unwrap().local_addr().unwrap().port();
+        let new_addr = format!("127.0.0.1:{port}");
+
+        BoundListener::acquire(&mut bound, &new_addr, false)
+            .await
+            .unwrap();
+        assert_eq!(bound.as_ref().unwrap().addr(), new_addr);
+        assert_eq!(bound.as_ref().unwrap().local_addr().unwrap().port(), port);
     }
 
     #[tokio::test]
