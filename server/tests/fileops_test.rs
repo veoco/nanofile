@@ -972,3 +972,40 @@ async fn test_dir_recursive_hides_reserved_internal() {
         "the recursive listing dropped ordinary entries: {entries:?}"
     );
 }
+
+/// A body-sized name list may hold hundreds of thousands of entries; each one is
+/// a directory operation, so the handler bounds and de-duplicates it first.
+#[tokio::test]
+async fn test_batch_requests_bound_and_dedupe_names() {
+    let f = TestFixture::new().await;
+    upload_test_file(&f, "src.txt", b"source content", "/").await;
+    create_subdir(&f, "/dest").await;
+
+    let too_many: Vec<String> = (0..1001).map(|i| format!("f{i}")).collect();
+    let names: Vec<&str> = too_many.iter().map(String::as_str).collect();
+    let resp = f
+        .client
+        .batch_copy(&f.api_token, &f.repo_id, "/", &names, &f.repo_id, "/dest")
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "a name list past the cap must be refused"
+    );
+
+    // The same name submitted twice is one copy, not two.
+    let resp = f
+        .client
+        .batch_copy(
+            &f.api_token,
+            &f.repo_id,
+            "/",
+            &["src.txt", "src.txt"],
+            &f.repo_id,
+            "/dest",
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body.as_array().map(|a| a.len()), Some(1));
+}

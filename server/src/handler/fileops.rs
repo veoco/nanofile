@@ -64,7 +64,11 @@ pub async fn batch_delete_handler(
 
     let form = parse_form_body(req).await?;
     let file_names_str = form.get("file_names").map(|s| s.as_str()).unwrap_or("");
-    let file_names = fops_svc::parse_file_names(file_names_str);
+    let mut file_names = fops_svc::parse_file_names(file_names_str);
+    // The body limit alone allows hundreds of thousands of short names; each one
+    // is a per-entry directory operation, so bound and de-duplicate the list
+    // before any of them reach the service.
+    crate::handler::sanitize_dirent_list(&mut file_names)?;
 
     if file_names.is_empty() {
         return Ok(Json(json!({})).into_response());
@@ -112,7 +116,11 @@ pub async fn batch_copy_handler(
 
     let form = parse_form_body(req).await?;
     let file_names_str = form.get("file_names").map(|s| s.as_str()).unwrap_or("");
-    let file_names = fops_svc::parse_file_names(file_names_str);
+    let mut file_names = fops_svc::parse_file_names(file_names_str);
+    // The body limit alone allows hundreds of thousands of short names; each one
+    // is a per-entry directory operation, so bound and de-duplicate the list
+    // before any of them reach the service.
+    crate::handler::sanitize_dirent_list(&mut file_names)?;
 
     if file_names.is_empty() {
         return Ok(Json(json!([])).into_response());
@@ -177,7 +185,11 @@ pub async fn batch_move_handler(
 
     let form = parse_form_body(req).await?;
     let file_names_str = form.get("file_names").map(|s| s.as_str()).unwrap_or("");
-    let file_names = fops_svc::parse_file_names(file_names_str);
+    let mut file_names = fops_svc::parse_file_names(file_names_str);
+    // The body limit alone allows hundreds of thousands of short names; each one
+    // is a per-entry directory operation, so bound and de-duplicate the list
+    // before any of them reach the service.
+    crate::handler::sanitize_dirent_list(&mut file_names)?;
 
     if file_names.is_empty() {
         return Ok(Json(json!([])).into_response());
