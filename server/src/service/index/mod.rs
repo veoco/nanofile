@@ -502,6 +502,16 @@ impl IndexService {
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
+                // A child killed at a resource limit or timed out says nothing
+                // about the bytes: mark the file failed so the backfill retries it
+                // after the cooldown instead of skipping it forever.
+                worker::Outcome::Failed(reason) if worker::retryable_failure(reason) => {
+                    tracing::warn!("indexing {path}: {reason}");
+                    self.indexer
+                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .await?;
+                    return Ok(OneOutcome::Failed);
+                }
                 // The child ran and did not answer: a property of the image, so it
                 // is terminal for this content rather than retried every pass.
                 worker::Outcome::Failed(reason) => extract::Extracted::Unsupported(reason),
@@ -592,6 +602,15 @@ impl IndexService {
                 // the file is failed and the backfill retries it once the host can
                 // confine the worker; deliberately *not* retried in this process.
                 worker::Outcome::Unavailable(reason) => {
+                    tracing::warn!("indexing {path}: {reason}");
+                    self.indexer
+                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .await?;
+                    return Ok(OneOutcome::Failed);
+                }
+                // A child killed at a resource limit or timed out is a statement
+                // about this attempt, not the bytes: let the backfill retry it.
+                worker::Outcome::Failed(reason) if worker::retryable_failure(reason) => {
                     tracing::warn!("indexing {path}: {reason}");
                     self.indexer
                         .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))

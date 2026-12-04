@@ -99,6 +99,9 @@ pub mod reason {
     pub const PARTS: &str = "document has too many parts";
     pub const FAILED: &str = "extractor failed";
     pub const TIMED_OUT: &str = "extractor timed out";
+    /// The child was killed at a resource limit (signals, job-object limits) or
+    /// stopped making progress: a property of load/size, retried after a cooldown.
+    pub const KILLED: &str = "the extractor was killed at a resource limit";
     pub const SANDBOX_OFF: &str = "the sandbox is switched off";
 
     /// Every reason the extractor can produce.

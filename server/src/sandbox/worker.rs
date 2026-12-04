@@ -2134,10 +2134,25 @@ fn verdict(exit_code: Option<i32>, stdout: &[u8], stderr: &str) -> Verdict {
         tracing::debug!("extract-worker: {}", clipped(stderr.trim(), 400));
     }
 
+    // No exit code means a signal stopped the child (Linux RLIMIT_CPU/RLIMIT_AS,
+    // the OOM killer); a negative code is a Windows NTSTATUS termination such as a
+    // Job Object limit. Both are resource verdicts on this attempt, not on the
+    // document, so the caller retries after a cooldown instead of skipping it
+    // permanently.
+    if exit_code.is_none_or(|code| code < 0) {
+        return Verdict::Failed(reason::KILLED);
+    }
+
     match (exit_code, parse_frame(stdout)) {
         (Some(0), Some((tag, body))) => Verdict::Reply { tag, body },
         _ => Verdict::Failed(reason::FAILED),
     }
+}
+
+/// Whether a failed extraction is worth retrying: a killed or timed-out child says
+/// the attempt ran out of a resource, not that the bytes cannot be read.
+pub(crate) fn retryable_failure(reason: &'static str) -> bool {
+    matches!(reason, reason::TIMED_OUT | reason::KILLED)
 }
 
 /// Signatures a platform runner prints when it refuses its own profile.
@@ -2616,10 +2631,16 @@ mod tests {
             verdict(Some(0), &reply, ""),
             Verdict::Reply { tag: b'T', .. }
         ));
-        // Killed after writing: the bytes are there but the run did not finish.
+        // Killed after writing: the bytes are there but the run did not finish, and
+        // the kill is a resource verdict the caller retries rather than skips.
         assert!(matches!(
             verdict(None, &reply, ""),
-            Verdict::Failed(reason::FAILED)
+            Verdict::Failed(reason::KILLED)
+        ));
+        // A Windows NTSTATUS termination (Job Object limit) is the same verdict.
+        assert!(matches!(
+            verdict(Some(-1073741819), &reply, ""),
+            Verdict::Failed(reason::KILLED)
         ));
         assert!(matches!(
             verdict(Some(101), &reply, "thread panicked"),
