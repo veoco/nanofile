@@ -406,6 +406,12 @@ async fn move_copy_handler(
     if dst_path == "/" || dst_path == src_path {
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Validate the destination name before any mutation. The cross-directory move
+    // is two steps (move, then rename), so an invalid final name used to fail after
+    // the source had already left its original path.
+    if base::sanitize::validate_filename(basename(&dst_path)).is_err() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     // Moving/copying a directory into its own subtree is invalid.
     if let Some(Some(meta)) =
         cached_entry_metadata(&mut meta_cache, &state.repos, &auth.repo_id, head, src_path).await

@@ -39,21 +39,28 @@ pub enum Depth {
 
 /// Parse the `Depth` header; default `infinity` per RFC 4918, invalid → 400.
 pub fn parse_depth(headers: &HeaderMap) -> Result<Depth, StatusCode> {
-    match headers.get("depth").and_then(|v| v.to_str().ok()) {
+    // RFC 4918's ABNF literals are case-insensitive: `Depth: Infinity` is valid.
+    match headers
+        .get("depth")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    {
         None => Ok(Depth::Infinity),
         Some("0") => Ok(Depth::Zero),
         Some("1") => Ok(Depth::One),
-        Some("infinity") => Ok(Depth::Infinity),
+        Some(value) if value.eq_ignore_ascii_case("infinity") => Ok(Depth::Infinity),
         Some(_) => Err(StatusCode::BAD_REQUEST),
     }
 }
 
 /// Parse the `Overwrite` header. Defaults to `true` (RFC 4918).
 pub fn parse_overwrite(headers: &HeaderMap) -> bool {
-    !matches!(
-        headers.get("overwrite").and_then(|v| v.to_str().ok()),
-        Some("F")
-    )
+    // RFC 4918's ABNF literals are case-insensitive: `Overwrite: f` means "do not
+    // overwrite", and treating it as the default true would delete the target.
+    !headers
+        .get("overwrite")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("f"))
 }
 
 pub fn normalize_webdav_path(raw: &str) -> Result<String, StatusCode> {
@@ -194,4 +201,31 @@ pub fn http_date(ts: i64) -> String {
 pub fn build_href(repo_id: &str, path: &str) -> String {
     let encoded = percent_encoding::utf8_percent_encode(path, HREF_ENCODE_SET).to_string();
     format!("/dav/{repo_id}{encoded}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pair: (&'static str, &'static str)) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(pair.0, pair.1.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn webdav_header_literals_are_case_insensitive() {
+        assert_eq!(
+            parse_depth(&headers(("depth", "Infinity"))),
+            Ok(Depth::Infinity)
+        );
+        assert_eq!(
+            parse_depth(&headers(("depth", "infinity"))),
+            Ok(Depth::Infinity)
+        );
+        assert!(!parse_overwrite(&headers(("overwrite", "f"))));
+        assert!(!parse_overwrite(&headers(("overwrite", "F"))));
+        assert!(parse_overwrite(&headers(("overwrite", "t"))));
+        assert!(parse_overwrite(&HeaderMap::new()));
+    }
 }
