@@ -67,6 +67,9 @@ pub fn content_disposition(filename: &str, attachment: bool) -> String {
 pub enum CachePolicy {
     PrivateNoCache,
     PublicNoCache,
+    /// Cacheable for a moment, but only by the caller: for an authenticated URL
+    /// whose bytes a shared cache must never replay to another user.
+    PrivateMaxAge(u32),
     MaxAge(u32),
 }
 
@@ -75,6 +78,10 @@ impl CachePolicy {
         match self {
             CachePolicy::PrivateNoCache => HeaderValue::from_static("private, no-cache"),
             CachePolicy::PublicNoCache => HeaderValue::from_static("public, no-cache"),
+            CachePolicy::PrivateMaxAge(secs) => {
+                HeaderValue::from_str(&format!("private, max-age={secs}"))
+                    .expect("max-age header value must be valid ASCII")
+            }
             CachePolicy::MaxAge(secs) => HeaderValue::from_str(&format!("max-age={secs}"))
                 .expect("max-age header value must be valid ASCII"),
         }
@@ -140,6 +147,25 @@ pub fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
 /// `If-None-Match` is evaluated first (RFC 9110 §13.1.2, and seafile-server's
 /// `accessV2CB`): a matching validator answers `304` even when the request also
 /// carries a `Range`, so the caller never builds a validator check of its own.
+/// Whether a `Range` request may keep its range under `If-Range`.
+///
+/// RFC 9110 §13.1.5: the range applies only when the validator still names the
+/// current representation; otherwise the full body must be sent, because a
+/// spliced file (old prefix + new suffix) is what the client would assemble.
+/// Only entity-tags are compared: this server publishes no `Last-Modified`, so a
+/// date validator cannot be confirmed and falls back to the full body.
+fn if_range_allows_range(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(value) = headers
+        .get(header::IF_RANGE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return true;
+    };
+    let value = value.trim().strip_prefix("W/").unwrap_or(value.trim());
+    let etag = etag.trim().strip_prefix("W/").unwrap_or(etag.trim());
+    value == etag
+}
+
 pub fn file_download_response(p: FileDownloadParams, request_headers: &HeaderMap) -> Response {
     if let Some(etag) = p.etag.as_deref()
         && if_none_match(request_headers, etag)
@@ -173,7 +199,13 @@ pub fn file_download_response(p: FileDownloadParams, request_headers: &HeaderMap
         );
     }
 
-    if let Some(range_header) = p.range_header.as_deref() {
+    // `If-Range` is evaluated before the range: a stale validator downgrades the
+    // request to a normal 200 with the whole current representation.
+    let range_header = match (p.range_header.as_deref(), p.etag.as_deref()) {
+        (Some(_), Some(etag)) if !if_range_allows_range(request_headers, etag) => None,
+        (range, _) => range,
+    };
+    if let Some(range_header) = range_header {
         match parse_range(range_header, p.total_size) {
             Some((start, end)) => {
                 headers.insert(
@@ -229,7 +261,7 @@ pub fn file_download_response(p: FileDownloadParams, request_headers: &HeaderMap
 mod tests {
     use super::{CachePolicy, FileDownloadParams, content_disposition, file_download_response};
     use crate::fs::core::download::{parse_range, range_stream};
-    use axum::http::{HeaderMap, HeaderValue};
+    use axum::http::{HeaderMap, HeaderValue, header};
     use futures::StreamExt;
     use infra::storage::{BlockStorageBackend, DynBlockStorage};
     use std::collections::HashMap;
@@ -576,5 +608,23 @@ mod tests {
         // Sizes six bytes short each: skipping three blocks would serve 18 bytes ahead.
         let got = collect_range(store, ids, 120, 159).await;
         assert_eq!(got, content[120..]);
+    }
+
+    /// A ranged request with a stale `If-Range` validator must fall back to the
+    /// full representation instead of splicing new bytes onto an old prefix.
+    #[test]
+    fn a_stale_if_range_disables_the_range() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_RANGE, HeaderValue::from_static("\"old-etag\""));
+        assert!(!super::if_range_allows_range(&headers, "\"new-etag\""));
+        assert!(super::if_range_allows_range(&headers, "\"old-etag\""));
+        // A date validator cannot be confirmed, so the range is not applied.
+        headers.insert(
+            header::IF_RANGE,
+            HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT"),
+        );
+        assert!(!super::if_range_allows_range(&headers, "\"etag\""));
+        // No validator on the request keeps the range.
+        assert!(super::if_range_allows_range(&HeaderMap::new(), "\"etag\""));
     }
 }

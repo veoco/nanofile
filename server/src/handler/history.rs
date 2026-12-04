@@ -121,8 +121,10 @@ pub async fn get_file_revision(
                 .map(str::to_string),
             etag: Some(etag),
             head_only: false,
-            // The URL names a commit, so its bytes never change.
-            cache: crate::http::download::CachePolicy::MaxAge(3600),
+            // The URL names a commit, so its bytes never change — but the request
+            // is authenticated, and a shared cache must not replay one user's
+            // revision to another.
+            cache: crate::http::download::CachePolicy::PrivateMaxAge(3600),
         },
         &headers,
     ))
