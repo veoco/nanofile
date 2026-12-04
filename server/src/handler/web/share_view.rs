@@ -27,9 +27,17 @@ use infra::entity::share_link;
 /// `safe_join_path` only clamps `..` to the **repo** root, so this additionally
 /// requires the result to stay inside the shared subtree; every share handler
 /// that turns client input into a repo path must go through here.
+/// Deepest `?p=` path a directory share resolves. Each segment costs a database
+/// round trip while resolving, so an anonymous request must not be able to ask
+/// for an arbitrarily deep walk.
+const MAX_SHARE_SUBPATH_DEPTH: usize = 64;
+
 fn resolve_share_subpath(link: &share_link::Model, requested: &str) -> Result<String, AppError> {
     let resolved = base::sanitize::safe_join_path(&link.path, requested)
         .map_err(|e| AppError::BadRequest(format!("Invalid path: {e}")))?;
+    if resolved.split('/').filter(|s| !s.is_empty()).count() > MAX_SHARE_SUBPATH_DEPTH {
+        return Err(AppError::BadRequest("path is too deep".into()));
+    }
 
     let share_root =
         base::sanitize::safe_normalize_path(&link.path).unwrap_or_else(|_| "/".to_string());
@@ -332,6 +340,10 @@ pub async fn shared_dir_view(
         return Ok((StatusCode::OK, headers, Body::from_stream(stream)).into_response());
     }
 
+    // The listing branch is as reachable by anonymous visitors as the download
+    // branch above; it walks the tree and renders a page, so it shares the limiter
+    // (otherwise a leaked link could amplify database load without one).
+    check_share_download_rate(&state, &addr, &headers)?;
     crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
 
     // Resolve the requested directory, clamped to the shared subtree (no `?p=../other-dir`).
