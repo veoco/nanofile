@@ -200,6 +200,10 @@ fn render_page<'a>(
             return PageOutcome::RenderFailed;
         }
     };
+    if crate::ocr::pixel_budget_exceeded(&image) {
+        tracing::debug!("pdf ocr: rendered page is over the decode budget");
+        return PageOutcome::RenderFailed;
+    }
     if recognizer.is_none() {
         match Recognizer::new() {
             Ok(new) => *recognizer = Some(new),

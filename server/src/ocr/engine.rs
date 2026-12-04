@@ -23,6 +23,18 @@ pub const DEFAULT_MAX_SIDE: u32 = 960;
 /// Most input bytes the OCR worker accepts: one image, or one PDF whose scan
 /// pages are rendered. The parent reads at most this much.
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Most pixels an OCR input may decode to. The 32 MiB *file* cap says nothing
+/// about decoded size: an 8192x8192 16-bit image is under a megabyte compressed
+/// and over 500 MB decoded, and the recogniser then makes an RGB copy and an
+/// uprighted copy of it inside a 1 GiB sandbox. This is a property of the image,
+/// so an over-budget one is "no text", not a retryable environment failure.
+pub const MAX_DECODED_PIXELS: u64 = 40_000_000;
+
+/// Whether decoding this image would exceed [`MAX_DECODED_PIXELS`].
+pub fn pixel_budget_exceeded(image: &DynamicImage) -> bool {
+    u64::from(image.width()).saturating_mul(u64::from(image.height())) > MAX_DECODED_PIXELS
+}
+
 /// Most text lines recognised per image.
 const MAX_LINES: usize = 300;
 /// Most text stored in the index, shared with the document extractor.
@@ -234,6 +246,13 @@ impl Recognizer {
         image: &DynamicImage,
         options: OcrOptions,
     ) -> Result<String, String> {
+        if pixel_budget_exceeded(image) {
+            return Err(format!(
+                "image is {}x{} pixels, over the OCR decode budget",
+                image.width(),
+                image.height()
+            ));
+        }
         let rgb = image.to_rgb8();
         let width = rgb.width() as usize;
         let height = rgb.height() as usize;
@@ -476,5 +495,11 @@ mod tests {
     fn sample_page() -> DynamicImage {
         let bytes = include_bytes!("../../tests/fixtures/ocr/sample.png");
         image::load_from_memory(bytes).expect("fixture")
+    }
+
+    #[test]
+    fn the_decode_budget_rejects_large_pages() {
+        assert!(!pixel_budget_exceeded(&DynamicImage::new_rgb8(7680, 4320)));
+        assert!(pixel_budget_exceeded(&DynamicImage::new_rgb8(8192, 8192)));
     }
 }

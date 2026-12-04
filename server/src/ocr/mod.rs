@@ -20,8 +20,8 @@ pub mod rec;
 pub mod resample;
 
 pub use engine::{
-    DEFAULT_MAX_SIDE, DEFAULT_MIN_SCORE, MAX_IMAGE_BYTES, OcrOptions, Recognizer, Source, is_image,
-    recognize, source_for,
+    DEFAULT_MAX_SIDE, DEFAULT_MIN_SCORE, MAX_DECODED_PIXELS, MAX_IMAGE_BYTES, OcrOptions,
+    Recognizer, Source, is_image, pixel_budget_exceeded, recognize, source_for,
 };
 
 /// Whether the path names a PDF, the other format OCR can read page by page.

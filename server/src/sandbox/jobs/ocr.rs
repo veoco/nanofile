@@ -190,6 +190,10 @@ enum Refusal {
 fn read(data: &[u8], options: OcrOptions) -> Result<String, Refusal> {
     let image = crate::thumbnail_util::load_image_with_orientation(data)
         .map_err(|_| Refusal::NoText(crate::indexer::extract::reason::NO_TEXT))?;
+    if ocr::pixel_budget_exceeded(&image) {
+        // A property of the bytes, not the host: never retried.
+        return Err(Refusal::NoText("image too large to OCR"));
+    }
     let text = ocr::recognize(&image, options).map_err(Refusal::Unavailable)?;
     if text.trim().is_empty() {
         Err(Refusal::NoText(crate::indexer::extract::reason::NO_TEXT))
