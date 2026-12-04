@@ -55,8 +55,13 @@ function closeHistoryDialog() {
   if (historyOverlay) historyOverlay.classList.add("hidden");
 }
 
+// Bumped per open: a slow response for file A must not render into the dialog
+// that now shows file B (its "restore" buttons carry A's data-path).
+var historySeq = 0;
+
 async function openHistoryDialog(repoId, path) {
   if (!historyOverlay) return;
+  var seq = ++historySeq;
   historyPathEl.textContent = path;
   historyOverlay.classList.remove("hidden");
   historyListEl.innerHTML =
@@ -70,8 +75,10 @@ async function openHistoryDialog(repoId, path) {
         encodeURIComponent(path)
     );
     var body = await res.json();
+    if (seq !== historySeq) return;
     renderHistoryList(body.data || [], repoId, path);
   } catch (err) {
+    if (seq !== historySeq) return;
     historyListEl.innerHTML =
       '<div class="nf-note is-err">' +
       escapeHtml(__t('ui.history_failed', { msg: err.message })) +
@@ -491,10 +498,15 @@ function closeDirPicker() {
   pickerOperation = null;
 }
 
+// Same guard as the history dialog: rapid navigation must not let an older
+// listing overwrite the directory the picker now shows.
+var pickerSeq = 0;
+
 async function loadPickerDirectory(path) {
   var listEl = document.getElementById("dir-picker-list");
   var breadcrumbEl = document.getElementById("dir-picker-breadcrumb");
   if (!listEl || !breadcrumbEl) return;
+  var seq = ++pickerSeq;
 
   listEl.innerHTML = '<div class="nf-note is-quiet">' + escapeHtml(__t('common.loading')) + '</div>';
   pickerPath = path;
@@ -507,9 +519,11 @@ async function loadPickerDirectory(path) {
     var resp = await fetch("/api2/repos/" + encodeURIComponent(repoId) + "/dir/?p=" + encodeURIComponent(path));
     if (!resp.ok) throw new Error(resp.statusText);
     var entries = await resp.json();
+    if (seq !== pickerSeq) return;
     var dirs = entries.filter(function (e) { return e.type === "dir"; });
     renderPickerDirList(dirs, listEl);
   } catch (err) {
+    if (seq !== pickerSeq) return;
     listEl.innerHTML = '<div class="nf-note is-err">' + escapeHtml(__t('ui.picker_load_failed', { msg: err.message })) + '</div>';
   }
 }
