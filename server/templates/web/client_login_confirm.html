@@ -22,6 +22,17 @@
         <p>{{ t.tr("auth.client_login_confirm_warning") }}</p>
     </div>
 
+    {% if let Some(account) = account %}
+    <div class="mt-4 rounded-lg border border-line-1 bg-surface-1 p-3 text-[13px]">
+        <span class="text-ink-3">{{ t.tr("auth.client_login_confirm_account") }}</span>
+        <span class="ml-1 font-medium text-ink">{{ account }}</span>
+    </div>
+    {% else %}
+    <div class="nf-banner is-warn mt-4">
+        <p>{{ t.tr("auth.client_login_confirm_invalid") }}</p>
+    </div>
+    {% endif %}
+
     <form action="/client-login/" method="POST">
         <input type="hidden" name="token" value="{{ token }}">
         {% if let Some(n) = next %}<input type="hidden" name="next" value="{{ n }}">{% endif %}

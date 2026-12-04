@@ -1057,3 +1057,29 @@ async fn authenticated_pages_are_not_cacheable() {
     );
     assert_eq!(resp.headers().get("pragma").unwrap(), "no-cache");
 }
+
+/// The confirmation page must name the account the token signs in as: with a
+/// blind "continue" button a victim cannot tell that the link switches their
+/// browser to somebody else's account.
+#[tokio::test]
+async fn client_login_confirmation_names_the_account() {
+    let f = common::TestFixture::new().await;
+    let base_url = f.server.base_url.clone();
+    let token = mint_client_login_token(&base_url, &f.api_token).await;
+
+    let resp = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .get(format!("{base_url}/client-login/?token={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains(&f.email),
+        "the confirmation page must show the target account {}: {body}",
+        f.email
+    );
+}

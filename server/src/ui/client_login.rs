@@ -27,6 +27,10 @@ struct ClientLoginConfirmTemplate {
     pub urls: &'static crate::static_assets::TemplateUrls,
     /// The one-time token being confirmed (echoed into the form).
     pub token: String,
+    /// The account this one-time token signs the browser in as, when it is still
+    /// valid. The point of the confirmation page is that the visitor can see (and
+    /// refuse) that identity; without it the "confirm" click is blind.
+    pub account: Option<String>,
     /// Optional post-login destination, preserved across the confirmation.
     pub next: Option<String>,
 }
@@ -50,11 +54,35 @@ pub async fn client_token_login(
         _ => return Ok(Redirect::to("/libraries/").into_response()),
     };
 
+    // The page must name the account the token signs in as: a silent link-login
+    // would let anyone switch the visitor's browser to their own account, and a
+    // blind confirm click would not reveal that. An unknown or expired token still
+    // renders the page (the POST refuses it), with no account to show.
+    let record = state
+        .repos
+        .client_login_token
+        .find_by_token(&token_str)
+        .await
+        .map_err(|_| AppError::internal("database error"))?;
+    let account = match record {
+        Some(record) => {
+            let now = chrono::Utc::now().timestamp();
+            if (0..=TOKEN_TTL_SECS).contains(&(now - record.created_at)) {
+                Some(record.username)
+            } else {
+                let _ = state.repos.client_login_token.delete(record).await;
+                None
+            }
+        }
+        None => None,
+    };
+
     let allowed_origin = state.config().server.site_url_origin();
     let html = ClientLoginConfirmTemplate {
         t: I18n::from_headers(&headers, &state.config().ui.default_language),
         urls: crate::static_assets::template_urls(),
         token: token_str,
+        account,
         next: params
             .get("next")
             .filter(|n| resolve_next(Some(n), &allowed_origin) == **n)
