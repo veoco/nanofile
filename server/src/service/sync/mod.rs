@@ -348,8 +348,12 @@ impl SyncService {
         }
 
         let mut result = HashSet::new();
-        // Roots differ, so the server root object itself is always needed.
-        result.insert(server_root.to_string());
+        // Roots differ, so the server root object itself is always needed — except
+        // for the empty-tree sentinel, which has no stored object and which
+        // `pack-fs` deliberately does not answer.
+        if server_root != EMPTY_SHA1 {
+            result.insert(server_root.to_string());
+        }
 
         let mut frontier: Vec<Frame> = vec![Frame {
             client_fs_id: Some(client_root.to_string()),

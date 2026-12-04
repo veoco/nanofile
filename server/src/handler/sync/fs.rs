@@ -124,6 +124,13 @@ pub async fn fs_id_list(
         .await?
         .ok_or_else(|| AppError::NotFound("server commit not found".into()))?;
 
+    // An emptied library's root is the `EMPTY_SHA1` sentinel: no object exists to
+    // download, and advertising the sentinel sends seaf-daemon into its retry loop
+    // (see the comment in `pack_fs_handler`).
+    if server_root == EMPTY_SHA1 {
+        return Ok(Json(vec![]));
+    }
+
     let client_root: Option<String> = match query.client_head.as_deref() {
         Some(head) if head != EMPTY_SHA1 => svc.get_commit_root(&repo_id, head).await?,
         _ => None,

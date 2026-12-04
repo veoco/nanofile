@@ -843,3 +843,49 @@ async fn test_headless_library_listing_has_oid_sentinel() {
     let entries: Vec<serde_json::Value> = resp.json().await.unwrap();
     assert!(entries.is_empty(), "got {entries:?}");
 }
+
+/// An emptied library's HEAD root is the `EMPTY_SHA1` sentinel. The diff walk
+/// must not advertise it either — it is the same no-object retry-loop trigger as
+/// an empty directory inside a tree.
+#[tokio::test]
+async fn test_diff_fs_id_list_excludes_empty_root_sentinel() {
+    let f = TestFixture::new().await;
+
+    let up = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "only.txt", b"x")
+        .await;
+    assert!(up.status().is_success());
+    let a = head_commit(&f).await;
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/only.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert!(resp.status().is_success(), "delete failed");
+    let b = head_commit(&f).await;
+    assert_ne!(a, b, "emptying the library must produce a new commit");
+
+    let resp = f
+        .client
+        .fs_id_list_with_client(&f.sync_token, &f.repo_id, &b, &a)
+        .await;
+    assert_eq!(resp.status(), 200);
+    let empty = "0".repeat(40);
+    let ids: Vec<String> = resp
+        .json::<serde_json::Value>()
+        .await
+        .unwrap()
+        .as_array()
+        .expect("fs-id-list answers an array")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    assert!(
+        !ids.iter().any(|id| id == &empty),
+        "EMPTY_SHA1 must never appear in fs-id-list, got {ids:?}"
+    );
+}
