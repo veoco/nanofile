@@ -1140,6 +1140,9 @@ impl TextIndexer {
             vec![(Occur::Should, exact_query)];
 
         for term in keyword.split_whitespace() {
+            // The index stores lowercased terms (`LowerCaser`); a prefix pattern
+            // built from the raw spelling would miss every capitalised query.
+            let term = term.to_lowercase();
             let mut escaped = String::with_capacity(term.len() + 4);
             for c in term.chars() {
                 match c {
@@ -1438,6 +1441,59 @@ fn find_match_ranges(hay: &str, hay_lower: &str, terms: &[String]) -> Vec<(usize
     ranges
 }
 
+/// Locate the earliest case-insensitive occurrence of any term, without
+/// collecting every occurrence.
+///
+/// The highlight needs one position, while [`find_match_ranges`] pushes every
+/// occurrence in the document into a vector: on a common word in an 8 MiB
+/// document that is millions of ranges allocated only to take their minimum.
+fn find_first_match(hay: &str, hay_lower: &str, terms: &[String]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    if hay_lower.len() == hay.len() {
+        for term in terms {
+            let Some(rel) = hay_lower.find(term.as_str()) else {
+                continue;
+            };
+            let end = rel + term.len();
+            // A lowercase form that changes length can shift later offsets; only
+            // trust the fast path when this match is a boundary in both strings.
+            if end <= hay.len()
+                && hay.is_char_boundary(rel)
+                && hay.is_char_boundary(end)
+                && hay_lower.is_char_boundary(rel)
+                && hay_lower.is_char_boundary(end)
+            {
+                best = Some(best.map_or(rel, |current| current.min(rel)));
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+    }
+
+    // Length-preserving ASCII-case-insensitive fallback, first occurrence only.
+    let hay_bytes = hay.as_bytes();
+    for term in terms {
+        let term_bytes = term.as_bytes();
+        if term_bytes.is_empty() || hay_bytes.len() < term_bytes.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i + term_bytes.len() <= hay_bytes.len() {
+            let end = i + term_bytes.len();
+            if hay.is_char_boundary(i)
+                && hay.is_char_boundary(end)
+                && hay_bytes[i..end].eq_ignore_ascii_case(term_bytes)
+            {
+                best = Some(best.map_or(i, |current| current.min(i)));
+                break;
+            }
+            i += 1;
+        }
+    }
+    best
+}
+
 /// Build an HTML snippet from `content` highlighting matches of any
 /// whitespace-separated term in `query`; empty when no term matches. The output is
 /// HTML-escaped except for the injected `<mark>` tags, so it is safe to render as
@@ -1456,11 +1512,7 @@ fn build_content_highlight(content: &str, query: &str) -> String {
     // preserving for ASCII/CJK but not for every character (`İ`, `ẞ`, `ﬃ` change
     // length), so the offset only places the window and is snapped to a boundary.
     let lower = content.to_lowercase();
-    let Some(start_match) = find_match_ranges(content, &lower, &terms)
-        .into_iter()
-        .map(|(s, _)| s)
-        .min()
-    else {
+    let Some(start_match) = find_first_match(content, &lower, &terms) else {
         return String::new();
     };
 
@@ -1797,6 +1849,50 @@ mod tests {
         assert!(s.starts_with('…'), "should start with ellipsis, got {s:?}");
         assert!(s.ends_with('…'), "should end with ellipsis, got {s:?}");
         assert!(s.contains("<mark>needle</mark>"), "got {s:?}");
+    }
+
+    #[test]
+    fn the_first_match_is_found_without_collecting_every_occurrence() {
+        let content = "xxx needle xxx needle xxx";
+        let lower = content.to_lowercase();
+        assert_eq!(
+            find_first_match(content, &lower, &["needle".to_string()]),
+            Some(4)
+        );
+        assert_eq!(
+            find_first_match(content, &lower, &["absent".to_string()]),
+            None
+        );
+        // The earliest of several terms wins.
+        assert_eq!(
+            find_first_match(content, &lower, &["absent".to_string(), "xxx".to_string()]),
+            Some(0)
+        );
+    }
+
+    /// The prefix fallback builds a regex over indexed (lowercased) terms; an
+    /// uppercase query prefix matched nothing before the term was lowercased.
+    #[tokio::test]
+    async fn prefix_search_is_case_insensitive() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file(
+            "repo-1",
+            "/doc.txt",
+            "doc.txt",
+            "repository maintenance notes",
+        )?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("Repo", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(
+            results.len(),
+            1,
+            "an uppercase prefix must match the lowercased index: {results:?}"
+        );
+        Ok(())
     }
 
     #[tokio::test]
