@@ -478,6 +478,10 @@ pub struct DeviceInfo {
     pub is_desktop_client: bool,
     /// Total credentials this device owns, for the "unlink removes…" copy.
     pub credential_count: usize,
+    /// The confirm dialog's `data-confirm-args`, serialized by serde_json: the
+    /// device name is client-supplied, so a hand-built JSON attribute broke on a
+    /// quote (the page then cancelled its own submit button).
+    pub confirm_args: String,
     pub sync_tokens: Vec<SyncTokenInfo>,
     pub device_trusts: Vec<DeviceTrustInfo>,
 }
@@ -588,6 +592,11 @@ async fn render_credentials(
             last_sign_in_ts: device.created_ts,
             is_desktop_client: device.is_desktop_client,
             credential_count: 1 + device.sync_tokens.len() + device.device_trusts.len(),
+            confirm_args: serde_json::json!({
+                "name": device.device_name,
+                "count": 1 + device.sync_tokens.len() + device.device_trusts.len(),
+            })
+            .to_string(),
             sync_tokens: device.sync_tokens.iter().map(sync_token_info).collect(),
             device_trusts: device.device_trusts.iter().map(device_trust_info).collect(),
         })
