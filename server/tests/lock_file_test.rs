@@ -740,3 +740,95 @@ async fn test_owner_relock_is_idempotent() {
     assert_eq!(locked.len(), 1, "exactly one lock row: {locked:?}");
     assert_eq!(locked[0]["path"], "mine.txt");
 }
+
+/// A foreign lock also blocks the REST/WebDAV mutations: renaming, moving and
+/// replacing a locked file are the same changes the sync commit path rejects,
+/// and the browser/WebDAV surfaces must not be a way around it.
+#[tokio::test]
+async fn test_rest_rename_of_a_foreign_locked_file_is_rejected() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "locked.txt", b"v0")
+        .await;
+    assert!(resp.status().is_success());
+    lock_via_sync(&f, "/locked.txt", &f.sync_token).await;
+
+    let (writer_api, _) = add_writer_tokens(&f, "writer@example.com").await;
+    let resp = f
+        .client
+        .rename_file(&writer_api, &f.repo_id, "/locked.txt", "renamed.txt")
+        .await;
+    assert_eq!(
+        resp.status(),
+        423,
+        "renaming a file locked by another user must be rejected"
+    );
+
+    // The file and its name survived the refused rename.
+    let resp = f
+        .client
+        .download_file(&f.api_token, &f.repo_id, "/locked.txt")
+        .await;
+    assert_eq!(resp.status(), 200);
+}
+
+#[tokio::test]
+async fn test_rest_move_of_a_foreign_locked_file_is_rejected() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "locked.txt", b"v0")
+        .await;
+    assert!(resp.status().is_success());
+    let resp = f.client.create_dir(&f.api_token, &f.repo_id, "/dest").await;
+    assert_eq!(resp.status(), 201);
+    lock_via_sync(&f, "/locked.txt", &f.sync_token).await;
+
+    let (writer_api, _) = add_writer_tokens(&f, "writer@example.com").await;
+    let resp = f
+        .client
+        .move_file(&writer_api, &f.repo_id, "/locked.txt", &f.repo_id, "/dest")
+        .await;
+    assert_eq!(
+        resp.status(),
+        423,
+        "moving a file locked by another user must be rejected"
+    );
+}
+
+#[tokio::test]
+async fn test_replace_upload_of_a_foreign_locked_file_is_rejected() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "locked.txt", b"v0")
+        .await;
+    assert!(resp.status().is_success());
+    lock_via_sync(&f, "/locked.txt", &f.sync_token).await;
+
+    let (writer_api, _) = add_writer_tokens(&f, "writer@example.com").await;
+    // `upload_file` always sends replace=1, i.e. the overwrite form.
+    let resp = f
+        .client
+        .upload_file(&writer_api, &f.repo_id, "/", "locked.txt", b"v1")
+        .await;
+    assert_eq!(
+        resp.status(),
+        423,
+        "replacing a file locked by another user must be rejected"
+    );
+
+    let content = f
+        .client
+        .download_file(&f.api_token, &f.repo_id, "/locked.txt")
+        .await
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(
+        content.as_ref(),
+        b"v0",
+        "the locked content must be untouched"
+    );
+}

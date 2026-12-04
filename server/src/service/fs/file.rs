@@ -64,6 +64,21 @@ pub(crate) async fn rename_entry(
         return Ok(());
     }
 
+    // A rename moves the path entry (and, for a directory, every path below it);
+    // another user's lock must reject it the same way the sync commit and delete
+    // paths already do.
+    if crate::fs::core::lock::has_any_lock(repos, repo_id).await? {
+        let mut locked_paths = vec![path.to_string()];
+        if is_dir {
+            let (_, files) =
+                crate::fs::core::size::compute_tree_size_and_files(repos, repo_id, &child_id, path)
+                    .await?;
+            locked_paths.extend(files);
+        }
+        crate::fs::core::lock::check_delete_locked_paths(repos, repo_id, &locked_paths, user_id)
+            .await?;
+    }
+
     let new_root = FileOps::update_dir_tree_and_commit(
         db,
         repos,
@@ -312,6 +327,24 @@ pub(crate) async fn move_entry(
     crate::fs::core::resolve_dir_fs_id(repos, repo_id, &head_root_id, &new_parent_path)
         .await
         .map_err(|_| AppError::BadRequest("destination directory not found".into()))?;
+
+    // A move removes the old paths and creates the new one; both sides are changes
+    // the sync path would check against locks, so the REST/WebDAV path must too.
+    if crate::fs::core::lock::has_any_lock(repos, repo_id).await? {
+        let mut locked_paths = vec![path.to_string(), join_path(&new_parent_path, entry_name)];
+        if is_dir {
+            let (_, files) = crate::fs::core::size::compute_tree_size_and_files(
+                repos,
+                repo_id,
+                &entry_fs_id,
+                path,
+            )
+            .await?;
+            locked_paths.extend(files);
+        }
+        crate::fs::core::lock::check_delete_locked_paths(repos, repo_id, &locked_paths, user_id)
+            .await?;
+    }
 
     let description = if is_dir {
         format!("Moved directory {entry_name}")
@@ -648,6 +681,18 @@ impl FileService {
     ) -> Result<(String, String), AppError> {
         base::sanitize::validate_filename(filename)
             .map_err(|e| AppError::BadRequest(format!("invalid filename: {e}")))?;
+        // `replace` overwrites the file at this path, which is the same change the
+        // sync commit path checks against locks. Without `replace` the upload lands
+        // under a fresh name and cannot touch a locked entry.
+        if replace
+            && let Some(uid) = user_id
+            && crate::fs::core::lock::has_any_lock(&self.repos, repo_id).await?
+        {
+            let target = base::sanitize::safe_join_path(target_dir, filename)
+                .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
+            crate::fs::core::lock::check_delete_locked_paths(&self.repos, repo_id, &[target], uid)
+                .await?;
+        }
         // The restart guard these blocks carried ends with this commit; the ids are
         // cloned because `create_file_from_blocks` takes the list by value.
         let committed_block_ids = block_ids.clone();

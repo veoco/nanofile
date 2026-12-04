@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 
 use crate::repository::Repositories;
-use base::common::EMPTY_SHA1;
 use base::error::AppError;
 use infra::entity::file_lock_timestamp;
 
@@ -60,9 +59,8 @@ pub async fn check_commit_file_locks(
     new_root: &str,
     user_id: i32,
 ) -> Result<(), AppError> {
-    if new_root == EMPTY_SHA1 {
-        return Ok(());
-    }
+    // An empty root is a commit that deletes the whole tree; it must be diffed like
+    // any other tree, or a library-wide delete would skip every lock check.
 
     // Fast path: no lock in the library, no diff to walk.
     let locks = load_locks(repos, repo_id).await?;
@@ -106,6 +104,14 @@ async fn load_locks(
         }
     }
     Ok(locks)
+}
+
+/// Whether the library has at least one lock row.
+///
+/// Callers that would have to walk a directory subtree to collect the paths a
+/// rename or move touches use this to skip that walk on the common no-lock path.
+pub async fn has_any_lock(repos: &Repositories, repo_id: &str) -> Result<bool, AppError> {
+    Ok(!repos.locked_file.find_by_repo(repo_id).await?.is_empty())
 }
 
 /// Reject deleting a file locked by another user.
@@ -265,6 +271,7 @@ pub async fn upsert_lock_timestamp(db: &DatabaseConnection, repo_id: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base::common::EMPTY_SHA1;
     use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
 
     /// In-memory SQLite database with the minimal schema for the checks below.
@@ -410,6 +417,16 @@ mod tests {
     const F1: &str = "1111111111111111111111111111111111111111";
     const F2: &str = "2222222222222222222222222222222222222222";
 
+    /// The cheap pre-check callers use to skip a subtree walk.
+    #[tokio::test]
+    async fn test_has_any_lock() {
+        let db = setup_lock_test_db().await;
+        let repos = test_repos(&db);
+        assert!(!has_any_lock(&repos, "test-repo").await.unwrap());
+        insert_lock(&db, "file.txt", 2).await;
+        assert!(has_any_lock(&repos, "test-repo").await.unwrap());
+    }
+
     /// No lock rows means no diff and no error, even for a populated tree.
     #[tokio::test]
     async fn test_check_locks_skip_when_no_locks() {
@@ -448,6 +465,23 @@ mod tests {
 
         let result = check_commit_file_locks(&repos, "test-repo", Some("base"), "new", 1).await;
         assert!(result.is_ok());
+    }
+
+    /// A commit that empties the tree deletes every path, so it must honour the
+    /// locks too instead of short-circuiting on the sentinel root.
+    #[tokio::test]
+    async fn test_empty_root_does_not_bypass_a_foreign_lock() {
+        let db = setup_lock_test_db().await;
+        insert_dir(&db, "base", &[("locked.txt", F1)]).await;
+        insert_lock(&db, "locked.txt", 2).await;
+        let repos = test_repos(&db);
+
+        let result =
+            check_commit_file_locks(&repos, "test-repo", Some("base"), EMPTY_SHA1, 1).await;
+        assert!(
+            matches!(result, Err(AppError::Locked(_))),
+            "emptying the tree must not bypass a foreign lock: {result:?}"
+        );
     }
 
     /// Editing a file another user holds is still rejected, including the
