@@ -6,10 +6,12 @@
 //! (`sha1(logical bytes)`, or `sha1(CBC ciphertext)` for client-encrypted repos).
 //!
 //! Modes: `Off` (plaintext), `On` (encrypt writes, decrypt reads), `Lazy` (writes
-//! encrypted, header-less reads fall back to plaintext during migration).
-//! Ciphertext is either the versioned `NFE1 || key_id` header plus tag or a
-//! header-less legacy tag. `decrypt` accepts both, and reported sizes must derive
-//! from the *stored* format or blocks under-report by six bytes.
+//! encrypted, reads accept pre-migration blocks during the window). Ciphertext is
+//! either the versioned `NFE1 || key_id` header plus tag or a header-less legacy
+//! tag, and a header-less block can also still be pre-encryption plaintext.
+//! `decrypt` accepts both ciphertext formats, the tag probe tells legacy ciphertext
+//! from plaintext, and reported sizes must derive from the *stored* format or
+//! blocks under-report by six bytes.
 //!
 //! Upgrade compatibility: the header-less and plaintext forms are data written by
 //! older releases; see `docs/dev/upgrade-compatibility.md`.
@@ -30,7 +32,8 @@ pub enum BlockEncryptionMode {
     Off,
     /// Every newly written block is encrypted; every read is decrypted.
     On,
-    /// New writes encrypted; reads accept both encrypted and legacy plaintext.
+    /// New writes encrypted; reads accept versioned ciphertext, header-less legacy
+    /// ciphertext and pre-encryption plaintext.
     Lazy,
 }
 
@@ -135,7 +138,17 @@ impl EncryptingBlockStore {
             // corrupt, and returning its bytes would defeat the integrity guarantee.
             BlockEncryptionMode::Lazy => {
                 if !BlockCipher::looks_encrypted(&raw) {
-                    return Ok(raw);
+                    // Header-less: legacy ciphertext or pre-encryption plaintext.
+                    // The tag probe over the whole body is the only discriminator;
+                    // verbatim would hand a 0.1.13/0.1.14 block back as ciphertext.
+                    return match cipher.decrypt(&raw) {
+                        Ok(plaintext) => Ok(plaintext),
+                        Err(_) if sha1_hex(&raw) == id => Ok(raw),
+                        Err(_) => Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "block at-rest decryption failed",
+                        )),
+                    };
                 }
                 match cipher.decrypt(&raw) {
                     Ok(plaintext) => Ok(plaintext),
@@ -271,30 +284,47 @@ impl BlockStorageBackend for EncryptingBlockStore {
                 i64::try_from(logical)
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "block size overflow"))
             }
-            // In the migration window a block may still be plaintext; decide by the `NFE1`
-            // header. A header-less block is handed back verbatim, so its logical size is the
-            // stored size — the two must agree.
+            // In the migration window a block may be versioned ciphertext, header-less
+            // legacy ciphertext, or plaintext. A versioned block is sized from its
+            // header alone; a header-less one needs the tag probe, because legacy
+            // ciphertext is `TAG_LEN` bytes longer than the plaintext it wraps and
+            // plaintext has no overhead at all.
             BlockEncryptionMode::Lazy => {
-                // Only the header is needed: a versioned block is ciphertext by
-                // construction, and `/block-sizes` asks for this on every block of a
-                // listing. Reading and decrypting the whole block for its length was
-                // the most expensive metadata query in the migration window.
                 let prefix = self
                     .inner
                     .read_block_prefix(repo_id, block_id, HEADER_LEN)
                     .await?;
-                if !BlockCipher::looks_encrypted(&prefix) {
-                    return Ok(stored);
+                if BlockCipher::looks_encrypted(&prefix) {
+                    let stored_len = usize::try_from(stored).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "negative stored block size")
+                    })?;
+                    let logical =
+                        BlockCipher::plaintext_len(&prefix, stored_len).map_err(|_| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "encrypted block shorter than its header and authentication tag",
+                            )
+                        })?;
+                    return i64::try_from(logical).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidData, "block size overflow")
+                    });
                 }
-                let stored_len = usize::try_from(stored).map_err(|_| {
-                    io::Error::new(io::ErrorKind::InvalidData, "negative stored block size")
-                })?;
-                let logical = BlockCipher::plaintext_len(&prefix, stored_len).map_err(|_| {
-                    io::Error::new(
+                // Header-less: the whole body is needed for the tag probe. The
+                // conversion pass rewrites both legacy formats to versioned
+                // ciphertext, so this cost disappears once the window closes.
+                let raw = self.inner.read_block(repo_id, block_id).await?;
+                let cipher = self.cipher.clone();
+                let id = block_id.to_string();
+                let logical = tokio::task::spawn_blocking(move || match cipher.decrypt(&raw) {
+                    Ok(plaintext) => Ok(plaintext.len()),
+                    Err(_) if sha1_hex(&raw) == id => Ok(raw.len()),
+                    Err(_) => Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "encrypted block shorter than its header and authentication tag",
-                    )
-                })?;
+                        "block at-rest decryption failed",
+                    )),
+                })
+                .await
+                .map_err(|e| io::Error::other(e.to_string()))??;
                 i64::try_from(logical)
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "block size overflow"))
             }
@@ -581,6 +611,54 @@ mod tests {
         assert_eq!(
             store.block_size(REPO, &fresh_id).await.unwrap(),
             fresh.len() as i64
+        );
+        drop(dir);
+    }
+
+    /// 0.1.13/0.1.14 wrote header-less ciphertext. During the migration window a
+    /// header-less block is not necessarily plaintext: returning it verbatim served
+    /// ciphertext as file content and sized it as if it carried no tag.
+    #[tokio::test]
+    async fn lazy_mode_reads_and_sizes_headerless_legacy_ciphertext() {
+        let (dir, enc_store, raw) = temp_store(BlockEncryptionMode::On);
+        let data = pseudo_block(7, 4096);
+        let id = enc_store.write_block(REPO, &data).await.unwrap();
+        strip_versioned_header(&raw, &id).await;
+
+        let lazy = EncryptingBlockStore::new(
+            raw.clone(),
+            BlockCipher::from_master_key(&MASTER),
+            BlockEncryptionMode::Lazy,
+        );
+        assert_eq!(lazy.read_block(REPO, &id).await.unwrap(), data);
+        assert_eq!(lazy.block_size(REPO, &id).await.unwrap(), data.len() as i64);
+        drop(dir);
+    }
+
+    /// A header-less block that neither decrypts nor hashes to its own id is
+    /// corrupt; it must be neither served as plaintext nor sized as if it were.
+    #[tokio::test]
+    async fn lazy_mode_rejects_corrupt_headerless_ciphertext() {
+        let (dir, enc_store, raw) = temp_store(BlockEncryptionMode::On);
+        let data = pseudo_block(8, 4096);
+        let id = enc_store.write_block(REPO, &data).await.unwrap();
+        strip_versioned_header(&raw, &id).await;
+        let mut corrupted = raw.read_block(REPO, &id).await.unwrap();
+        corrupted[0] ^= 0xFF;
+        raw.write_block_with_id_force(REPO, &id, &corrupted)
+            .await
+            .unwrap();
+        raw.invalidate_exists_cache();
+
+        let lazy = EncryptingBlockStore::new(
+            raw.clone(),
+            BlockCipher::from_master_key(&MASTER),
+            BlockEncryptionMode::Lazy,
+        );
+        assert!(lazy.read_block(REPO, &id).await.is_err());
+        assert!(
+            lazy.block_size(REPO, &id).await.is_err(),
+            "a corrupt header-less block must not be sized as plaintext"
         );
         drop(dir);
     }
