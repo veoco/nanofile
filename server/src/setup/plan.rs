@@ -213,7 +213,10 @@ impl SetupForm {
         } else {
             infra::config::state_path_base().join(data_dir)
         };
-        infra::common::util::ensure_private_dir(&data_dir)
+        // Only a directory this setup creates is tightened to 0700: the operator
+        // may point at an existing data directory (and can mistype "data" as a
+        // shared path), which must keep its own mode.
+        infra::common::util::ensure_private_dir_only_if_created(&data_dir)
             .map_err(|_| SetupError::on("data_dir", "setup.err_data_dir"))?;
 
         let encryption = match self.encryption.trim().to_ascii_lowercase().as_str() {

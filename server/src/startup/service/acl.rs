@@ -38,7 +38,18 @@ pub(crate) fn revoke(sid: &str, path: &Path) -> anyhow::Result<()> {
 }
 
 fn icacls(path: &Path, args: &[&str]) -> anyhow::Result<()> {
-    let output = Command::new("icacls")
+    // Absolute path: this helper runs elevated, and CreateProcess searches the
+    // current directory before System32 when the program name has no path. A
+    // user-writable cwd would otherwise get to run its own `icacls.exe`.
+    let program = std::env::var_os("SystemRoot")
+        .map(|root| {
+            std::path::PathBuf::from(root)
+                .join("System32")
+                .join("icacls.exe")
+        })
+        .filter(|candidate| candidate.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("icacls"));
+    let output = Command::new(program)
         .arg(path)
         .args(args)
         .output()

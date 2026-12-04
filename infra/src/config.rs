@@ -1775,6 +1775,20 @@ fn load_dotenv() {
         use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = std::fs::metadata(&path) {
             let mode = meta.permissions().mode() & 0o777;
+            // Writable by another user: refuse it. dotenvy walks parent
+            // directories, so in a shared run directory this file can inject the
+            // master secret or the database URL into a privileged start; a
+            // warning cannot undo the variables that were already applied.
+            if mode & 0o022 != 0 {
+                eprintln!(
+                    "[nanofile] refusing to load {}: it is group/world writable (mode {mode:o}) \
+                     and could supply the master secret_key or the database URL. Run \
+                     `chmod 600 {}` or set NANOFILE_DOTENV=0.",
+                    path.display(),
+                    path.display()
+                );
+                return;
+            }
             if mode & 0o077 != 0 {
                 eprintln!(
                     "[nanofile] WARN: {} is readable by other local users (mode {mode:o}); a \
