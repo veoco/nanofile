@@ -84,8 +84,12 @@ every native artifact and of the published image (`extract-worker --probe`).
 
 ## `release.yml`
 
-Runs on a `v*.*.*` tag, or manually with a version. It builds every platform and
-architecture, runs the same sandbox probe against the natively built artifacts,
+Runs on a `v*.*.*` tag, or manually with a version. Its first job (`gate`) looks
+up the tagged commit's latest `ci.yml` run and fails unless it concluded
+`success`, so pushing a tag early — or after a red build — cannot publish
+unvalidated binaries. Tag a commit only once its CI run is green. The workflow then
+builds every platform and architecture, runs the same sandbox probe against the
+natively built artifacts,
 builds the multi-architecture container image and publishes:
 
 - versioned images (`v<version>`, `v<major>.<minor>`, `latest` on the default

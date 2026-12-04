@@ -33,8 +33,36 @@ env:
     }}
 
 jobs:
+  # ── Refuse to release a commit that CI has not blessed ─────────────
+  # A tag can be pushed at any time, including before the branch's CI run has
+  # finished (or after it failed). The binaries are published by this workflow
+  # and never re-validated, so the release checks the commit's CI conclusion
+  # first instead of trusting the tagger.
+  gate:
+    name: CI is green for this commit
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a successful CI run for the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion != null)] | sort_by(.run_started_at) | reverse')
+          conclusion=$(printf '%s' "$runs" | jq -r '.[0].conclusion // "none"')
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::CI for $SHA is not green (latest conclusion: $conclusion); push the tag after the CI run succeeds."
+            exit 1
+          fi
+          echo "CI is green for $SHA."
+
   # ── Build on every platform ────────────────────────────────────────
   build:
+    needs: gate
     name: ${{ matrix.asset_suffix }}
     strategy:
       fail-fast: false
