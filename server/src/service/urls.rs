@@ -27,6 +27,20 @@ const PATH_SEGMENT_SAFE: &percent_encoding::AsciiSet = &percent_encoding::NON_AL
     .remove(b'.')
     .remove(b'~');
 
+/// Percent-encode a repository path for use inside a URL, keeping the `/`
+/// separators (and dropping the leading one). Each segment is encoded as a
+/// segment, so a name containing `#`, `%` or `?` cannot truncate or reinterpret
+/// the URL.
+pub fn encode_repo_path(path: &str) -> String {
+    path.trim_start_matches('/')
+        .split('/')
+        .map(|segment| {
+            percent_encoding::utf8_percent_encode(segment, PATH_SEGMENT_SAFE).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// `{base}/files/{token}/{filename}` — the fileserver's download capability.
 ///
 /// This is the URL seahub mints for `GET /api2/repos/{repo_id}/file/?op=download`
@@ -115,5 +129,13 @@ mod tests {
             "https://h/u/tok/",
             "the /u/d/ seahub shape is deliberately not used"
         );
+    }
+
+    #[test]
+    fn repo_paths_are_encoded_segment_by_segment() {
+        assert_eq!(encode_repo_path("/dir/report#1.txt"), "dir/report%231.txt");
+        assert_eq!(encode_repo_path("/a b/c%20d"), "a%20b/c%2520d");
+        assert_eq!(encode_repo_path(""), "");
+        assert_eq!(encode_repo_path("/"), "");
     }
 }

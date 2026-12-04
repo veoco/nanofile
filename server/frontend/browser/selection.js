@@ -5,6 +5,7 @@
 import { __t } from "../core/i18n.js";
 import { createSelectionState, reduceSelection } from "./selection-state.js";
 import { openRightPanel, resetRightPanel, openMultiSelectPanel, openQuickPreview } from "./right-panel.js";
+import { encodeFilePath } from "../core/utils.js";
 
 var selState = createSelectionState();
 var suppressClick = false;   // Suppress synthetic click after long-press
@@ -239,7 +240,7 @@ function updateSelectionPanel() {
     var selRow = document.querySelector(".js-entry-row.selected");
     if (selRow) {
       var dlUrl = selRow.dataset.type !== "dir"
-        ? "/repos/" + selRow.dataset.repoId + "/files/" + selRow.dataset.path + "?dl=1"
+        ? "/repos/" + encodeURIComponent(selRow.dataset.repoId) + "/files/" + encodeFilePath(selRow.dataset.path) + "?dl=1"
         : "";
       openRightPanel({
         name: selRow.dataset.name,

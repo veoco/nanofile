@@ -436,11 +436,12 @@ impl SearchService {
             };
 
             let is_dir = entry.mode & S_IFDIR != 0;
+            let encoded = |path: &str| crate::service::urls::encode_repo_path(path);
             let dir_url = if is_dir {
-                format!("/libraries/{}/files{}", repo_id, fullpath)
+                format!("/libraries/{repo_id}/files/{}", encoded(fullpath))
             } else {
                 let parent = infra::common::util::parent_path_from(fullpath);
-                format!("/libraries/{}/files{}", repo_id, parent)
+                format!("/libraries/{repo_id}/files/{}", encoded(parent))
             };
 
             results.push(Some(FileSearchResult {

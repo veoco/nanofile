@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::fs::core::download::Downloader;
 use crate::i18n::I18n;
+use crate::service::urls::encode_repo_path;
 use base::error::AppError;
 use base::mime::{ext_of, mime_guess};
 use infra::common::DirEntry;
@@ -924,13 +925,6 @@ async fn file_browser_inner(
     }
 }
 
-/// Characters left unencoded in a path segment (same set browsers leave alone).
-const PATH_SAFE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~');
-
 /// Build the unified `/repos/{repo}/files/{path}` content URL, percent-encoding each segment.
 fn content_url(repo_id: &str, path: &str, dl: bool) -> String {
     let encoded = encode_repo_path(path);
@@ -939,15 +933,6 @@ fn content_url(repo_id: &str, path: &str, dl: bool) -> String {
         url.push_str("?dl=1");
     }
     url
-}
-
-/// Percent-encode a repository path for a URL, keeping the `/` separators.
-fn encode_repo_path(path: &str) -> String {
-    path.trim_start_matches('/')
-        .split('/')
-        .map(|seg| percent_encoding::utf8_percent_encode(seg, PATH_SAFE).to_string())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// Serve a file directly from the repo (preview or download).

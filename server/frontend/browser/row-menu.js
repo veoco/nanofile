@@ -2,6 +2,7 @@
 // The dropdown itself (placement, dismissal, keyboard) lives in core/row-menu.
 import { __t } from "../core/i18n.js";
 import { registerRowMenu, addMenuItem, addMenuSeparator } from "../core/row-menu.js";
+import { encodeFilePath } from "../core/utils.js";
 
 // The server puts the two sharing switches on `#nf-content`; a menu item for a
 // closed direction would open a dialog the server did not render. A page without
@@ -47,7 +48,7 @@ function buildMenu(row) {
     // through the zip handler instead of streaming it directly.
     addMenuItem(menu, {
       label: __t("common.download"),
-      href: "/repos/" + encodeURIComponent(row.dataset.repoId) + "/files/" + row.dataset.path + "?dl=1",
+      href: "/repos/" + encodeURIComponent(row.dataset.repoId) + "/files/" + encodeFilePath(row.dataset.path) + "?dl=1",
       attrs: attrs,
     });
     addMenuItem(menu, { label: __t("fb.history"), cls: "js-history-btn", attrs: attrs });

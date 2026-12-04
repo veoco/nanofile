@@ -13,6 +13,15 @@ pub fn display_name(value: &dyn Display, _: &dyn askama::Values) -> askama::Resu
     Ok(base::sanitize::display_name(&value.to_string()))
 }
 
+/// Askama filter — percent-encode a repository path for an `href`, keeping the
+/// `/` separators. Stored names may contain `#` or `%`, which would otherwise
+/// make the link point at a different (or truncated) path.
+#[askama::filter_fn]
+pub fn repo_path(value: &dyn Display, _: &dyn askama::Values) -> askama::Result<String> {
+    let encoded = crate::service::urls::encode_repo_path(&value.to_string());
+    Ok(format!("/{encoded}"))
+}
+
 #[cfg(test)]
 mod tests {
     /// The template filter neutralises bidi controls but keeps ordinary names.

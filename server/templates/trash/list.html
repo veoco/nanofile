@@ -138,13 +138,13 @@
     <span class="m">{{ t.trf("common.page_of", [("page", &current_page.to_string()), ("total", &total_pages.to_string())]) }}</span>
     <div class="flex gap-2">
         {% if current_page > 1 %}
-        <a href="/trash/?page={{ current_page - 1 }}&amp;per_page={{ per_page }}{% if !query.is_empty() %}&amp;q={{ query }}{% endif %}"
+        <a href="/trash/?page={{ current_page - 1 }}&amp;per_page={{ per_page }}{% if !query.is_empty() %}&amp;q={{ query|urlencode }}{% endif %}"
            class="btn btn-line btn-sm">
             {{ t.tr("common.previous") }}
         </a>
         {% endif %}
         {% if current_page < total_pages %}
-        <a href="/trash/?page={{ current_page + 1 }}&amp;per_page={{ per_page }}{% if !query.is_empty() %}&amp;q={{ query }}{% endif %}"
+        <a href="/trash/?page={{ current_page + 1 }}&amp;per_page={{ per_page }}{% if !query.is_empty() %}&amp;q={{ query|urlencode }}{% endif %}"
            class="btn btn-line btn-sm">
             {{ t.tr("common.next") }}
         </a>
