@@ -164,3 +164,14 @@ reload. Requirements, the `tray` feature and cross-compilation are in
 - [CI and releases](/dev/ci-releases) — the workflows.
 - [Upgrade compatibility](/dev/upgrade-compatibility) — data written by older
   releases that this server still reads.
+
+## Deployment assumption: one server process per state directory
+
+The server is written for a single process owning its database and data
+directory. Background work is coordinated in-process and through the durable job
+journal in that database, which assumes it is the only executor: two processes
+started against the same SQLite file and block store would both recover and run
+the same jobs, race the settings cache and duplicate the scheduled ticks. Run one
+`nanofile` process per database/data directory (scale by giving each deployment
+its own), and let the restart endpoint replace that process rather than starting
+a second one.
