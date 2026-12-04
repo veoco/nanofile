@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, TransactionTrait};
 
 use base::common::{EMPTY_SHA1, FsDirData, SEAF_METADATA_TYPE_DIR};
 use base::error::AppError;
@@ -368,8 +368,11 @@ async fn append_normalizing_commit(
         ctime,
     );
 
-    commit::Entity::insert(commit_model).exec(db).await?;
-
+    // Insert the commit and swap HEAD in one transaction: the repair is offline,
+    // but a HEAD that moves under it must roll the commit row back rather than
+    // leave an unreferenced commit in the library's history.
+    let txn = db.begin().await?;
+    commit::Entity::insert(commit_model).exec(&txn).await?;
     let updated = repo::Entity::update_many()
         .filter(repo::Column::Id.eq(repo_row.id.as_str()))
         .filter(repo::Column::HeadCommitId.eq(head_commit.commit_id.as_str()))
@@ -377,12 +380,14 @@ async fn append_normalizing_commit(
             head_commit_id: Set(Some(commit_id.clone())),
             ..Default::default()
         })
-        .exec(db)
+        .exec(&txn)
         .await?;
 
     if updated.rows_affected == 1 {
+        txn.commit().await?;
         Ok(Some(commit_id))
     } else {
+        txn.rollback().await?;
         Ok(None)
     }
 }
