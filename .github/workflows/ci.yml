@@ -92,6 +92,13 @@ jobs:
               - 'server/tests/fixtures/**'
               - 'server/models/**'
               - 'tools/models/**'
+              # Packaged locales are compiled into the binary and guarded by tests
+              # and the i18n parity check: a locales-only change must run the suite.
+              - 'server/locales/**'
+              # The browser suite runs against the binary built by the Rust job, so
+              # an e2e-only edit (spec, fixtures, config) has to rebuild it; without
+              # this the e2e job is skipped and the edit is never exercised.
+              - 'e2e/**'
               # The layering guard is a CI gate itself; editing it must run the
               # Rust suite so the change is exercised by every job that shields it.
               - 'tools/check-layering.mjs'
