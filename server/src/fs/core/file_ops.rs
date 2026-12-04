@@ -916,6 +916,68 @@ impl FileOps {
         (commit_id, model)
     }
 
+    /// Build the model of the commit a server-side merge records, without inserting
+    /// it: the caller inserts the commit and swaps HEAD in one transaction, so a
+    /// lost CAS rolls the commit row back instead of leaving it unreferenced.
+    ///
+    /// Field for field upstream's `seaf_commit_new(...)` plus `seaf_repo_to_commit()`:
+    /// attributed to whoever uploaded the commit being merged, parented on the HEAD
+    /// it was merged with and second-parented on the upload. Only identity and the
+    /// two merge flags matter; `get_commit` re-synthesises the encryption block.
+    pub(crate) fn build_merge_commit_model(
+        repo_id: &str,
+        merged_root: &str,
+        uploaded: &commit::Model,
+        head_id: &str,
+        repo_version: i32,
+        ctime: i64,
+        conflict: bool,
+        description: &str,
+    ) -> (String, commit::ActiveModel) {
+        let data = base::common::CommitData {
+            commit_id: String::new(),
+            repo_id: repo_id.to_string(),
+            root_id: merged_root.to_string(),
+            creator_name: uploaded.creator_name.clone(),
+            creator: EMPTY_SHA1.to_string(),
+            description: description.to_string(),
+            ctime,
+            parent_id: Some(head_id.to_string()),
+            second_parent_id: Some(uploaded.commit_id.clone()),
+            repo_name: None,
+            repo_desc: None,
+            repo_category: None,
+            encrypted: None,
+            enc_version: None,
+            magic: None,
+            salt: None,
+            pwd_hash: None,
+            pwd_hash_algo: None,
+            pwd_hash_params: None,
+            key: None,
+            version: repo_version,
+            conflict: if conflict { Some(1) } else { None },
+            new_merge: Some(1),
+        };
+        let commit_id = domain::commit::compute_commit_id(&data);
+        let model = commit::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: sea_orm::Set(repo_id.to_string()),
+            commit_id: sea_orm::Set(commit_id.clone()),
+            root_id: sea_orm::Set(merged_root.to_string()),
+            parent_id: sea_orm::Set(Some(head_id.to_string())),
+            second_parent_id: sea_orm::Set(Some(uploaded.commit_id.clone())),
+            creator_name: sea_orm::Set(uploaded.creator_name.clone()),
+            creator: sea_orm::Set(EMPTY_SHA1.to_string()),
+            description: sea_orm::Set(description.to_string()),
+            ctime: sea_orm::Set(ctime),
+            version: sea_orm::Set(repo_version as i8),
+            new_merge: sea_orm::Set(Some(true)),
+            conflict: sea_orm::Set(if conflict { Some(true) } else { None }),
+        };
+        (commit_id, model)
+    }
+
     async fn create_commit_inner(
         repos: &Repositories,
         repo_id: &str,

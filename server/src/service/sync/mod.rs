@@ -29,6 +29,22 @@ enum FsObjectVerifyMode {
     Log = 2,
 }
 
+/// A server-computed merge, before its commit row is inserted. The commit and
+/// the HEAD swap are committed together, so a lost CAS rolls the insert back
+/// instead of leaving an unreferenced merge commit behind.
+struct MergeResult {
+    commit_id: String,
+    /// `None` when an identical merge commit already exists (two attempts in the
+    /// same second produce the same id); only HEAD needs that swap.
+    pending_commit: Option<infra::entity::commit::ActiveModel>,
+    ctime: i64,
+    merged_root: String,
+    head_root: String,
+    delta: i64,
+    kept_deleted: bool,
+    referenced_blocks: HashSet<String>,
+}
+
 static FS_OBJECT_VERIFY_MODE: AtomicU8 = AtomicU8::new(FsObjectVerifyMode::Strict as u8);
 
 /// Configure FS-object verification from `[sync] verify_fs_objects`.
@@ -684,8 +700,7 @@ impl SyncService {
             .await
     }
 
-    /// Merge an upload whose parent is no longer the repository HEAD, returning
-    /// `(merged_commit_id, merged_root, diff_base_root, size_delta)`.
+    /// Merge an upload whose parent is no longer the repository HEAD.
     ///
     /// The merge branch of upstream's `fast_forward_or_merge()` (`http-server.c`):
     /// a three-way merge of the client's tree with the current HEAD against the
@@ -697,17 +712,7 @@ impl SyncService {
         new_commit: &infra::entity::commit::Model,
         current_head: Option<&str>,
         base_root_id: Option<&str>,
-    ) -> Result<
-        (
-            String,
-            String,
-            Option<String>,
-            i64,
-            bool,
-            std::collections::HashSet<String>,
-        ),
-        AppError,
-    > {
+    ) -> Result<MergeResult, AppError> {
         let head_id =
             current_head.ok_or_else(|| AppError::Internal("merge without HEAD".into()))?;
         let head_commit = self
@@ -748,100 +753,40 @@ impl SyncService {
             return Err(AppError::BlockMissing);
         }
 
-        let commit_id = self
-            .create_merge_commit(
+        let ctime = chrono::Utc::now().timestamp();
+        let (commit_id, pending_commit) = {
+            let (commit_id, model) = crate::fs::core::file_ops::FileOps::build_merge_commit_model(
                 repo_id,
-                repo_model,
+                &outcome.merged_root,
                 new_commit,
                 head_id,
-                &outcome.merged_root,
+                repo_model.repo_version,
+                ctime,
                 outcome.conflict,
-            )
-            .await?;
-
-        Ok((
-            commit_id,
-            outcome.merged_root,
-            Some(head_commit.root_id),
-            delta,
-            outcome.kept_deleted,
-            referenced_blocks,
-        ))
-    }
-
-    /// Insert the commit that records a server-side merge.
-    ///
-    /// Field for field upstream's `seaf_commit_new(...)` plus `seaf_repo_to_commit()`:
-    /// attributed to whoever uploaded the commit being merged, parented on the HEAD
-    /// it was merged with and second-parented on the upload. Only identity and the
-    /// two merge flags matter; `get_commit` re-synthesises the encryption block.
-    async fn create_merge_commit(
-        &self,
-        repo_id: &str,
-        repo_model: &infra::entity::repo::Model,
-        new_commit: &infra::entity::commit::Model,
-        head_id: &str,
-        merged_root: &str,
-        conflict: bool,
-    ) -> Result<String, AppError> {
-        use crate::repository::commit::CreateCommitParams;
-
-        let ctime = chrono::Utc::now().timestamp();
-        let data = base::common::CommitData {
-            commit_id: String::new(),
-            repo_id: repo_id.to_string(),
-            root_id: merged_root.to_string(),
-            creator_name: new_commit.creator_name.clone(),
-            creator: EMPTY_SHA1.to_string(),
-            description: AUTO_MERGE_DESCRIPTION.to_string(),
-            ctime,
-            parent_id: Some(head_id.to_string()),
-            second_parent_id: Some(new_commit.commit_id.clone()),
-            repo_name: None,
-            repo_desc: None,
-            repo_category: None,
-            encrypted: None,
-            enc_version: None,
-            magic: None,
-            salt: None,
-            pwd_hash: None,
-            pwd_hash_algo: None,
-            pwd_hash_params: None,
-            key: None,
-            version: repo_model.repo_version,
-            conflict: if conflict { Some(1) } else { None },
-            new_merge: Some(1),
-        };
-        let commit_id = crate::domain::commit::compute_commit_id(&data);
-
-        // Identical merges can be computed within the same second (a client retrying
-        // a PUT that already succeeded), yielding the same commit id; the row is then
-        // already there and must not be re-inserted.
-        let existing = self
-            .repos
-            .commit
-            .find_by_repo_and_commit_id(repo_id, &commit_id)
-            .await?;
-        if existing.is_none() {
-            self.repos
+                AUTO_MERGE_DESCRIPTION,
+            );
+            // Identical merges can be computed within the same second (a client
+            // retrying a PUT that already succeeded), yielding the same commit id;
+            // the row is then already there and must not be re-inserted.
+            let exists = self
+                .repos
                 .commit
-                .insert_commit(CreateCommitParams {
-                    repo_id: repo_id.to_string(),
-                    commit_id: commit_id.clone(),
-                    root_id: merged_root.to_string(),
-                    parent_id: Some(head_id.to_string()),
-                    second_parent_id: Some(new_commit.commit_id.clone()),
-                    creator_name: new_commit.creator_name.clone(),
-                    creator: EMPTY_SHA1.to_string(),
-                    description: AUTO_MERGE_DESCRIPTION.to_string(),
-                    ctime,
-                    version: repo_model.repo_version as i8,
-                    new_merge: Some(true),
-                    conflict: if conflict { Some(true) } else { None },
-                })
-                .await?;
-        }
-        Ok(commit_id)
+                .find_by_repo_and_commit_id(repo_id, &commit_id)
+                .await?
+                .is_some();
+            (commit_id, (!exists).then_some(model))
+        };
+
+        Ok(MergeResult {
+            commit_id,
+            pending_commit,
+            ctime,
+            merged_root: outcome.merged_root,
+            head_root: head_commit.root_id,
+            delta,
+            kept_deleted: outcome.kept_deleted,
+            referenced_blocks,
+        })
     }
 
     /// Check file blocks exist for a commit and compute its size delta.
@@ -1599,6 +1544,7 @@ impl SyncService {
             // not the device, produced the tree (see `merge_branch`).
             let is_merge = current_head.is_some() && !parent_matches_head;
 
+            let mut pending_commit = None;
             let (
                 target_head,
                 target_root,
@@ -1606,6 +1552,7 @@ impl SyncService {
                 delta,
                 merge_kept_deleted,
                 attempt_blocks,
+                target_updated_at,
             ) = if !is_merge {
                 (
                     new_head.to_string(),
@@ -1614,30 +1561,32 @@ impl SyncService {
                     size_delta,
                     false,
                     referenced_blocks.clone(),
+                    new_commit.ctime,
                 )
             } else {
-                self.merge_branch(
-                    repo_id,
-                    &repo_model,
-                    &new_commit,
-                    current_head.as_deref(),
-                    base_root_id.as_deref(),
+                let merge = self
+                    .merge_branch(
+                        repo_id,
+                        &repo_model,
+                        &new_commit,
+                        current_head.as_deref(),
+                        base_root_id.as_deref(),
+                    )
+                    .await?;
+                pending_commit = merge.pending_commit;
+                (
+                    merge.commit_id,
+                    merge.merged_root,
+                    Some(merge.head_root),
+                    merge.delta,
+                    merge.kept_deleted,
+                    merge.referenced_blocks,
+                    merge.ctime,
                 )
-                .await?
             };
 
             // The library's modification time is the new head commit's `ctime`, matching
             // upstream's `on_branch_updated()` → `seaf_repo_manager_update_repo_info()`.
-            // A fast-forward reuses the uploaded commit; a merge reads the commit the
-            // server just created, whose ctime is its own creation time.
-            let target_updated_at = if is_merge {
-                self.find_commit(repo_id, &target_head)
-                    .await?
-                    .ok_or_else(|| AppError::Internal("merged commit not found".into()))?
-                    .ctime
-            } else {
-                new_commit.ctime
-            };
 
             if delta > 0 {
                 self.repos
@@ -1645,18 +1594,37 @@ impl SyncService {
                     .await?;
             }
 
-            if !self
-                .repos
-                .repo
-                .advance_head_and_size(
-                    repo_id,
-                    current_head.as_deref(),
-                    &target_head,
-                    target_updated_at,
-                    delta,
-                )
-                .await?
-            {
+            // A server-computed merge commit does not exist yet: insert it and move
+            // HEAD in one transaction, so a lost CAS rolls the insert back instead
+            // of leaving an unreferenced row (the fast-forward commit already exists,
+            // it only needs the HEAD swap).
+            let advanced = match pending_commit {
+                Some(commit) => {
+                    self.repos
+                        .head_commit
+                        .insert_and_advance(
+                            commit,
+                            repo_id,
+                            current_head.as_deref(),
+                            target_updated_at,
+                            delta,
+                        )
+                        .await?
+                }
+                None => {
+                    self.repos
+                        .repo
+                        .advance_head_and_size(
+                            repo_id,
+                            current_head.as_deref(),
+                            &target_head,
+                            target_updated_at,
+                            delta,
+                        )
+                        .await?
+                }
+            };
+            if !advanced {
                 // Another writer advanced HEAD between the read above and the swap
                 // (a merge can lose a second race too): re-read and, for a merge,
                 // re-merge — upstream's `goto retry`. Its only 409 is a GC conflict.
