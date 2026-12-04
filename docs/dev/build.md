@@ -22,8 +22,10 @@ not require a build: see [Installing and first run](/guide/start/getting-started
 `server/build.rs` does three things before every build:
 
 1. **Tailwind CSS** (optional) — compiles `static/css/input.css` into
-   `static/css/app.css`. When no Tailwind is found it writes a placeholder
-   stylesheet: the build still succeeds, but the UI is unstyled.
+   `static/css/app.css`. When no Tailwind is found at all it writes a placeholder
+   stylesheet: the build still succeeds, but the UI is unstyled. A Tailwind binary
+   that is found but fails **fails the build** — a broken toolchain must not ship
+   an unstyled UI silently.
 2. **esbuild** (required) — bundles the entry points under `frontend/entries/`
    into `static/js/*.bundle.js`. When no esbuild is found the build **fails**,
    because the scripts inlined in the templates depend on those artifacts.

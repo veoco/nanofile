@@ -19,8 +19,10 @@ is no hot reload.
 - Entry points are `server/frontend/entries/*.js`.
 - `server/build.rs` bundles each entry with esbuild into
   `server/static/js/*.bundle.js` and embeds the result in the binary.
-- esbuild is required. Tailwind is optional; without it the build falls back to a
-  placeholder stylesheet and the UI is unstyled.
+- esbuild is required. Tailwind is optional only in the sense that a machine with
+  no Tailwind binary at all falls back to a placeholder stylesheet and an unstyled
+  UI; a Tailwind binary that is found but fails fails the build, so a broken
+  toolchain cannot silently ship an unstyled deployment.
 
 The bundle is compiled into the binary, so editing a frontend file does nothing
 until `cargo build` runs.

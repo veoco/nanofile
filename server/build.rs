@@ -1,6 +1,6 @@
 //! Nanofile build script: three generation steps.
-//!   1. Tailwind CSS: `static/css/input.css` -> `static/css/app.css` (optional; a placeholder
-//!      is written when Tailwind is unavailable).
+//!   1. Tailwind CSS: `static/css/input.css` -> `static/css/app.css` (optional only when no
+//!      Tailwind binary exists at all; a binary that runs and fails fails the build).
 //!   2. esbuild JS: `frontend/entries/*.js` -> `static/js/*.bundle.js` (required, so inline
 //!      template scripts keep working).
 //!   3. Tray icons (`tray` feature): rasterized from `static/img/favicon.svg`; on Windows the
@@ -22,6 +22,12 @@ fn main() {
     println!("cargo:rerun-if-changed=frontend/");
     println!("cargo:rerun-if-changed=src/");
     println!("cargo:rerun-if-changed=static/img/favicon.svg");
+    // Tailwind availability itself is an input: when the tool is installed after a
+    // build fell back to the placeholder, the next build must regenerate the CSS.
+    println!("cargo:rerun-if-changed=node_modules/.bin/tailwindcss");
+    println!("cargo:rerun-if-changed=../node_modules/.bin/tailwindcss");
+    println!("cargo:rerun-if-changed=package-lock.json");
+    println!("cargo:rerun-if-changed=../package-lock.json");
 
     build_css();
     build_js();
@@ -35,19 +41,19 @@ fn build_css() {
 
     let args: [&str; 0] = [];
 
-    if let Some(bin) = which_binary("tailwindcss")
-        && run_tailwind(&bin, &args, &input_path, &output_path)
-    {
+    if let Some(bin) = which_binary("tailwindcss") {
+        run_tailwind(&bin, &args, &input_path, &output_path);
         return;
     }
-    if let Some((npx_bin, npx_args)) = which_node_bin("tailwindcss")
-        && run_tailwind(npx_bin, &npx_args, &input_path, &output_path)
-    {
+    if let Some((npx_bin, npx_args)) = which_node_bin("tailwindcss") {
+        run_tailwind(npx_bin, &npx_args, &input_path, &output_path);
         return;
     }
 
-    // No Tailwind available: fall back to a placeholder so the build still succeeds with an
-    // unstyled UI (the "optional Tailwind" setup documented in docs/dev/frontend.md).
+    // No Tailwind available at all: fall back to a placeholder so a machine without
+    // the tool can still build an unstyled UI (the "optional Tailwind" setup in
+    // docs/dev/frontend.md). A binary that *is* found but fails is a build failure
+    // below, not a silent unstyled build.
     eprintln!("warning: Tailwind CSS unavailable; UI will be unstyled.");
     let _ = std::fs::write(
         &output_path,
@@ -55,7 +61,7 @@ fn build_css() {
     );
 }
 
-fn run_tailwind(cmd: &str, extra_args: &[&str], input: &Path, output: &Path) -> bool {
+fn run_tailwind(cmd: &str, extra_args: &[&str], input: &Path, output: &Path) {
     let input_s = input.to_string_lossy().to_string();
     let output_s = output.to_string_lossy().to_string();
     let mut args: Vec<&str> = extra_args.to_vec();
@@ -66,18 +72,20 @@ fn run_tailwind(cmd: &str, extra_args: &[&str], input: &Path, output: &Path) -> 
     args.push("--minify");
 
     match Command::new(cmd).args(&args).status() {
-        Ok(s) if s.success() => {
+        Ok(status) if status.success() => {
             println!("cargo:info=✓ Tailwind CSS generated ({})", output.display());
-            true
         }
-        Ok(s) => {
-            println!("cargo:warning=⚠ Tailwind CSS failed (exit: {}).", s);
-            false
-        }
-        Err(e) => {
-            println!("cargo:warning=⚠ Failed to execute Tailwind: {}.", e);
-            false
-        }
+        // Found but broken: a build with a stale placeholder (or a stale app.css)
+        // after a failed run is exactly the silent unstyled deployment this script
+        // is supposed to prevent. Fail loudly; a missing tool is handled above.
+        Ok(status) => panic!(
+            "Tailwind CSS ({cmd}) failed with {status}. Fix the tool, or remove it from \
+             PATH/node_modules so the documented unstyled fallback applies."
+        ),
+        Err(error) => panic!(
+            "Tailwind CSS ({cmd}) could not be executed: {error}. Fix the tool, or remove it \
+             from PATH/node_modules so the documented unstyled fallback applies."
+        ),
     }
 }
 
