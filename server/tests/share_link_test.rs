@@ -1527,3 +1527,65 @@ async fn test_share_link_password_change_invalidates_unlock_cookie() {
     assert_eq!(ok.status(), 200, "the new password must unlock the link");
     assert_eq!(&ok.bytes().await.unwrap()[..], b"secret data");
 }
+
+/// A share link names an entry that exists: a missing path must be refused at
+/// creation instead of minting a link that answers 404 for its whole life.
+#[tokio::test]
+async fn test_share_link_creation_rejects_a_missing_target() {
+    let f = TestFixture::new().await;
+    // A library needs a commit before paths can resolve at all.
+    let up = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "present.txt", b"content")
+        .await;
+    assert!(up.status().is_success(), "upload failed");
+    let resp = f
+        .client
+        .post_json(
+            "/api/v2.1/share-links/",
+            Some(&f.api_token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/does-not-exist",
+            }),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        404,
+        "a link to a missing path must be refused: {}",
+        resp.text().await.unwrap_or_default()
+    );
+}
+
+/// A directory path with the trailing slash a client naturally sends must still
+/// become a directory share link, not a file link that 404s.
+#[tokio::test]
+async fn test_share_link_creation_accepts_a_trailing_slash_directory() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .create_dir(&f.api_token, &f.repo_id, "/shared-dir")
+        .await;
+    assert_eq!(resp.status(), 201, "mkdir failed");
+
+    let resp = f
+        .client
+        .post_json(
+            "/api/v2.1/share-links/",
+            Some(&f.api_token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/shared-dir/",
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "create share link failed");
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["s_type"].as_str(), Some("d"));
+    assert_eq!(body["path"].as_str(), Some("/shared-dir"));
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let page = f.client.get(&format!("/d/{token}/"), None).await;
+    assert_eq!(page.status(), 200, "the directory page must render");
+}

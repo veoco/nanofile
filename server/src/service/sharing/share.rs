@@ -15,7 +15,9 @@ pub async fn resolve_entry_type_raw(
     repo_id: &str,
     path: &str,
 ) -> Result<String, AppError> {
-    if path == "/" || path.is_empty() {
+    let path = base::sanitize::safe_normalize_path(path)
+        .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
+    if path == "/" {
         return Ok("d".to_string());
     }
 
@@ -24,7 +26,7 @@ pub async fn resolve_entry_type_raw(
         return Err(AppError::BadRequest("repo has no commits".into()));
     }
 
-    let (parent_path, entry_name) = path.rsplit_once('/').unwrap_or(("/", path));
+    let (parent_path, entry_name) = path.rsplit_once('/').unwrap_or(("/", &path));
 
     let parent_fs_id = if parent_path.is_empty() {
         head.root_id.clone()
@@ -38,14 +40,16 @@ pub async fn resolve_entry_type_raw(
         .await
         .map_err(|_| AppError::NotFound("path not found".into()))?;
 
-    let is_dir = dir_data
+    // The target must exist: defaulting to "f" minted a link that answered 404
+    // for the rest of its life, and a trailing slash (a missing name) turned a
+    // directory into a file link.
+    let entry = dir_data
         .dirents
         .iter()
         .find(|d| d.name == entry_name)
-        .map(|d| crate::fs::core::tree::is_dir_mode(d.mode))
-        .unwrap_or(false);
+        .ok_or_else(|| AppError::NotFound("path not found".into()))?;
 
-    Ok(if is_dir {
+    Ok(if crate::fs::core::tree::is_dir_mode(entry.mode) {
         "d".to_string()
     } else {
         "f".to_string()
@@ -218,7 +222,12 @@ pub(crate) async fn create_share_link_impl(
     )
     .await?;
 
-    let s_type = resolve_entry_type_raw(repos, repo_id, path).await?;
+    // One canonical spelling from here on: the type resolver, the stored row and
+    // the returned info must agree on the path, and a trailing slash must not make
+    // a directory look like a file.
+    let path = base::sanitize::safe_normalize_path(path)
+        .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
+    let s_type = resolve_entry_type_raw(repos, repo_id, &path).await?;
 
     let token = generate_share_link_token();
     let now = chrono::Utc::now().timestamp();
@@ -235,7 +244,7 @@ pub(crate) async fn create_share_link_impl(
         .create_share_link(crate::repository::share_link::CreateShareLinkParams {
             repo_id: repo_id.to_string(),
             creator_id,
-            path: path.to_string(),
+            path: path.clone(),
             token: token.clone(),
             password: password_hash,
             expires_at,
@@ -251,7 +260,7 @@ pub(crate) async fn create_share_link_impl(
         token: token.clone(),
         link,
         repo_id: repo_id.to_string(),
-        path: path.to_string(),
+        path: path.clone(),
         created_at: now,
         has_password: password.is_some(),
         expire_at: expires_at,

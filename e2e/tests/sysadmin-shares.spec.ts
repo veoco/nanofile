@@ -60,7 +60,8 @@ test("admin sees and deletes an upload link from any user", async ({ page }) => 
 // A browser form must get a page back whatever happens: a token that is already
 // gone re-renders the list with the reason, not the API's JSON `error_msg` body.
 test("deleting an already-gone link reports instead of answering with JSON", async ({ page }) => {
-  await createShareLink(state.baseURL, state.adminToken, repoId, "/csrf.txt");
+  // A link can only name an entry that exists; the token goes missing below.
+  await createShareLink(state.baseURL, state.adminToken, repoId, "/alpha.txt");
   await page.goto("/sysadmin/shares/");
   const csrf = await page
     .locator('main form.delete-form input[name="csrf_token"]')
