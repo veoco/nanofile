@@ -120,3 +120,35 @@ async fn an_upload_route_still_takes_a_large_body() {
         );
     }
 }
+
+/// A page-group POST must not buffer more than the small-body cap: the page
+/// routes have no upload endpoint, only the share/upload unlock forms, so the
+/// upload limit that the API and transfer groups raise must not reach them.
+/// `/f/...` answers a 413 from the extractor before the handler resolves the
+/// token, so the refusal does not depend on a valid link.
+#[tokio::test]
+async fn a_share_page_post_refuses_more_than_the_small_body_cap() {
+    let f = TestFixture::new().await;
+    let body = vec![b'x'; 2 * 1024 * 1024];
+    let resp = common::client::response_or_early_close(
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{}/f/any-token", f.server.base_url))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await,
+    );
+
+    // The refusal lands once the cap is read, so the close can arrive while the
+    // tail is still going out; `None` is that early close, not a buffered body.
+    if let Some(resp) = resp {
+        assert_eq!(
+            resp.status(),
+            413,
+            "a page form past the small-body cap must be refused before it is buffered"
+        );
+    }
+}

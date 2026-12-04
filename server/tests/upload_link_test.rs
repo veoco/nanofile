@@ -1094,3 +1094,57 @@ async fn test_upload_link_expiry_update_revokes_minted_upload_token() {
         after.status()
     );
 }
+
+/// A minted upload token is handed to people the link owner does not control, so
+/// the non-file form fields must stay small: before they were capped, a single
+/// request could make the server buffer the whole 4 GiB upload limit in memory.
+#[tokio::test]
+async fn test_upload_token_rejects_an_oversized_form_field() {
+    let f = TestFixture::new().await;
+
+    let created = f
+        .client
+        .post_json(
+            "/api/v2.1/upload-links/",
+            Some(&f.api_token),
+            &serde_json::json!({ "repo_id": f.repo_id, "path": "/" }),
+        )
+        .await;
+    assert_eq!(created.status(), 200, "create upload link");
+    let token = created.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let url_resp = f
+        .client
+        .get(
+            &format!("/api/v2.1/upload-links/{token}/upload/"),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(url_resp.status(), 200, "mint an anonymous upload URL");
+    let upload_url = url_resp.json::<serde_json::Value>().await.unwrap()["upload_link"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let form = reqwest::multipart::Form::new().text("parent_dir", "x".repeat(2 * 1024 * 1024));
+    let anonymous = common::client::response_or_early_close(
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{}{}", f.server.base_url, upload_url))
+            .multipart(form)
+            .send()
+            .await,
+    );
+    if let Some(resp) = anonymous {
+        assert_eq!(
+            resp.status(),
+            413,
+            "an oversized metadata field must be refused before it is buffered"
+        );
+    }
+}

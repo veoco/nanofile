@@ -60,8 +60,12 @@ pub fn app_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
                 .layer(cors_layer(&state.config().server)),
         )
         .merge(
+            // The page group has no upload endpoint: its only POSTs carry a password
+            // form, so it keeps the small-body cap even though it shares the route
+            // tree with the upload groups below. A page form buffered up to the
+            // upload limit would be an unauthenticated memory exhaustion path.
             crate::handler::web::web_page_routes()
-                .layer(DefaultBodyLimit::max(upload_body_limit))
+                .layer(DefaultBodyLimit::max(crate::handler::MAX_SMALL_BODY_BYTES))
                 .layer(from_fn_with_state(
                     state.clone(),
                     crate::ui::error_page::anonymous_pages,

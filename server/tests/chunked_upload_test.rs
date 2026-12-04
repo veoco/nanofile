@@ -1296,3 +1296,35 @@ async fn test_chunked_upload_repairs_a_truncated_streamed_block() {
         "a truncated streamed block must not become a committed file"
     );
 }
+
+/// The zip-task payload is metadata only, but the handler reads a raw body, so
+/// the route's `DefaultBodyLimit` does not apply while the fields are buffered.
+/// The per-field cap is what keeps a logged-in account from turning it into an
+/// unbounded allocation.
+#[tokio::test]
+async fn a_zip_task_field_over_the_small_body_cap_is_refused() {
+    let f = TestFixture::new().await;
+    let form = reqwest::multipart::Form::new().text("dirents", "x".repeat(2 * 1024 * 1024));
+    let resp = common::client::response_or_early_close(
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!(
+                "{}/api/v2.1/repos/{}/zip-task/",
+                f.server.base_url, f.repo_id
+            ))
+            .bearer_auth(&f.api_token)
+            .multipart(form)
+            .send()
+            .await,
+    );
+
+    if let Some(resp) = resp {
+        assert_eq!(
+            resp.status(),
+            413,
+            "an oversized zip-task field must be refused before it is buffered"
+        );
+    }
+}

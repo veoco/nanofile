@@ -1271,6 +1271,10 @@ async fn read_parts_inner(
         blocks: Vec::new(),
         has_file: false,
     };
+    // Metadata fields are small; each one is capped, and their sum shares the same
+    // budget so a public token endpoint cannot make the server buffer the request
+    // body in memory through a stream of individually small fields.
+    let mut field_bytes = 0usize;
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -1278,18 +1282,13 @@ async fn read_parts_inner(
     {
         let name = field.name().unwrap_or("").to_string();
         if name != "file" {
-            // The block endpoint used to cap field values at 1 MiB and answer 400
-            // for non-UTF-8; keep that shape, which `field.text()` would not.
-            let value = if matches!(&mode, IntakeMode::Blocks { .. }) {
-                let raw = read_field_limited(&mut field, MAX_SMALL_BODY_BYTES).await?;
-                String::from_utf8(raw)
-                    .map_err(|_| AppError::BadRequest("invalid utf-8 field value".into()))?
-            } else {
-                field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::Internal(format!("multipart field error: {e}")))?
-            };
+            let raw = read_field_limited(&mut field, MAX_SMALL_BODY_BYTES).await?;
+            field_bytes = field_bytes.saturating_add(raw.len());
+            if field_bytes > MAX_SMALL_BODY_BYTES {
+                return Err(AppError::ContentTooLarge);
+            }
+            let value = String::from_utf8(raw)
+                .map_err(|_| AppError::BadRequest("invalid utf-8 field value".into()))?;
             parts.fields.insert(name, value);
             continue;
         }

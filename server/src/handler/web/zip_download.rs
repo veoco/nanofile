@@ -78,16 +78,30 @@ async fn parse_zip_task_request(
         let mut mp = multer::Multipart::new(body.into_data_stream(), boundary);
         let mut parent_dir = "/".to_string();
         let mut dirents: Vec<String> = Vec::new();
-        while let Some(field) = mp
+        // Every field is metadata: cap each one and their total, so a raw body
+        // bypassing the route's `DefaultBodyLimit` cannot be buffered in memory.
+        let mut field_bytes = 0usize;
+        while let Some(mut field) = mp
             .next_field()
             .await
             .map_err(|e| AppError::BadRequest(format!("multipart error: {e}")))?
         {
             let name = field.name().unwrap_or("").to_string();
-            let text = field
-                .text()
-                .await
-                .map_err(|e| AppError::BadRequest(format!("multipart field error: {e}")))?;
+            crate::http::multipart::check_field_length(
+                field.headers(),
+                crate::handler::MAX_SMALL_BODY_BYTES,
+            )?;
+            let raw = crate::http::multipart::read_stream_limited(
+                &mut field,
+                crate::handler::MAX_SMALL_BODY_BYTES,
+            )
+            .await?;
+            field_bytes = field_bytes.saturating_add(raw.len());
+            if field_bytes > crate::handler::MAX_SMALL_BODY_BYTES {
+                return Err(AppError::ContentTooLarge);
+            }
+            let text = String::from_utf8(raw)
+                .map_err(|_| AppError::BadRequest("invalid utf-8 field value".into()))?;
             match name.as_str() {
                 "parent_dir" => parent_dir = text,
                 "dirents" => dirents.push(text),
@@ -116,13 +130,15 @@ pub async fn zip_task_handler(
     headers: axum::http::HeaderMap,
     body: axum::body::Body,
 ) -> Result<JsonResponse<ZipTaskResponse>, AppError> {
-    let mut payload = parse_zip_task_request(&headers, body).await?;
+    // Authorize before reading the body: parsing it first let an unauthorized
+    // caller spend server memory on the request regardless of the answer.
     crate::service::permission::check_repo_read_permission(
         state.repos.member.as_ref(),
         &repo_id,
         auth.user_id,
     )
     .await?;
+    let mut payload = parse_zip_task_request(&headers, body).await?;
 
     // Bound and de-duplicate the requested names before any tree walk: each
     // directory triggers a recursive traversal while holding a global ZIP permit.
