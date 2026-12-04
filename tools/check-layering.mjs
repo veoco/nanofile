@@ -204,6 +204,101 @@ function stripTestModules(code) {
   return text;
 }
 
+// Collect the top-level module names a `use`/path refers to, following brace
+// groups and multi-line paths. Only the first segment after `crate::` (and the
+// members of a group opened directly there) is a top-level module; deeper
+// segments are just names inside it (`crate::service::mail::settings` names
+// `service`, not `mail`/`settings`). A line-by-line regex missed nested braces
+// and multi-line groups, hiding whole dependency directions.
+function crateTargets(code) {
+  const found = [];
+  const keyword = new Set(["self", "super", "crate", "as"]);
+
+  // Parse from a path boundary until the end of this `use`/path expression.
+  // `record` says whether the names at this level are top-level modules.
+  function parsePath(start, record, offset) {
+    let i = start;
+    for (;;) {
+      while (i < code.length && /\s/.test(code[i])) i++;
+      if (i >= code.length) return i;
+      const c = code[i];
+      if (c === ";" || c === ")") return i;
+      if (c === "*") { i++; continue; }
+      if (c === ",") { i++; continue; }
+      if (c === "}") return i + 1;
+      if (c === "{") { i = parsePath(i + 1, record, offset); continue; }
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(code.slice(i));
+      if (!m) return i;
+      if (record && !keyword.has(m[0])) found.push({ name: m[0], offset });
+      i += m[0].length;
+      while (i < code.length && /\s/.test(code[i])) i++;
+      if (code.startsWith("as ", i)) {
+        i += 3;
+        while (i < code.length && /[A-Za-z0-9_]/.test(code[i])) i++;
+        continue;
+      }
+      if (code.startsWith("::", i)) {
+        i += 2;
+        while (i < code.length && /\s/.test(code[i])) i++;
+        if (code[i] === "{") {
+          // A group under a named segment holds that segment's members, which
+          // are not top-level modules.
+          i = parsePath(i + 1, false, offset);
+          continue;
+        }
+        // The next identifier is a deeper segment, not a top-level module.
+        const deeper = /^[A-Za-z_][A-Za-z0-9_]*/.exec(code.slice(i));
+        if (!deeper) continue;
+        i += deeper[0].length;
+        continue;
+      }
+      continue;
+    }
+  }
+
+  const re = /crate\s*::/g;
+  let match;
+  while ((match = re.exec(code))) {
+    const offset = match.index;
+    const after = match.index + match[0].length;
+    let i = after;
+    while (i < code.length && /\s/.test(code[i])) i++;
+    if (code[i] === "{") {
+      parsePath(i + 1, true, offset);
+    } else {
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(code.slice(i));
+      if (m && !keyword.has(m[0])) found.push({ name: m[0], offset });
+    }
+  }
+  return found;
+}
+
+function lineOfOffset(code, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i++) if (code[i] === "\n") line++;
+  return line;
+}
+
+if (process.argv.includes("--selftest")) {
+  const samples = [
+    ["use crate::{fs::y, service::{self, validators}};", ["fs", "service"]],
+    ["use crate::{\n  fs::y,\n  ui::z,\n};", ["fs", "ui"]],
+    ["type A = crate::repository::Model;", ["repository"]],
+    ["use crate::fs::core::lock as l;", ["fs"]],
+  ];
+  for (const [code, expected] of samples) {
+    const names = new Set(crateTargets(code).map((t) => t.name));
+    for (const name of expected) {
+      if (!names.has(name)) {
+        console.error(`layering selftest: ${name} missing from ${JSON.stringify(code)} (got ${[...names]})`);
+        process.exit(1);
+      }
+    }
+  }
+  console.log("Layer guard selftest: ok");
+  process.exit(0);
+}
+
 function moduleOf(file) {
   const rel = relative(SERVER_SRC, file).split(sep).join("/");
   const first = rel.split("/")[0];
@@ -220,18 +315,7 @@ for (const file of walk(SERVER_SRC)) {
   if (!RULES[from]) continue;
   let code = readFileSync(file, "utf8");
   code = stripTestModules(stripNonCode(code));
-  const lines = code.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const targets = new Set();
-    for (const m of line.matchAll(/crate::([a-z_][a-z0-9_]*)/g)) targets.add(m[1]);
-    for (const m of line.matchAll(/crate::\{([^}]*)\}/g)) {
-      for (const part of m[1].split(",")) {
-        const name = part.trim().split(/\s+/)[0];
-        if (name) targets.add(name);
-      }
-    }
-    for (const to of targets) {
+  for (const { name: to, offset } of crateTargets(code)) {
       if (!TOP_LEVEL.has(to) || to === from) continue;
       const denied = RULES[from]?.includes(to);
       if (!denied) continue;
@@ -245,8 +329,13 @@ for (const file of walk(SERVER_SRC)) {
         debtHitEntries.add(debtIndex);
         continue;
       }
-      violations.push({ file: rel, line: i + 1, from, to, text: line.trim() });
-    }
+      violations.push({
+        file: rel,
+        line: lineOfOffset(code, offset),
+        from,
+        to,
+        text: `crate::${to}`,
+      });
   }
 }
 
