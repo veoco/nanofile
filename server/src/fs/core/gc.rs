@@ -847,8 +847,31 @@ impl GcManager {
 
         for chunk in plan.blocks.chunks(CHECKPOINT_EVERY_BLOCKS) {
             // Many orphans can make a long tail, so check in periodically rather
-            // than only between repositories.
+            // than only between repositories. The guards are re-run per batch: an
+            // upload that starts while this pass is deleting is not covered by the
+            // activity lease (which is process-local) or by the ledger snapshot.
             checkpoint(ctx).await?;
+            if !policy.dry_run && Self::repo_busy(repos, &plan.repo_id, policy, now).await? {
+                tracing::debug!(
+                    repo_id = %plan.repo_id,
+                    deleted_before_stop = report.deleted_blocks,
+                    "stopping block deletion: upload activity appeared during the pass"
+                );
+                report.busy_repos += 1;
+                break;
+            }
+            if !policy.dry_run
+                && policy.verify_head
+                && Self::repo_head_moved(repos, snapshot).await?
+            {
+                tracing::warn!(
+                    repo_id = %plan.repo_id,
+                    deleted_before_stop = report.deleted_blocks,
+                    "stopping block deletion: the repository head moved during this pass"
+                );
+                report.moved_repos += 1;
+                break;
+            }
             let deletable = Self::deletable_blocks(
                 chunk,
                 block_store,
