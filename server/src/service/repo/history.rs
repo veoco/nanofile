@@ -346,6 +346,15 @@ impl HistoryService {
         // and the size in one statement.
         let parent_data = crate::fs::core::read_fs_dir_data(repos, repo_id, &parent_fs_id).await?;
         let existing = parent_data.dirents.iter().find(|d| d.name == name);
+        // The target version is a file, so the path must still be a file. A path
+        // that became a directory keeps its dirent mode (`S_IFDIR`) while the id
+        // would be overwritten with a file object — a tree both readers and sync
+        // clients choke on — so refuse instead of writing it.
+        if existing.is_some_and(|d| crate::fs::core::tree::is_dir_mode(d.mode)) {
+            return Err(AppError::BadRequest(
+                "cannot revert a path that is now a directory".into(),
+            ));
+        }
         let current_size = existing.map(|d| d.size).unwrap_or(0);
         // A file that another user locked must not be reverted (seahub's revert
         // case answers 403 `File is locked`); a deleted path has no lock to

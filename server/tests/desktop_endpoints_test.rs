@@ -721,3 +721,60 @@ async fn test_revert_rejects_a_file_locked_by_another_user() {
         .await;
     assert_eq!(resp.bytes().await.unwrap().as_ref(), b"first-content");
 }
+
+/// A path that used to be a file and is now a directory must not be "reverted" to
+/// the old file version: the dirent keeps its directory mode while its id would
+/// point at a file object, a tree that later reads and sync clients cannot serve.
+#[tokio::test]
+async fn test_revert_refuses_a_path_that_became_a_directory() {
+    let f = TestFixture::new().await;
+    upload_hist_version(&f, b"version-1").await;
+    upload_hist_version(&f, b"version-2").await;
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api/v2.1/repos/{}/file/history/?p=/hist.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let old_commit = body["data"][1]["commit_id"].as_str().unwrap().to_string();
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/hist.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert!(resp.status().is_success(), "delete failed");
+
+    let resp = f
+        .client
+        .create_dir(&f.api_token, &f.repo_id, "/hist.txt")
+        .await;
+    assert_eq!(resp.status(), 201, "mkdir over the deleted path failed");
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/file/?p=/hist.txt", f.repo_id),
+            Some(&f.api_token),
+            &[("operation", "revert"), ("commit_id", old_commit.as_str())],
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "reverting over a directory must be refused: {}",
+        resp.text().await.unwrap_or_default()
+    );
+
+    // The directory is still a directory and still lists.
+    let resp = f
+        .client
+        .list_dir(&f.api_token, &f.repo_id, "/hist.txt")
+        .await;
+    assert_eq!(resp.status(), 200, "the directory must still be readable");
+}
