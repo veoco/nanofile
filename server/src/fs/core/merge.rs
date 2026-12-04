@@ -256,12 +256,48 @@ async fn merge_level(
         }
     }
 
+    dedupe_merged_names(&mut merged);
+
     let data = FsDirData {
         dirents: merged,
         obj_type: SEAF_METADATA_TYPE_DIR,
         version: 1,
     };
     store_fs_dir_object(ctx.db, ctx.repo_id, &data).await
+}
+
+/// Keep a merged directory's names unique.
+///
+/// A conflict rename is built from client-controlled parts (the remote modifier
+/// and mtime), so it can collide with an entry the merge keeps, or two conflict
+/// renames can land on the same name. A directory with duplicate names breaks the
+/// "one entry per name" invariant every reader relies on: keep both contents and
+/// give the later duplicate a numeric suffix.
+fn dedupe_merged_names(merged: &mut [DirEntryData]) {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for entry in merged.iter_mut() {
+        if seen.insert(entry.name.clone()) {
+            continue;
+        }
+        let mut suffix = 2u32;
+        loop {
+            let candidate = suffixed_name(&entry.name, suffix);
+            if seen.insert(candidate.clone()) {
+                entry.name = candidate;
+                break;
+            }
+            suffix = suffix.saturating_add(1);
+        }
+    }
+}
+
+/// Append ` (n)` before the extension (`notes.txt` -> `notes (2).txt`), or at the
+/// end when there is no extension or it starts the name.
+fn suffixed_name(name: &str, suffix: u32) -> String {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => format!("{} ({suffix}){}", &name[..dot], &name[dot..]),
+        _ => format!("{name} ({suffix})"),
+    }
 }
 
 fn as_file(slot: &Option<DirEntryData>) -> Option<&DirEntryData> {
@@ -894,5 +930,38 @@ mod tests {
         sort_dirents_desc(&mut entries);
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, vec!["b", "a.txt", "C.txt"]);
+    }
+
+    /// Two conflict renames built from the same client-controlled parts (same
+    /// modifier and mtime) must not leave duplicate dirent names.
+    #[test]
+    fn conflict_names_are_deduped_in_a_merged_directory() {
+        let mut merged: Vec<DirEntryData> = vec![
+            dirent("a.txt"),
+            dirent("a (SFConflict x 2026-01-01).txt"),
+            dirent("a (SFConflict x 2026-01-01).txt"),
+            dirent("dir"),
+            dirent("dir"),
+        ];
+        super::dedupe_merged_names(&mut merged);
+        let names: Vec<&str> = merged.iter().map(|e| e.name.as_str()).collect();
+        let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
+        assert_eq!(
+            names.len(),
+            unique.len(),
+            "a merged directory must not carry duplicate names: {names:?}"
+        );
+        assert!(names.contains(&"dir (2)"));
+    }
+
+    fn dirent(name: &str) -> DirEntryData {
+        DirEntryData {
+            id: "0".repeat(40),
+            mode: 33_188,
+            modifier: "m".to_string(),
+            mtime: 0,
+            name: name.to_string(),
+            size: 1,
+        }
     }
 }
