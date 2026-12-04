@@ -290,6 +290,13 @@ pub async fn purge_deleted_repo(
         auth.user_id,
     )
     .await?;
+    if let Some(indexer) = state.indexer.as_ref()
+        && let Err(e) = indexer.delete_repo_async(&repo_id).await
+    {
+        // The library is gone either way; a stale document is an index entry the
+        // next schema rebuild drops, so this must not fail the purge response.
+        tracing::warn!(repo_id = %repo_id, "could not drop a purged library from the index: {e}");
+    }
 
     Ok(ok_json())
 }
@@ -307,8 +314,18 @@ pub async fn purge_deleted_repos(
         &auth.repo_scope(),
     )
     .await?;
-
-    tracing::info!(user_id = auth.user_id, purged, "emptied the library trash");
+    tracing::info!(
+        user_id = auth.user_id,
+        purged = purged.len(),
+        "emptied the library trash"
+    );
+    if let Some(indexer) = state.indexer.as_ref() {
+        for repo_id in &purged {
+            if let Err(e) = indexer.delete_repo_async(repo_id).await {
+                tracing::warn!(repo_id = %repo_id, "could not drop a purged library from the index: {e}");
+            }
+        }
+    }
 
     Ok(ok_json())
 }

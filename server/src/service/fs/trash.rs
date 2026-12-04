@@ -168,6 +168,6 @@ pub(crate) async fn purge_deleted_repos_of_owner(
     block_store: &DynBlockStorage,
     user_id: i32,
     scope: &RepoScope,
-) -> Result<u64, AppError> {
+) -> Result<Vec<String>, AppError> {
     core::purge_deleted_repos_of_owner(db, repos, block_store, user_id, scope).await
 }

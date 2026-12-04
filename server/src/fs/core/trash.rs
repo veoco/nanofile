@@ -995,9 +995,9 @@ pub async fn purge_deleted_repos_of_owner(
     block_store: &DynBlockStorage,
     user_id: i32,
     scope: &RepoScope,
-) -> Result<u64, AppError> {
+) -> Result<Vec<String>, AppError> {
     let trashed = repos.deleted_repo.find_by_owner(user_id).await?;
-    let mut purged = 0u64;
+    let mut purged = Vec::new();
     for row in &trashed {
         // A key bound to one library must not empty another library's trash,
         // and a read-ceiling key must not permanently delete anything.
@@ -1005,7 +1005,7 @@ pub async fn purge_deleted_repos_of_owner(
             continue;
         }
         purge_deleted_repo(db, repos, block_store, &row.repo_id, user_id).await?;
-        purged += 1;
+        purged.push(row.repo_id.clone());
     }
     Ok(purged)
 }

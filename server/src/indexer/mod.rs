@@ -716,6 +716,32 @@ impl TextIndexer {
         Ok(())
     }
 
+    /// Drop every document of a permanently deleted library.
+    ///
+    /// A purge is irreversible, so the deletion is committed here rather than
+    /// batched: the library's extracted plaintext must not outlive its data nor
+    /// depend on a later process still running to reach the index.
+    pub fn delete_repo(&self, repo_id: &str) -> Result<(), AppError> {
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|e| AppError::internal(format!("indexer mutex poisoned: {e}")))?;
+        writer.delete_term(tantivy::Term::from_field_text(self.fields.repo_id, repo_id));
+        writer
+            .commit()
+            .map_err(|e| AppError::internal(format!("index commit: {e}")))?;
+        Ok(())
+    }
+
+    /// Run [`Self::delete_repo`] on a blocking thread.
+    pub async fn delete_repo_async(&self, repo_id: &str) -> Result<(), AppError> {
+        let idx = self.clone();
+        let repo_id = repo_id.to_string();
+        tokio::task::spawn_blocking(move || idx.delete_repo(&repo_id))
+            .await
+            .map_err(|e| AppError::internal(format!("indexer delete task failed: {e}")))?
+    }
+
     /// Explicitly commit all pending index operations (tests, server shutdown).
     pub fn commit(&self) -> Result<(), AppError> {
         let mut writer = self
