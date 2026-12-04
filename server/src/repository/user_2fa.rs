@@ -83,6 +83,7 @@ impl User2faRepository for DbUser2faRepository {
                 totp_secret: Set(stored),
                 enabled: Set(false),
                 last_used_step: Set(None),
+                pending_since: Set(Some(chrono::Utc::now().timestamp())),
             };
             let inserted = model.insert(self.db.as_ref()).await?;
             Ok(user_2fa::Model {
@@ -97,6 +98,9 @@ impl User2faRepository for DbUser2faRepository {
             .filter(user_2fa::Column::UserId.eq(user_id))
             .set(user_2fa::ActiveModel {
                 enabled: Set(enabled),
+                // Completing the setup retires the pending mark; the seed now
+                // belongs to an enabled second factor.
+                pending_since: if enabled { Set(None) } else { sea_orm::NotSet },
                 ..Default::default()
             })
             .exec(self.db.as_ref())

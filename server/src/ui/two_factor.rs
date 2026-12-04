@@ -17,6 +17,18 @@ use base::error::AppError;
 
 use super::auth_extractor::WebUser;
 
+/// How long an unverified TOTP setup stays valid. Long enough to scan the
+/// QR/secret, short enough that a session that started a setup and walked away
+/// does not leave a password-equivalent seed on the account indefinitely (the
+/// seed can be read back from the settings page while it is pending).
+const PENDING_SETUP_TTL_SECS: i64 = 10 * 60;
+
+/// Whether a pending setup is older than the TTL. Legacy rows predate the
+/// timestamp and are left alone rather than expired by guesswork.
+fn pending_setup_expired(pending_since: Option<i64>, now: i64) -> bool {
+    pending_since.is_some_and(|started| now.saturating_sub(started) > PENDING_SETUP_TTL_SECS)
+}
+
 #[derive(Template)]
 #[template(path = "settings/two_factor.html")]
 pub struct TwoFactorTemplate {
@@ -73,7 +85,15 @@ async fn render_page(
     success: Option<String>,
     backup_codes: Option<Vec<String>>,
 ) -> Result<Html<String>, AppError> {
-    let two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
+    let mut two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
+    if let Some(tf) = two_fa.as_ref()
+        && !tf.enabled
+        && pending_setup_expired(tf.pending_since, chrono::Utc::now().timestamp())
+    {
+        // An abandoned setup expires: its seed must not stay readable on the page.
+        let _ = state.repos.user_2fa.delete_by_user_id(user.user_id).await;
+        two_fa = None;
+    }
     let enabled = two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false);
     let setup_pending = two_fa.is_some() && !enabled;
 
@@ -210,6 +230,14 @@ pub async fn setup_2fa(
     }
     state.auth_limiters.disable_2fa.clear(&rate_key);
 
+    // A stale pending setup is rotated, not reused: the previous seed may have
+    // been exposed for longer than the TTL allows.
+    if let Some(tf) = state.repos.user_2fa.find_by_user_id(user.user_id).await?
+        && !tf.enabled
+        && pending_setup_expired(tf.pending_since, chrono::Utc::now().timestamp())
+    {
+        state.repos.user_2fa.delete_by_user_id(user.user_id).await?;
+    }
     // Creates a fresh secret when none is pending; keeps an existing pending
     // secret otherwise (idempotent against double submission).
     TotpManager::get_or_create_2fa(&state.repos, user.user_id).await?;
@@ -237,6 +265,14 @@ pub async fn verify_2fa(
         .find_by_user_id(user.user_id)
         .await?
         .ok_or_else(|| AppError::BadRequest("2FA not set up. Click 'Set Up' first.".into()))?;
+    if !two_fa.enabled
+        && pending_setup_expired(two_fa.pending_since, chrono::Utc::now().timestamp())
+    {
+        let _ = state.repos.user_2fa.delete_by_user_id(user.user_id).await;
+        return Err(AppError::BadRequest(
+            "the two-factor setup expired; start it again".into(),
+        ));
+    }
 
     let totp = TotpManager::create_totp(&two_fa.totp_secret, &user.email, "Nanofile")
         .map_err(|e| AppError::internal(e.to_string()))?;
@@ -406,7 +442,8 @@ pub async fn qr_code_image(
         .find_by_user_id(user.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("2FA setup is not pending.".into()))?;
-    if two_fa.enabled {
+    if two_fa.enabled || pending_setup_expired(two_fa.pending_since, chrono::Utc::now().timestamp())
+    {
         return Err(AppError::NotFound("2FA setup is not pending.".into()));
     }
 
@@ -432,4 +469,22 @@ pub async fn qr_code_image(
         ],
         svg,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_abandoned_setup_expires() {
+        let now = 1_700_000_000;
+        assert!(pending_setup_expired(
+            Some(now - PENDING_SETUP_TTL_SECS - 1),
+            now
+        ));
+        assert!(!pending_setup_expired(Some(now - 1), now));
+        // A row written before the timestamp existed stays pending rather than
+        // being expired by guesswork.
+        assert!(!pending_setup_expired(None, now));
+    }
 }

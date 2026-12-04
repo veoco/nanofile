@@ -14,6 +14,9 @@ pub struct Model {
     /// skew), so without this an observed code stays usable; rejecting
     /// `step <= last_used_step` makes each code single-use while keeping the tolerance.
     pub last_used_step: Option<i64>,
+    /// When an unverified setup started; an abandoned setup expires and its seed
+    /// is deleted rather than left readable on the account.
+    pub pending_since: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

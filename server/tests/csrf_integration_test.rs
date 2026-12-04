@@ -453,6 +453,7 @@ async fn test_form_pages_include_csrf_tokens() {
         totp_secret: Set("JBSWY3DPEHPK3PXP".to_string()),
         enabled: Set(false),
         last_used_step: sea_orm::NotSet,
+        pending_since: sea_orm::NotSet,
     }
     .insert(db)
     .await

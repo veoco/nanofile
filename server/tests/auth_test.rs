@@ -245,6 +245,7 @@ async fn test_login_2fa_required_no_otp() {
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
         enabled: sea_orm::Set(true),
         last_used_step: sea_orm::NotSet,
+        pending_since: sea_orm::NotSet,
     };
     user_2fa.insert(server.db.as_ref()).await.unwrap();
 
@@ -275,6 +276,7 @@ async fn test_login_2fa_invalid_otp() {
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
         enabled: sea_orm::Set(true),
         last_used_step: sea_orm::NotSet,
+        pending_since: sea_orm::NotSet,
     };
     user_2fa.insert(server.db.as_ref()).await.unwrap();
 
@@ -341,6 +343,7 @@ async fn enable_2fa(db: &sea_orm::DatabaseConnection, user_id: i32) {
         totp_secret: sea_orm::Set(totp_secret().to_string()),
         enabled: sea_orm::Set(true),
         last_used_step: sea_orm::NotSet,
+        pending_since: sea_orm::NotSet,
     };
     user_2fa.insert(db).await.unwrap();
 }

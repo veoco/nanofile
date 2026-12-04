@@ -419,6 +419,7 @@ async fn enable_2fa_row(f: &TestFixture) {
         totp_secret: sea_orm::Set("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_string()),
         enabled: sea_orm::Set(true),
         last_used_step: sea_orm::NotSet,
+        pending_since: sea_orm::NotSet,
     };
     user_2fa.insert(f.server.db.as_ref()).await.unwrap();
 }

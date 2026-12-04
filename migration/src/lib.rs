@@ -116,6 +116,7 @@ migrations!(
     m20261130_000001_drop_orphan_schema,
     m20261130_000002_drop_write_only_columns,
     m20261130_000003_strip_retired_capabilities,
+    m20261204_000001_add_pending_since_to_user_2fa,
 );
 
 #[cfg(test)]
