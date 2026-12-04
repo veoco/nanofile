@@ -154,6 +154,9 @@ impl LibraryShareService {
             .library_share
             .upsert_member(repo_id, target.id, permission)
             .await?;
+        // The link-creator cache decides whether a share/upload link still acts
+        // as its creator; a membership change must not wait out its TTL.
+        crate::service::sharing::share::invalidate_link_creator_cache(target.id, Some(repo_id));
         Ok(self.member_view(&target, permission))
     }
 
@@ -185,6 +188,7 @@ impl LibraryShareService {
             .library_share
             .upsert_member(repo_id, target.id, permission)
             .await?;
+        crate::service::sharing::share::invalidate_link_creator_cache(target.id, Some(repo_id));
         Ok(self.member_view(&target, permission))
     }
 
@@ -203,10 +207,13 @@ impl LibraryShareService {
                 "the owner cannot be removed from their library".into(),
             ));
         }
-        self.repos
+        let removed = self
+            .repos
             .library_share
             .remove_member(repo_id, repo.owner_id, target.id)
-            .await
+            .await;
+        crate::service::sharing::share::invalidate_link_creator_cache(target.id, Some(repo_id));
+        removed
     }
 
     /// A recipient removes their own grant. The owner cannot leave their own
@@ -232,10 +239,13 @@ impl LibraryShareService {
         {
             return Ok(());
         }
-        self.repos
+        let removed = self
+            .repos
             .library_share
             .remove_member(repo_id, repo.owner_id, user_id)
-            .await
+            .await;
+        crate::service::sharing::share::invalidate_link_creator_cache(user_id, Some(repo_id));
+        removed
     }
 
     pub async fn set_visibility(
@@ -254,10 +264,16 @@ impl LibraryShareService {
             ));
         }
         let clear_members = visibility != RepoVisibility::Shared;
-        self.repos
+        let result = self
+            .repos
             .library_share
             .set_visibility(repo_id, visibility, clear_members)
-            .await
+            .await;
+        if result.is_ok() {
+            // Every account's access to the library changed at once.
+            crate::service::sharing::share::invalidate_link_creator_cache_for_repo(repo_id);
+        }
+        result
     }
 
     /// Active users matching `q`, capped so an administrator's picker cannot

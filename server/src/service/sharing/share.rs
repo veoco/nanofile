@@ -443,6 +443,15 @@ type LinkCreatorCache =
 static LINK_CREATOR_CACHE: std::sync::LazyLock<LinkCreatorCache> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+/// Drop every cached creator decision for one library, for a visibility change
+/// that affects every account at once.
+pub fn invalidate_link_creator_cache_for_repo(repo_id: &str) {
+    let mut cache = LINK_CREATOR_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.retain(|(_, cached_repo, _), _| cached_repo != repo_id);
+}
+
 /// Whether the user who created a link may still act on `repo_id`.
 ///
 /// A share/upload link is a capability handed to third parties, but it acts **as its creator**: it
