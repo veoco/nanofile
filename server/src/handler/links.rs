@@ -83,21 +83,6 @@ fn resolve_expire_days(req: &CreateLinkRequest) -> Result<Option<i64>, AppError>
     }
 }
 
-/// Enforce the caller's per-library write ceiling for a link token.
-///
-/// A link token names its library only in the database, so the route-table
-/// ceiling check never sees it: creating/updating/deleting a share or upload
-/// link must be a write on that library (`r` ceilings stay read-only). A token
-/// outside the caller's library scope is deliberately left to the service,
-/// which answers `NotFound`; returning `Forbidden` there would confirm that the
-/// token exists, so this only narrows a scope that already allows the library.
-fn ensure_link_write_ceiling(auth: &AuthUser, repo_id: &str) -> Result<(), AppError> {
-    if auth.repo_scope().allows_read(repo_id) {
-        auth.ensure_repo_allowed(repo_id, true)?;
-    }
-    Ok(())
-}
-
 #[derive(Deserialize)]
 pub struct ListShareLinksQuery {
     pub repo_id: Option<String>,
@@ -235,11 +220,8 @@ pub async fn delete_share_link_v21(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    // The token names its library only in the database; revoking a capability
-    // URL is a write on that library.
-    if let Some(link) = share::find_share_link_by_token(&state.repos, &token).await? {
-        ensure_link_write_ceiling(&auth, &link.repo_id)?;
-    }
+    // The service applies the caller's per-library write ceiling (the token
+    // names its library only in the database) before revoking the link.
     let _ = share::delete_share_link_v21(&state.repos, &token, auth.user_id, &auth.repo_scope())
         .await?;
     // seahub's delete is idempotent: a token that no longer resolves still
@@ -254,9 +236,6 @@ pub async fn update_share_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    if let Some(link) = share::find_share_link_by_token(&state.repos, &token).await? {
-        ensure_link_write_ceiling(&auth, &link.repo_id)?;
-    }
     let info = share::update_share_link_v21(
         &state.config(),
         &state.repos,
@@ -369,11 +348,10 @@ pub async fn update_upload_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let existing = link::find_upload_link_by_token(&state.repos, &token).await?;
-    if let Some(link) = &existing {
-        ensure_link_write_ceiling(&auth, &link.repo_id)?;
-    }
-    let updated = link::update_upload_link_v21(
+    // The service applies the caller's per-library write ceiling before writing
+    // the row and returns the old id so the tokens minted from the link can be
+    // revoked below.
+    let (updated, old_link_id) = link::update_upload_link_v21(
         &state.repos,
         &state.config(),
         &token,
@@ -391,15 +369,13 @@ pub async fn update_upload_link_v21(
     // The link's password and expiry gate the anonymous upload tokens already
     // minted from it; a successful update must invalidate them, or a visitor
     // holding a one-hour token keeps uploading under the terms just changed.
-    if let Some(link) = existing {
-        let revoked = state.token_manager.revoke_upload_link(link.id);
-        if revoked > 0 {
-            tracing::debug!(
-                link_id = link.id,
-                revoked,
-                "revoked upload-link tokens after link update"
-            );
-        }
+    let revoked = state.token_manager.revoke_upload_link(old_link_id);
+    if revoked > 0 {
+        tracing::debug!(
+            link_id = old_link_id,
+            revoked,
+            "revoked upload-link tokens after link update"
+        );
     }
     Ok(ok_json())
 }
@@ -412,10 +388,8 @@ pub async fn delete_upload_link_v21(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    // Revoking an anonymous write capability is a write on its library.
-    if let Some(link) = link::find_upload_link_by_token(&state.repos, &token).await? {
-        ensure_link_write_ceiling(&auth, &link.repo_id)?;
-    }
+    // Revoking an anonymous write capability is a write on its library; the
+    // service applies that ceiling and also revokes the minted upload tokens.
     let _ = link::delete_upload_link_v21_by_token(
         &state.repos,
         &token,

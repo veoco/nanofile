@@ -353,6 +353,10 @@ pub async fn get_upload_link_v21(
     }))
 }
 
+/// Update an upload link by token.
+///
+/// Returns `(updated, old_link_id)`: the caller needs the id of the row that was
+/// written to revoke the anonymous upload tokens already minted from it.
 pub async fn update_upload_link_v21(
     repos: &Repositories,
     config: &Config,
@@ -362,8 +366,8 @@ pub async fn update_upload_link_v21(
     password: Option<Option<String>>,
     description: Option<Option<String>>,
     scope: &RepoScope,
-) -> Result<bool, AppError> {
-    let _link = super::resolve_owned_upload_link(repos, token, user_id, scope).await?;
+) -> Result<(bool, i32), AppError> {
+    let link = super::owned_upload_link_for_update(repos, token, user_id, scope).await?;
 
     let expire_at: Option<Option<i64>> = if let Some(Some(days)) = expire_days {
         let now = chrono::Utc::now().timestamp();
@@ -382,10 +386,11 @@ pub async fn update_upload_link_v21(
         None => None,             // don't change
     };
 
-    repos
+    let updated = repos
         .upload_link
         .update(token, user_id, expire_at, password_hash, description)
-        .await
+        .await?;
+    Ok((updated, link.id))
 }
 
 pub async fn list_upload_links_for_repo_v21(
@@ -519,20 +524,6 @@ pub async fn upload_link_token_identity(
     Ok(UploadLinkTokenIdentity {
         creator_email: creator.email,
     })
-}
-
-/// Look up an upload link row by token, without any expiry or owner policy.
-///
-/// Unlike [`resolve_upload_link`] this checks neither expiry nor the library, and
-/// it does not hide a foreign link. It exists for callers that must learn the
-/// link's library before delegating a write (the write itself applies the
-/// ownership and expiry rules), so such an adapter never reads the repository
-/// handle for this one row.
-pub async fn find_upload_link_by_token(
-    repos: &Repositories,
-    token: &str,
-) -> Result<Option<upload_link::Model>, AppError> {
-    repos.upload_link.find_by_token(token).await
 }
 
 /// Look up an upload link for the anonymous pages: exists, not expired, and its

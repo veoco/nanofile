@@ -384,7 +384,7 @@ pub async fn update_share_link_v21(
 ) -> Result<ShareLinkInfo, AppError> {
     let now = chrono::Utc::now().timestamp();
 
-    let link = super::resolve_owned_share_link(repos, token, user_id, scope).await?;
+    let link = super::owned_share_link_for_update(repos, token, user_id, scope).await?;
 
     let new_password = match password {
         Some(Some(p)) => Some(Some(
@@ -557,20 +557,6 @@ pub fn classify_link_failure(err: &AppError) -> Option<LinkFailure> {
         AppError::NotFound(_) => Some(LinkFailure::Unknown),
         _ => None,
     }
-}
-
-/// Look up a share link row by token, without any expiry or ownership policy.
-///
-/// Unlike [`resolve_share_link`] this checks neither expiry nor the creator, and
-/// it does not hide a foreign link. It exists for callers that must learn the
-/// link's library before delegating a write (the write itself applies the
-/// ownership and expiry rules), so such an adapter never reads the repository
-/// handle for this one row.
-pub async fn find_share_link_by_token(
-    repos: &Repositories,
-    token: &str,
-) -> Result<Option<infra::entity::share_link::Model>, AppError> {
-    repos.share_link.find_by_token(token).await
 }
 
 /// Look up a share link, check expiry and that its creator still has access.
