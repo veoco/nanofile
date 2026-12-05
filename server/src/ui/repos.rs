@@ -90,20 +90,14 @@ pub async fn list_repos(
     if user.is_admin {
         // The instance is small; a server-rendered picker keeps the dialog free
         // of a second round-trip and of an exposed public user-search endpoint.
-        let mut users: Vec<_> = state
-            .repos
-            .user
-            .find_all()
+        share_users = state
+            .admin_user_service()
+            .list_active_directory()
             .await?
             .into_iter()
-            .filter(|u| u.is_active)
-            .collect();
-        users.sort_by_key(|u| u.email.to_lowercase());
-        share_users = users
-            .into_iter()
-            .map(|u| ShareUserOption {
-                name: u.nickname(),
-                email: u.email,
+            .map(|entry| ShareUserOption {
+                name: entry.name,
+                email: entry.email,
             })
             .collect();
     }

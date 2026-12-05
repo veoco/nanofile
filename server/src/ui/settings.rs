@@ -17,8 +17,8 @@ use crate::i18n::I18n;
 use crate::service::auth::password::{hash_password_async, verify_password_async};
 use crate::service::auth::two_factor::TwoFactorService;
 use crate::service::credential::{BulkRevoke, CredentialKind, CredentialService};
-use crate::service::user::DeviceService;
 use crate::service::user::avatar::MAX_AVATAR_SIZE;
+use crate::service::user::{AccountService, DeviceService};
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -97,10 +97,8 @@ pub async fn settings_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    let user_display_name = AccountService::new(state.repos.clone())
+        .display_name(user.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
@@ -150,7 +148,7 @@ pub async fn settings_page(
         urls: ctx.urls,
         t: ctx.t,
         user_email: ctx.user_email,
-        user_display_name: user_record.nickname(),
+        user_display_name,
         is_admin: ctx.is_admin,
         active_page: SettingsNav::OVERVIEW,
         nav,
@@ -194,10 +192,8 @@ pub async fn profile_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    let user_display_name = AccountService::new(state.repos.clone())
+        .display_name(user.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
@@ -208,7 +204,7 @@ pub async fn profile_page(
         t: ctx.t,
         user_language: ctx.t.lang,
         user_email: ctx.user_email,
-        user_display_name: user_record.nickname(),
+        user_display_name,
         error: None,
         success: None,
         is_admin: ctx.is_admin,
@@ -244,9 +240,7 @@ pub async fn update_display_name(
     } else {
         Some(form.display_name.trim().to_string())
     };
-    state
-        .repos
-        .user
+    AccountService::new(state.repos.clone())
         .update_display_name(user.user_id, display_name)
         .await?;
 
@@ -267,9 +261,7 @@ pub async fn update_language(
 
     let normalized = I18n::normalize_lang(&form.language)
         .ok_or_else(|| AppError::BadRequest("Unsupported language.".to_string()))?;
-    state
-        .repos
-        .user
+    AccountService::new(state.repos.clone())
         .update_language(user.user_id, Some(normalized.to_string()))
         .await?;
 
@@ -351,17 +343,16 @@ pub async fn change_password(
         form.csrf_token.as_deref(),
     )?;
 
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    let account = AccountService::new(state.repos.clone());
+    let password_hash = account
+        .password_hash(user.user_id)
         .await
         .map_err(|e| AppError::internal(format!("db error: {e}")))?
         .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
     if !verify_password_async(
         form.old_password.clone(),
-        user_record.password_hash.clone(),
+        password_hash,
         state.config().auth.password_hash_iterations,
     )
     .await
@@ -390,9 +381,7 @@ pub async fn change_password(
         state.config().auth.password_hash_iterations,
     )
     .await;
-    state
-        .repos
-        .user
+    account
         .update_password(user.user_id, new_hash)
         .await
         .map_err(|e| AppError::internal(format!("update failed: {e}")))?;
@@ -946,10 +935,8 @@ async fn render_profile_error(
     user: &WebUser,
     error: String,
 ) -> Result<Response, AppError> {
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    let user_display_name = AccountService::new(state.repos.clone())
+        .display_name(user.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
@@ -959,7 +946,7 @@ async fn render_profile_error(
         t: ctx.t,
         user_language: ctx.t.lang,
         user_email: ctx.user_email,
-        user_display_name: user_record.nickname(),
+        user_display_name,
         error: Some(error),
         success: None,
         is_admin: ctx.is_admin,

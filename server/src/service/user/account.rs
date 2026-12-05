@@ -117,6 +117,69 @@ impl AccountService {
     async fn compute_usage(&self, user_id: i32) -> Result<i64, AppError> {
         self.repos.compute_user_usage(user_id).await
     }
+
+    /// The account's display name, or `None` when the row no longer exists.
+    pub async fn display_name(&self, user_id: i32) -> Result<Option<String>, AppError> {
+        Ok(self
+            .repos
+            .user
+            .find_by_id(user_id)
+            .await?
+            .map(|user| user.nickname()))
+    }
+
+    /// Whether the account holds the administrator role; a missing row is not an administrator.
+    pub async fn is_admin(&self, user_id: i32) -> Result<bool, AppError> {
+        Ok(self
+            .repos
+            .user
+            .find_by_id(user_id)
+            .await?
+            .is_some_and(|user| user.is_admin))
+    }
+
+    /// The stored password hash, or `None` when the row no longer exists.
+    pub async fn password_hash(&self, user_id: i32) -> Result<Option<String>, AppError> {
+        Ok(self
+            .repos
+            .user
+            .find_by_id(user_id)
+            .await?
+            .map(|user| user.password_hash))
+    }
+
+    /// Rewrite the stored display name; `None` clears it.
+    pub async fn update_display_name(
+        &self,
+        user_id: i32,
+        display_name: Option<String>,
+    ) -> Result<(), AppError> {
+        self.repos
+            .user
+            .update_display_name(user_id, display_name)
+            .await
+    }
+
+    /// Rewrite the stored interface language.
+    pub async fn update_language(
+        &self,
+        user_id: i32,
+        language: Option<String>,
+    ) -> Result<(), AppError> {
+        self.repos.user.update_language(user_id, language).await
+    }
+
+    /// Replace the stored password hash; the caller validates and hashes first.
+    pub async fn update_password(
+        &self,
+        user_id: i32,
+        password_hash: String,
+    ) -> Result<(), AppError> {
+        self.repos
+            .user
+            .update_password(user_id, password_hash)
+            .await
+    }
 }
 
 /// The effective storage quota in bytes: an explicit `0` means unlimited (`-1`),

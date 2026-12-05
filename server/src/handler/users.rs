@@ -101,22 +101,6 @@ fn account_item(
     })
 }
 
-fn item_from_model(state: &AppState, user: &infra::entity::user::Model, usage: i64) -> Value {
-    let config = state.config();
-    account_item(
-        &user.email,
-        &user.nickname(),
-        user.is_admin,
-        user.is_active,
-        user.storage_quota,
-        user.created_at,
-        user.last_login_at,
-        usage,
-        config.storage.default_user_quota_bytes,
-        &config.server.site_url_origin(),
-    )
-}
-
 fn item_from_admin_info(state: &AppState, user: &UserAdminInfo) -> Value {
     let config = state.config();
     account_item(
@@ -223,13 +207,11 @@ pub async fn get_user(
 ) -> Result<Json<Value>, AppError> {
     auth.require_admin(&state).await?;
     let user = state
-        .repos
-        .user
+        .admin_user_service()
         .find_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
-    let usage = state.admin_user_service().compute_usage(user.id).await?;
-    Ok(Json(item_from_model(&state, &user, usage)))
+    Ok(Json(item_from_admin_info(&state, &user)))
 }
 
 /// `POST /api/v2.1/admin/users/` — create an account.
@@ -244,7 +226,7 @@ pub async fn create_user(
         Some(email) if crate::service::mail::settings::is_valid_address(&email) => email,
         _ => return Err(AppError::BadRequest("email invalid.".into())),
     };
-    if state.repos.user.exists_by_email(&email).await? {
+    if state.admin_user_service().exists_by_email(&email).await? {
         return Err(AppError::BadRequest(format!(
             "User {email} already exists."
         )));
@@ -271,8 +253,8 @@ pub async fn create_user(
         config.auth.password_hash_iterations,
     )
     .await;
-    state
-        .admin_user_service()
+    let svc = state.admin_user_service();
+    let created_id = svc
         .create_user(
             email.clone(),
             password_hash,
@@ -281,28 +263,14 @@ pub async fn create_user(
             storage_quota,
         )
         .await?;
-
-    let created = state
-        .repos
-        .user
-        .find_by_email(&email)
-        .await?
-        .ok_or_else(|| AppError::Internal("user not found after creation".into()))?;
     if let Some(name) = name {
-        state
-            .repos
-            .user
-            .update_display_name(created.id, name)
-            .await?;
+        svc.update_display_name(created_id, name).await?;
     }
-    let created = state
-        .repos
-        .user
+    let created = svc
         .find_by_email(&email)
         .await?
         .ok_or_else(|| AppError::Internal("user not found after creation".into()))?;
-    let usage = state.admin_user_service().compute_usage(created.id).await?;
-    Ok(Json(item_from_model(&state, &created, usage)))
+    Ok(Json(item_from_admin_info(&state, &created)))
 }
 
 /// `PUT /api/v2.1/admin/users/{user_id}/` — partial update, seahub style.
@@ -314,9 +282,8 @@ pub async fn update_user(
 ) -> Result<Json<Value>, AppError> {
     auth.require_admin(&state).await?;
 
-    let existing = state
-        .repos
-        .user
+    let svc = state.admin_user_service();
+    let existing = svc
         .find_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
@@ -332,16 +299,10 @@ pub async fn update_user(
     let password = get_str(&body, "password");
     validate_role(get_str(&body, "role"))?;
 
-    state
-        .admin_user_service()
-        .update_user(existing.id, is_admin, is_active, storage_quota)
+    svc.update_user(existing.id, is_admin, is_active, storage_quota)
         .await?;
     if let Some(name) = name {
-        state
-            .repos
-            .user
-            .update_display_name(existing.id, name)
-            .await?;
+        svc.update_display_name(existing.id, name).await?;
     }
     if let Some(password) = password {
         let config = state.config();
@@ -356,17 +317,14 @@ pub async fn update_user(
             config.auth.password_hash_iterations,
         )
         .await;
-        state.repos.user.update_password(existing.id, hash).await?;
+        svc.update_password(existing.id, hash).await?;
     }
 
-    let updated = state
-        .repos
-        .user
+    let updated = svc
         .find_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
-    let usage = state.admin_user_service().compute_usage(updated.id).await?;
-    let mut item = item_from_model(&state, &updated, usage);
+    let mut item = item_from_admin_info(&state, &updated);
     item["update_status_tip"] = Value::String(String::new());
     Ok(Json(item))
 }
@@ -378,13 +336,12 @@ pub async fn delete_user(
     Path(email): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     auth.require_admin(&state).await?;
-    let user = state
-        .repos
-        .user
+    let svc = state.admin_user_service();
+    let user = svc
         .find_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
-    state.admin_user_service().delete_user(user.id).await?;
+    svc.delete_user(user.id).await?;
     Ok(Json(json!({"success": true})))
 }
 
