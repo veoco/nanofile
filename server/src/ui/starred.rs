@@ -6,7 +6,6 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::i18n::I18n;
 use base::error::AppError;
-use infra::entity::repo;
 
 use super::auth_extractor::WebUser;
 
@@ -43,44 +42,20 @@ pub async fn starred_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    // Starred rows outlive membership: a row for a library the user was removed
-    // from must not be rendered (its name, paths or mtime would leak). Intersect
-    // with the libraries the user can still access, like the starred API does.
-    let accessible = crate::service::permission::accessible_repo_ids(
-        &state.repos,
-        user.user_id,
-        &crate::domain::permission::RepoScope::all(),
-    )
-    .await?;
-    let entries: Vec<_> = state
-        .repos
-        .starred
-        .find_by_user_id(user.user_id)
-        .await?
-        .into_iter()
-        .filter(|entry| accessible.contains(&entry.repo_id))
-        .collect();
-
-    // Cache repo lookups to avoid N+1
-    let mut repo_cache: std::collections::HashMap<String, Option<repo::Model>> =
-        std::collections::HashMap::new();
-    for entry in &entries {
-        if !repo_cache.contains_key(&entry.repo_id) {
-            let r = state.repos.repo.find_by_id(&entry.repo_id).await?;
-            repo_cache.insert(entry.repo_id.clone(), r);
-        }
-    }
+    // Starred rows outlive membership: the service intersects them with the
+    // libraries the user can still access, so a removed member's row is not
+    // rendered (its name, paths or mtime would leak).
+    let entries = state
+        .starred_service()
+        .list_starred_page(user.user_id, &crate::domain::permission::RepoScope::all())
+        .await?;
 
     let mut starred_repos = Vec::new();
     let mut starred_folders = Vec::new();
     let mut starred_files = Vec::new();
 
     for entry in &entries {
-        let (repo_name, deleted) = match repo_cache.get(&entry.repo_id).and_then(|o| o.as_ref()) {
-            Some(r) => (r.name.clone(), false),
-            None => (String::new(), true),
-        };
-
+        let repo_name = entry.repo_name.clone();
         let obj_name = if entry.path == "/" {
             repo_name.clone()
         } else {
@@ -98,8 +73,8 @@ pub async fn starred_page(
             path: entry.path.clone(),
             obj_name,
             is_dir: entry.is_dir,
-            starred_at: entry.created_at,
-            deleted,
+            starred_at: entry.starred_at,
+            deleted: entry.deleted,
         };
 
         if entry.path == "/" {

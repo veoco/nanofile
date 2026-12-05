@@ -2,11 +2,11 @@
 use crate::filters;
 use askama::Template;
 use axum::{extract::State, response::Html};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
+use crate::service::activity::load_activity_page;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -122,60 +122,23 @@ pub async fn activities_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let events = state
-        .repos
-        .activity
-        .find_recent_by_user(user.user_id, 50)
-        .await?;
-    // The row renders at most four names; the exact total comes from `count`.
-    let displays =
-        crate::service::activity::load_activity_displays(&state.repos, &events, 4).await?;
+    // The service resolves the library and author names in batch; the page keeps
+    // labels, avatars and layout. The row renders at most four names.
+    let rows = load_activity_page(&state.repos, user.user_id, 50, 4).await?;
 
     let t = I18n::get(user.language.as_deref());
 
-    let mut repo_cache: HashMap<String, Option<String>> = HashMap::new();
-    for e in &events {
-        // The miss is filled by an async lookup, which `or_insert_with` cannot
-        // express; keep the check and the await separate.
-        #[allow(clippy::map_entry)]
-        if !repo_cache.contains_key(&e.repo_id) {
-            let r = state.repos.repo.find_by_id(&e.repo_id).await?;
-            repo_cache.insert(e.repo_id.clone(), r.map(|r| r.name));
-        }
-    }
+    let mut activities = Vec::with_capacity(rows.len());
 
-    let mut user_cache: HashMap<i32, Option<(String, String)>> = HashMap::new();
-    for e in &events {
-        // Same async lookup as `repo_cache` above.
-        #[allow(clippy::map_entry)]
-        if !user_cache.contains_key(&e.user_id) {
-            let u = state.repos.user.find_by_id(e.user_id).await?;
-            user_cache.insert(e.user_id, u.map(|u| (u.nickname(), u.email)));
-        }
-    }
+    for row in &rows {
+        let repo_name = row.repo_name.clone();
 
-    let mut activities = Vec::with_capacity(events.len());
+        let (author_name, email) = (row.author_name.clone(), row.author_email.clone());
 
-    for e in &events {
-        let Some(display) = displays.get(&e.id) else {
-            continue;
-        };
-        let repo_name = repo_cache
-            .get(&e.repo_id)
-            .cloned()
-            .flatten()
-            .unwrap_or_default();
-
-        let (author_name, email) = user_cache
-            .get(&e.user_id)
-            .cloned()
-            .flatten()
-            .unwrap_or_default();
-
-        let name = if e.obj_type == "repo" {
+        let name = if row.obj_type == "repo" {
             repo_name.clone()
         } else {
-            e.path
+            row.path
                 .rsplit_once('/')
                 .map(|(_, n)| n.to_string())
                 .unwrap_or_default()
@@ -186,17 +149,16 @@ pub async fn activities_page(
             32,
         );
 
-        let old_path_display = e.old_path.as_deref().unwrap_or("").to_string();
+        let old_path_display = row.old_path.as_deref().unwrap_or("").to_string();
 
         // Detail JSON: batch item names, repo rename info, and the server-side
         // merge markers (see `ActivityItem`); a merged row must not read as a
         // device saving this path.
-        let batch_count = display.count;
+        let batch_count = row.count;
         // A single event keeps the old link-to-the-file rendering; only a batch
         // (or a batch-op row) lists item names in the row.
-        let detail_items: Vec<String> = if batch_count > 1 || e.op_type.starts_with("batch_") {
-            display
-                .details
+        let detail_items: Vec<String> = if batch_count > 1 || row.op_type.starts_with("batch_") {
+            row.details
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -210,16 +172,16 @@ pub async fn activities_page(
         } else {
             Vec::new()
         };
-        let old_repo_name = display.old_repo_name.clone();
-        let merged = display.merged;
-        let merge_kept = display.merge_kept;
+        let old_repo_name = row.old_repo_name.clone();
+        let merged = row.merged;
+        let merge_kept = row.merge_kept;
 
-        let old_name = e
+        let old_name = row
             .old_path
             .as_deref()
             .and_then(|p| p.rsplit_once('/').map(|(_, n)| n.to_string()));
 
-        let operation_label = operation_label(t, &e.op_type, &e.obj_type, batch_count);
+        let operation_label = operation_label(t, &row.op_type, &row.obj_type, batch_count);
         // Say who produced the row when it was not a device saving this path.
         let operation_label = if merge_kept {
             format!("{} · {}", operation_label, t.tr("activity.merge_kept_path"))
@@ -234,20 +196,20 @@ pub async fn activities_page(
         };
 
         activities.push(ActivityView {
-            op_type: e.op_type.clone(),
-            obj_type: e.obj_type.clone(),
-            repo_id: e.repo_id.clone(),
+            op_type: row.op_type.clone(),
+            obj_type: row.obj_type.clone(),
+            repo_id: row.repo_id.clone(),
             repo_name,
-            path: e.path.clone(),
+            path: row.path.clone(),
             name,
             old_name,
-            old_path: e.old_path.clone(),
+            old_path: row.old_path.clone(),
             old_path_display,
             operation_label,
             author_email: email,
             author_name,
             author_avatar_url,
-            time_ts: e.created_at,
+            time_ts: row.created_at,
             batch_count,
             detail_items,
             old_repo_name,

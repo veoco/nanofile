@@ -1,6 +1,6 @@
 //! Activity and notification services.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::repository::Repositories;
 use base::error::AppError;
@@ -165,6 +165,97 @@ pub async fn load_activity_displays(
         );
     }
     Ok(out)
+}
+
+/// One row of the Web UI activity page: the event summary, its hydrated detail
+/// rows, and the library/author names the page shows next to the operation
+/// label. Everything is a view DTO; the page keeps labels, avatars and layout.
+pub struct ActivityPageItem {
+    pub op_type: String,
+    pub obj_type: String,
+    pub repo_id: String,
+    /// Current library name; empty once the library row is gone.
+    pub repo_name: String,
+    pub path: String,
+    pub old_path: Option<String>,
+    /// Unix seconds of the event.
+    pub created_at: i64,
+    pub author_name: String,
+    pub author_email: String,
+    /// Detail rows (batch item paths and their metadata) and the exact item
+    /// count of the operation.
+    pub details: serde_json::Value,
+    pub count: usize,
+    pub old_repo_name: Option<String>,
+    pub merged: bool,
+    pub merge_kept: bool,
+}
+
+/// Load the newest `limit` activities of one user for the Web UI. The library
+/// and author names are resolved with two batch queries instead of one lookup
+/// per row; `detail_limit` caps the detail names the page renders per activity.
+pub async fn load_activity_page(
+    repos: &Repositories,
+    user_id: i32,
+    limit: u64,
+    detail_limit: usize,
+) -> Result<Vec<ActivityPageItem>, AppError> {
+    let activities = repos.activity.find_recent_by_user(user_id, limit).await?;
+    let displays = load_activity_displays(repos, &activities, detail_limit).await?;
+
+    // Events repeat libraries and authors; look each distinct id up once.
+    let mut seen_repos = HashSet::new();
+    let repo_ids: Vec<String> = activities
+        .iter()
+        .filter(|a| seen_repos.insert(a.repo_id.clone()))
+        .map(|a| a.repo_id.clone())
+        .collect();
+    let mut seen_users = HashSet::new();
+    let user_ids: Vec<i32> = activities
+        .iter()
+        .filter(|a| seen_users.insert(a.user_id))
+        .map(|a| a.user_id)
+        .collect();
+    let repo_names: HashMap<String, String> = repos
+        .repo
+        .find_by_ids(&repo_ids)
+        .await?
+        .into_iter()
+        .map(|r| (r.id, r.name))
+        .collect();
+    let authors: HashMap<i32, (String, String)> = repos
+        .user
+        .find_by_ids(&user_ids)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, (u.nickname(), u.email)))
+        .collect();
+
+    let mut rows = Vec::with_capacity(activities.len());
+    for a in &activities {
+        let Some(display) = displays.get(&a.id) else {
+            continue;
+        };
+        let repo_name = repo_names.get(&a.repo_id).cloned().unwrap_or_default();
+        let (author_name, author_email) = authors.get(&a.user_id).cloned().unwrap_or_default();
+        rows.push(ActivityPageItem {
+            op_type: a.op_type.clone(),
+            obj_type: a.obj_type.clone(),
+            repo_id: a.repo_id.clone(),
+            repo_name,
+            path: a.path.clone(),
+            old_path: a.old_path.clone(),
+            created_at: a.created_at,
+            author_name,
+            author_email,
+            details: display.details.clone(),
+            count: display.count,
+            old_repo_name: display.old_repo_name.clone(),
+            merged: display.merged,
+            merge_kept: display.merge_kept,
+        });
+    }
+    Ok(rows)
 }
 
 pub const MAX_ACTIVITY_PAGE: u32 = 10_000;

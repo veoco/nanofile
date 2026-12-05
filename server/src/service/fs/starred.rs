@@ -19,6 +19,20 @@ pub struct StarredFileEntry {
     pub is_dir: bool,
 }
 
+/// One row of the Web UI starred page: the star's metadata plus the current
+/// library name. `deleted` marks a star whose library row is gone, which the
+/// page renders as an unnamed entry.
+pub struct StarredPageItem {
+    pub repo_id: String,
+    /// Current library name; empty when the library no longer exists.
+    pub repo_name: String,
+    pub path: String,
+    pub is_dir: bool,
+    /// Unix seconds when the item was starred (not its mtime).
+    pub starred_at: i64,
+    pub deleted: bool,
+}
+
 pub struct StarredService {
     repos: Arc<Repositories>,
 }
@@ -49,6 +63,57 @@ impl StarredService {
                 size: None,
                 last_modified: None,
                 is_dir: e.is_dir,
+            })
+            .collect())
+    }
+
+    /// Starred rows for the Web UI page, intersected with the libraries the user
+    /// can still access: a stale row must not render a library the user was
+    /// removed from. Library names are resolved with one batch query.
+    pub async fn list_starred_page(
+        &self,
+        user_id: i32,
+        scope: &crate::domain::permission::RepoScope,
+    ) -> Result<Vec<StarredPageItem>, AppError> {
+        let accessible =
+            crate::service::permission::accessible_repo_ids(&self.repos, user_id, scope).await?;
+        let entries: Vec<_> = self
+            .repos
+            .starred
+            .find_by_user_id(user_id)
+            .await?
+            .into_iter()
+            .filter(|e| accessible.contains(&e.repo_id))
+            .collect();
+
+        // One lookup for every distinct library instead of one per row.
+        let mut seen = HashSet::new();
+        let repo_ids: Vec<String> = entries
+            .iter()
+            .filter(|e| seen.insert(e.repo_id.clone()))
+            .map(|e| e.repo_id.clone())
+            .collect();
+        let repos_by_id: HashMap<String, infra::entity::repo::Model> = self
+            .repos
+            .repo
+            .find_by_ids(&repo_ids)
+            .await?
+            .into_iter()
+            .map(|r| (r.id.clone(), r))
+            .collect();
+
+        Ok(entries
+            .into_iter()
+            .map(|entry| {
+                let repo = repos_by_id.get(&entry.repo_id);
+                StarredPageItem {
+                    repo_name: repo.map(|r| r.name.clone()).unwrap_or_default(),
+                    deleted: repo.is_none(),
+                    repo_id: entry.repo_id,
+                    path: entry.path,
+                    is_dir: entry.is_dir,
+                    starred_at: entry.created_at,
+                }
             })
             .collect())
     }

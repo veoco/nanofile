@@ -21,6 +21,7 @@ use crate::i18n::I18n;
 use crate::service::api_key::{
     ApiKeyService, ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog,
 };
+use crate::service::user::AccountService;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -179,16 +180,13 @@ async fn render(
     error: Option<String>,
     success: Option<String>,
 ) -> Result<Html<String>, AppError> {
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let is_admin = AccountService::new(state.repos.clone())
+        .is_admin(user.user_id)
+        .await?;
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
     let t = ctx.t;
 
-    let (entries, presets) = catalog(user_record.is_admin);
+    let (entries, presets) = catalog(is_admin);
     let mut domains: Vec<DomainGroup> = Vec::new();
     for domain in CapabilityDomain::ALL {
         let capabilities: Vec<CapabilityView> = entries
