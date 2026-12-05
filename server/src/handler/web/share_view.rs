@@ -136,7 +136,7 @@ pub async fn shared_file_view(
             .unwrap_or(&link.path)
             .to_string();
 
-        crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
+        crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
 
         let disposition = crate::http::download::content_disposition(&filename, true);
         let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
@@ -162,7 +162,7 @@ pub async fn shared_file_view(
 
     let (_file_data, _block_ids) = resolve_file_meta(&state, &link.repo_id, &link.path).await?;
 
-    crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
+    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
 
     let file_name = link
         .path
@@ -315,7 +315,7 @@ pub async fn shared_dir_view(
         )
         .await?;
 
-        crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
+        crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
         let stream = stream_zip(
             link.repo_id.clone(),
             state.block_store.clone(),
@@ -344,7 +344,7 @@ pub async fn shared_dir_view(
     // branch above; it walks the tree and renders a page, so it shares the limiter
     // (otherwise a leaked link could amplify database load without one).
     check_share_download_rate(&state, &addr, &headers)?;
-    crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
+    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
 
     // Resolve the requested directory, clamped to the shared subtree (no `?p=../other-dir`).
     let sub_path = params.get("p").map(|s| s.as_str()).unwrap_or("/");
@@ -517,7 +517,7 @@ pub async fn shared_dir_file_view(
 
     let (file_data, block_ids) = resolve_file_meta(&state, &link.repo_id, &full_path).await?;
 
-    crate::service::sharing::share::increment_view_cnt(state.repos.share_link.clone(), link.id);
+    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
 
     let filename = full_path
         .rsplit_once('/')

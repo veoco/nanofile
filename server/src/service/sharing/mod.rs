@@ -9,6 +9,7 @@
 
 pub mod library;
 pub mod link;
+pub mod page;
 pub mod share;
 
 use crate::domain::permission::RepoScope;

@@ -1,5 +1,4 @@
 use serde::Serialize;
-use std::sync::Arc;
 
 use crate::Config;
 use crate::domain::permission::RepoScope;
@@ -560,6 +559,20 @@ pub fn classify_link_failure(err: &AppError) -> Option<LinkFailure> {
     }
 }
 
+/// Look up a share link row by token, without any expiry or ownership policy.
+///
+/// Unlike [`resolve_share_link`] this checks neither expiry nor the creator, and
+/// it does not hide a foreign link. It exists for callers that must learn the
+/// link's library before delegating a write (the write itself applies the
+/// ownership and expiry rules), so such an adapter never reads the repository
+/// handle for this one row.
+pub async fn find_share_link_by_token(
+    repos: &Repositories,
+    token: &str,
+) -> Result<Option<infra::entity::share_link::Model>, AppError> {
+    repos.share_link.find_by_token(token).await
+}
+
 /// Look up a share link, check expiry and that its creator still has access.
 pub async fn resolve_share_link(
     repos: &Repositories,
@@ -612,10 +625,11 @@ pub async fn verify_link_password(
 }
 
 /// Fire-and-forget view count increment.
-pub fn increment_view_cnt(
-    share_link_repo: Arc<dyn crate::repository::share_link::ShareLinkRepository>,
-    link_id: i32,
-) {
+///
+/// Takes the repository aggregate so a page adapter passes `&state.repos` as
+/// plumbing; the spawned task owns the cloned facade it needs.
+pub fn increment_view_cnt(repos: &Repositories, link_id: i32) {
+    let share_link_repo = repos.share_link.clone();
     tokio::spawn(async move {
         let _ = share_link_repo.increment_view_cnt(link_id).await;
     });

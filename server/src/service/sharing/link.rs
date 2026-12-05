@@ -477,6 +477,94 @@ pub async fn clean_invalid_upload_links_v21(
     Ok(deleted)
 }
 
+/// The identity an upload token minted from a link must carry.
+pub struct UploadLinkTokenIdentity {
+    /// Address the token acts as; it is the link creator's account.
+    pub creator_email: String,
+}
+
+/// Check that an upload token may be minted from a link, and name the identity it
+/// carries.
+///
+/// The upload token acts as the link's creator, so minting requires that the
+/// creator still has write access (the token endpoint re-checks this too). An
+/// anonymous upload link cannot write ciphertext into an encrypted library (no
+/// per-user key cache entry for the visitor), so that case is refused here;
+/// official clients never offer this action for encrypted libraries.
+pub async fn upload_link_token_identity(
+    repos: &Repositories,
+    repo_id: &str,
+    creator_id: i32,
+) -> Result<UploadLinkTokenIdentity, AppError> {
+    let repo_model = repos
+        .repo
+        .find_by_id(repo_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Repository not found".into()))?;
+    if repo_model.encrypted != 0 {
+        return Err(AppError::BadRequest(
+            "upload links are not supported for encrypted libraries".into(),
+        ));
+    }
+
+    if !super::share::link_creator_may_access(repos, creator_id, repo_id, true).await {
+        return Err(AppError::Forbidden);
+    }
+
+    let creator = repos
+        .user
+        .find_by_id(creator_id)
+        .await?
+        .ok_or_else(|| AppError::Internal("Creator not found".into()))?;
+    Ok(UploadLinkTokenIdentity {
+        creator_email: creator.email,
+    })
+}
+
+/// Look up an upload link row by token, without any expiry or owner policy.
+///
+/// Unlike [`resolve_upload_link`] this checks neither expiry nor the library, and
+/// it does not hide a foreign link. It exists for callers that must learn the
+/// link's library before delegating a write (the write itself applies the
+/// ownership and expiry rules), so such an adapter never reads the repository
+/// handle for this one row.
+pub async fn find_upload_link_by_token(
+    repos: &Repositories,
+    token: &str,
+) -> Result<Option<upload_link::Model>, AppError> {
+    repos.upload_link.find_by_token(token).await
+}
+
+/// Look up an upload link for the anonymous pages: exists, not expired, and its
+/// library still exists.
+///
+/// The creator's access is checked by the caller: the page view needs read access
+/// to list the folder, while minting an upload URL needs write access.
+pub async fn resolve_upload_link(
+    repos: &Repositories,
+    token: &str,
+) -> Result<upload_link::Model, AppError> {
+    use super::share::{UPLOAD_LINK_EXPIRED, UPLOAD_LINK_NOT_FOUND};
+
+    let link = repos
+        .upload_link
+        .find_by_token(token)
+        .await?
+        .ok_or_else(|| AppError::NotFound(UPLOAD_LINK_NOT_FOUND.into()))?;
+
+    if let Some(expires_at) = link.expires_at
+        && chrono::Utc::now().timestamp() > expires_at
+    {
+        return Err(AppError::NotFound(UPLOAD_LINK_EXPIRED.into()));
+    }
+
+    if repos.repo.find_by_id(&link.repo_id).await?.is_none() {
+        return Err(AppError::NotFound(UPLOAD_LINK_NOT_FOUND.into()));
+    }
+
+    Ok(link)
+}
+
 /// Increment view count for an upload link (fires async, best-effort).
 pub fn increment_upload_view_cnt(repos: Arc<Repositories>, link_id: i32) {
     tokio::spawn(async move {

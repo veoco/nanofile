@@ -237,7 +237,7 @@ pub async fn delete_share_link_v21(
 ) -> Result<Json<serde_json::Value>, AppError> {
     // The token names its library only in the database; revoking a capability
     // URL is a write on that library.
-    if let Some(link) = state.repos.share_link.find_by_token(&token).await? {
+    if let Some(link) = share::find_share_link_by_token(&state.repos, &token).await? {
         ensure_link_write_ceiling(&auth, &link.repo_id)?;
     }
     let _ = share::delete_share_link_v21(&state.repos, &token, auth.user_id, &auth.repo_scope())
@@ -254,7 +254,7 @@ pub async fn update_share_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    if let Some(link) = state.repos.share_link.find_by_token(&token).await? {
+    if let Some(link) = share::find_share_link_by_token(&state.repos, &token).await? {
         ensure_link_write_ceiling(&auth, &link.repo_id)?;
     }
     let info = share::update_share_link_v21(
@@ -369,7 +369,7 @@ pub async fn update_upload_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let existing = state.repos.upload_link.find_by_token(&token).await?;
+    let existing = link::find_upload_link_by_token(&state.repos, &token).await?;
     if let Some(link) = &existing {
         ensure_link_write_ceiling(&auth, &link.repo_id)?;
     }
@@ -413,7 +413,7 @@ pub async fn delete_upload_link_v21(
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Revoking an anonymous write capability is a write on its library.
-    if let Some(link) = state.repos.upload_link.find_by_token(&token).await? {
+    if let Some(link) = link::find_upload_link_by_token(&state.repos, &token).await? {
         ensure_link_write_ceiling(&auth, &link.repo_id)?;
     }
     let _ = link::delete_upload_link_v21_by_token(
@@ -461,47 +461,18 @@ pub async fn get_upload_link_upload_url_v21(
         return Err(AppError::Forbidden);
     }
 
-    let repo = state
-        .repos
-        .repo
-        .find_by_id(&link.repo_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Repository not found".into()))?;
-
     // An anonymous upload link cannot write ciphertext into an encrypted library
     // (no per-user key cache entry for the visitor), so refuse to mint a token;
-    // official clients never offer this action for encrypted libraries.
-    if repo.encrypted != 0 {
-        return Err(AppError::BadRequest(
-            "upload links are not supported for encrypted libraries".into(),
-        ));
-    }
-    let _repo = repo;
-
-    // The upload token acts as the link's creator, so minting it requires that
-    // the creator still has write access (the token endpoint re-checks this too).
-    if !crate::service::sharing::share::link_creator_may_access(
-        &state.repos,
-        link.creator_id,
-        &link.repo_id,
-        true,
-    )
-    .await
-    {
-        return Err(AppError::Forbidden);
-    }
-
-    let creator = state
-        .repos
-        .user
-        .find_by_id(link.creator_id)
-        .await?
-        .ok_or_else(|| AppError::Internal("Creator not found".into()))?;
+    // official clients never offer this action for encrypted libraries. Minting
+    // also requires that the link's creator still has write access (the token
+    // endpoint re-checks this too).
+    let identity =
+        link::upload_link_token_identity(&state.repos, &link.repo_id, link.creator_id).await?;
 
     let upload_token = state.token_manager.generate(
         &link.repo_id,
         link.creator_id,
-        &creator.email,
+        &identity.creator_email,
         "upload",
         &link.path,
     );

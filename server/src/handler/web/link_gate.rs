@@ -173,26 +173,7 @@ pub(crate) async fn resolve_upload_link(
     state: &Arc<AppState>,
     token: &str,
 ) -> Result<upload_link::Model, AppError> {
-    use crate::service::sharing::share::{UPLOAD_LINK_EXPIRED, UPLOAD_LINK_NOT_FOUND};
-
-    let link = state
-        .repos
-        .upload_link
-        .find_by_token(token)
-        .await?
-        .ok_or_else(|| AppError::NotFound(UPLOAD_LINK_NOT_FOUND.into()))?;
-
-    if let Some(exp) = link.expires_at
-        && chrono::Utc::now().timestamp() > exp
-    {
-        return Err(AppError::NotFound(UPLOAD_LINK_EXPIRED.into()));
-    }
-
-    if !state.sync_service().repo_exists(&link.repo_id).await? {
-        return Err(AppError::NotFound(UPLOAD_LINK_NOT_FOUND.into()));
-    }
-
-    Ok(link)
+    crate::service::sharing::link::resolve_upload_link(&state.repos, token).await
 }
 
 /// Reject a share link whose stored type does not belong to this page.
