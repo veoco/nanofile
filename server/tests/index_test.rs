@@ -1403,7 +1403,7 @@ async fn a_backfill_pass_indexes_a_file_the_index_never_saw() {
     );
 
     let svc = IndexService::new(
-        f.server.state.repos.clone(),
+        f.server.repos.clone(),
         f.server.state.block_store.clone(),
         indexer.clone(),
         f.server.state.config.clone(),
@@ -1682,7 +1682,7 @@ async fn a_backfill_pass_picks_up_what_an_older_extractor_skipped() {
     indexer.commit().expect("commit");
 
     let svc = IndexService::new(
-        f.server.state.repos.clone(),
+        f.server.repos.clone(),
         f.server.state.block_store.clone(),
         indexer.clone(),
         f.server.state.config.clone(),
@@ -1819,7 +1819,7 @@ async fn test_enabling_ocr_later_rechecks_skipped_images() {
     f.server.state.config.replace(config);
 
     let svc = IndexService::new(
-        f.server.state.repos.clone(),
+        f.server.repos.clone(),
         f.server.state.block_store.clone(),
         indexer,
         f.server.state.config.clone(),
@@ -1972,7 +1972,7 @@ async fn test_enabling_ocr_later_rechecks_skipped_scanned_pdf() {
     f.server.state.config.replace(config);
 
     let svc = IndexService::new(
-        f.server.state.repos.clone(),
+        f.server.repos.clone(),
         f.server.state.block_store.clone(),
         indexer,
         f.server.state.config.clone(),
@@ -2029,7 +2029,7 @@ async fn test_corrupt_pdf_is_terminal_no_text_with_ocr() {
     }
 
     let svc = IndexService::new(
-        f.server.state.repos.clone(),
+        f.server.repos.clone(),
         f.server.state.block_store.clone(),
         indexer,
         f.server.state.config.clone(),

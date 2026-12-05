@@ -809,7 +809,24 @@ impl TestServer {
         )
         .await;
 
-        let state = Arc::new(AppState::new(db, config, temp_file_manager));
+        // The harness keeps the repository handle its fixtures read; the server
+        // state only exposes the service factories.
+        let db = Arc::new(db);
+        let token_cipher = Arc::new(
+            infra::crypto::token_encryption::TokenCipher::from_master_key(
+                config.server.secret_key.as_bytes(),
+            ),
+        );
+        let totp_cipher = Arc::new(infra::crypto::totp_encryption::TotpCipher::from_master_key(
+            config.server.secret_key.as_bytes(),
+        ));
+        let repos = Arc::new(Repositories::new(db.clone(), token_cipher, totp_cipher));
+        let state = Arc::new(AppState::new_with_repositories(
+            (*db).clone(),
+            config,
+            temp_file_manager,
+            repos.clone(),
+        ));
         let block_dir = state.config().storage.block_dir.clone();
 
         // Serve the real app, middleware and all, so tests exercise shipped routing and limits.
@@ -847,8 +864,8 @@ impl TestServer {
 
         Self {
             base_url,
-            db: state.db.clone(),
-            repos: state.repos.clone(),
+            db,
+            repos,
             block_dir,
             state,
             shutdown_tx: Some(shutdown_tx),

@@ -321,7 +321,7 @@ async fn seed_run(
     error: Option<&str>,
     finished_at: i64,
 ) {
-    let journal = server.state.repos.job_run.clone();
+    let journal = server.repos.job_run.clone();
     journal
         .enqueue(
             NewJobRun {
@@ -352,7 +352,7 @@ async fn seed_run(
 async fn a_journal_row_is_named_and_state_labelled() {
     let (server, admin) = admin_server().await;
 
-    let journal = server.state.repos.job_run.clone();
+    let journal = server.repos.job_run.clone();
     let now = chrono::Utc::now().timestamp();
     journal
         .enqueue(
@@ -427,7 +427,7 @@ async fn a_journal_row_is_named_and_state_labelled() {
 #[tokio::test]
 async fn the_run_list_can_be_narrowed_by_job_and_by_verdict() {
     let (server, admin) = admin_server().await;
-    let journal = server.state.repos.job_run.clone();
+    let journal = server.repos.job_run.clone();
     let now = chrono::Utc::now().timestamp();
 
     for (id, kind, phase) in [
@@ -560,7 +560,7 @@ async fn a_failed_run_shows_its_error_on_the_row() {
 #[tokio::test]
 async fn a_run_without_a_start_says_its_duration_is_unknown() {
     let (server, admin) = admin_server().await;
-    let journal = server.state.repos.job_run.clone();
+    let journal = server.repos.job_run.clone();
     let now = chrono::Utc::now().timestamp();
     journal
         .enqueue(
@@ -638,7 +638,6 @@ async fn the_registry_reads_the_last_verdict_back_after_a_restart() {
     let (server, admin) = admin_server().await;
     let now = chrono::Utc::now().timestamp();
     server
-        .state
         .repos
         .job_run
         .record_finished(server::repository::job_run::FinishedJobRun {
