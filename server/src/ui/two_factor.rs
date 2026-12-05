@@ -11,23 +11,10 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
-use crate::service::auth::password::verify_password_async;
-use crate::service::auth::totp::TotpManager;
+use crate::service::auth::two_factor::TwoFactorService;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
-
-/// How long an unverified TOTP setup stays valid. Long enough to scan the
-/// QR/secret, short enough that a session that started a setup and walked away
-/// does not leave a password-equivalent seed on the account indefinitely (the
-/// seed can be read back from the settings page while it is pending).
-const PENDING_SETUP_TTL_SECS: i64 = 10 * 60;
-
-/// Whether a pending setup is older than the TTL. Legacy rows predate the
-/// timestamp and are left alone rather than expired by guesswork.
-fn pending_setup_expired(pending_since: Option<i64>, now: i64) -> bool {
-    pending_since.is_some_and(|started| now.saturating_sub(started) > PENDING_SETUP_TTL_SECS)
-}
 
 #[derive(Template)]
 #[template(path = "settings/two_factor.html")]
@@ -85,37 +72,9 @@ async fn render_page(
     success: Option<String>,
     backup_codes: Option<Vec<String>>,
 ) -> Result<Html<String>, AppError> {
-    let mut two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
-    if let Some(tf) = two_fa.as_ref()
-        && !tf.enabled
-        && pending_setup_expired(tf.pending_since, chrono::Utc::now().timestamp())
-    {
-        // An abandoned setup expires: its seed must not stay readable on the page.
-        let _ = state.repos.user_2fa.delete_by_user_id(user.user_id).await;
-        two_fa = None;
-    }
-    let enabled = two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false);
-    let setup_pending = two_fa.is_some() && !enabled;
-
-    let secret = if setup_pending {
-        let tf = two_fa.as_ref().unwrap();
-        Some(tf.totp_secret.clone())
-    } else {
-        None
-    };
-
-    // Only the enabled state has codes to account for.
-    let (codes_left, codes_total) = if enabled {
-        let stored = state
-            .repos
-            .user_2fa_backup_code
-            .find_by_user(user.user_id)
-            .await?;
-        let left = stored.iter().filter(|code| !code.used).count();
-        (left, stored.len())
-    } else {
-        (0, 0)
-    };
+    let status = TwoFactorService::new(state.repos.clone())
+        .status(user.user_id)
+        .await?;
 
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
     let nav =
@@ -127,14 +86,14 @@ async fn render_page(
         is_admin: ctx.is_admin,
         active_page: super::settings::SettingsNav::SECURITY,
         nav,
-        enabled,
-        setup_pending,
-        secret,
+        enabled: status.enabled,
+        setup_pending: status.setup_pending,
+        secret: status.secret,
         backup_codes,
         error,
         success,
-        codes_left,
-        codes_total,
+        codes_left: status.codes_left,
+        codes_total: status.codes_total,
         csrf_token: Some(ctx.csrf_token),
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
@@ -177,13 +136,8 @@ pub async fn setup_2fa(
     // Already enabled: never leak or rotate the existing secret/codes. Checked
     // before the password so the page's normal "already enabled" answer does not
     // depend on a password prompt.
-    if state
-        .repos
-        .user_2fa
-        .find_by_user_id(user.user_id)
-        .await?
-        .is_some_and(|tf| tf.enabled)
-    {
+    let service = TwoFactorService::new(state.repos.clone());
+    if service.is_enabled(user.user_id).await? {
         let msg = I18n::get(user.language.as_deref())
             .tr("twofactor.already_enabled")
             .to_string();
@@ -201,18 +155,13 @@ pub async fn setup_2fa(
     if !state.auth_limiters.disable_2fa.check_and_record(&rate_key) {
         return Err(AppError::TooManyRequests);
     }
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    if !service
+        .verify_account_password(
+            user.user_id,
+            form.password.clone(),
+            state.config().auth.password_hash_iterations,
+        )
         .await?
-        .ok_or(AppError::Unauthorized)?;
-    if !verify_password_async(
-        form.password.clone(),
-        user_record.password_hash.clone(),
-        state.config().auth.password_hash_iterations,
-    )
-    .await
     {
         return render_page(
             &user,
@@ -230,17 +179,10 @@ pub async fn setup_2fa(
     }
     state.auth_limiters.disable_2fa.clear(&rate_key);
 
-    // A stale pending setup is rotated, not reused: the previous seed may have
-    // been exposed for longer than the TTL allows.
-    if let Some(tf) = state.repos.user_2fa.find_by_user_id(user.user_id).await?
-        && !tf.enabled
-        && pending_setup_expired(tf.pending_since, chrono::Utc::now().timestamp())
-    {
-        state.repos.user_2fa.delete_by_user_id(user.user_id).await?;
-    }
     // Creates a fresh secret when none is pending; keeps an existing pending
-    // secret otherwise (idempotent against double submission).
-    TotpManager::get_or_create_2fa(&state.repos, user.user_id).await?;
+    // secret otherwise (idempotent against double submission). A stale pending
+    // setup is rotated rather than reused.
+    service.begin_setup(user.user_id).await?;
 
     render_page(&user, &state, None, None, None)
         .await
@@ -259,69 +201,18 @@ pub async fn verify_2fa(
         form.csrf_token.as_deref(),
     )?;
 
-    let two_fa = state
-        .repos
-        .user_2fa
-        .find_by_user_id(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("2FA not set up. Click 'Set Up' first.".into()))?;
-    if !two_fa.enabled
-        && pending_setup_expired(two_fa.pending_since, chrono::Utc::now().timestamp())
-    {
-        let _ = state.repos.user_2fa.delete_by_user_id(user.user_id).await;
-        return Err(AppError::BadRequest(
-            "the two-factor setup expired; start it again".into(),
-        ));
-    }
-
-    let totp = TotpManager::create_totp(&two_fa.totp_secret, &user.email, "Nanofile")
-        .map_err(|e| AppError::internal(e.to_string()))?;
-
-    let code_valid =
-        TotpManager::verify_and_consume(&state.repos, user.user_id, &totp, &form.code).await;
-    let backup_valid = if !code_valid {
-        crate::service::auth::backup_codes::BackupCodeManager::verify_code(
-            &state.repos,
+    let fresh_codes = TwoFactorService::new(state.repos.clone())
+        .verify_and_enable(
             user.user_id,
+            &user.email,
             &form.code,
-        )
-        .await
-        .unwrap_or(false)
-    } else {
-        false
-    };
-
-    if code_valid || backup_valid {
-        state.repos.user_2fa.set_enabled(user.user_id, true).await?;
-
-        crate::service::auth::backup_codes::BackupCodeManager::delete_all_for_user(
-            &state.repos,
-            user.user_id,
-        )
-        .await?;
-        let fresh_codes = crate::service::auth::backup_codes::BackupCodeManager::generate_codes(10);
-        crate::service::auth::backup_codes::BackupCodeManager::store_codes(
-            &state.repos,
-            user.user_id,
-            &fresh_codes,
-        )
-        .await?;
-
-        // Enabling a second factor is an account-security boundary: every
-        // credential minted before it — other sessions, API tokens, keys, sync
-        // tokens and 2FA device trusts — must not survive it. The acting session
-        // stays alive, as on a password change, so the user is not logged out of
-        // the page that just enabled 2FA.
-        state.repos.s2fa_token.delete_by_user(user.user_id).await?;
-        crate::service::auth::token::revoke_all_credentials(
-            &state.repos,
-            Some(&state.token_manager),
-            user.user_id,
+            &state.token_manager,
             Some(user.session_token.as_str()),
         )
         .await?;
 
-        render_page(
+    match fresh_codes {
+        Some(fresh_codes) => render_page(
             &user,
             &state,
             None,
@@ -333,9 +224,8 @@ pub async fn verify_2fa(
             Some(fresh_codes),
         )
         .await
-        .map(|html| (StatusCode::OK, html).into_response())
-    } else {
-        render_page(
+        .map(|html| (StatusCode::OK, html).into_response()),
+        None => render_page(
             &user,
             &state,
             Some(
@@ -347,7 +237,7 @@ pub async fn verify_2fa(
             None,
         )
         .await
-        .map(|html| (StatusCode::OK, html).into_response())
+        .map(|html| (StatusCode::OK, html).into_response()),
     }
 }
 
@@ -369,19 +259,14 @@ pub async fn disable_2fa(
         return Err(AppError::TooManyRequests);
     }
 
-    let user_record = state
-        .repos
-        .user
-        .find_by_id(user.user_id)
+    let service = TwoFactorService::new(state.repos.clone());
+    if !service
+        .verify_account_password(
+            user.user_id,
+            form.password.clone(),
+            state.config().auth.password_hash_iterations,
+        )
         .await?
-        .ok_or(AppError::Unauthorized)?;
-
-    if !verify_password_async(
-        form.password.clone(),
-        user_record.password_hash.clone(),
-        state.config().auth.password_hash_iterations,
-    )
-    .await
     {
         return render_page(
             &user,
@@ -399,25 +284,7 @@ pub async fn disable_2fa(
     }
 
     // Verify 2FA is set up before deleting the secret for a fresh setup.
-    state
-        .repos
-        .user_2fa
-        .find_by_user_id(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("2FA is not set up.".into()))?;
-
-    state.repos.user_2fa.delete_by_user_id(user.user_id).await?;
-
-    crate::service::auth::backup_codes::BackupCodeManager::delete_all_for_user(
-        &state.repos,
-        user.user_id,
-    )
-    .await?;
-
-    // A device-trust token ("skip 2FA on this device") is proof of the second
-    // factor that was just removed; keeping it would let a stolen one mark a
-    // future 2FA setup as trusted without any code.
-    state.repos.s2fa_token.delete_by_user(user.user_id).await?;
+    service.disable(user.user_id).await?;
 
     // Successful disable clears the attempt counter.
     state.auth_limiters.disable_2fa.clear(&rate_key);
@@ -436,20 +303,10 @@ pub async fn qr_code_image(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let two_fa = state
-        .repos
-        .user_2fa
-        .find_by_user_id(user.user_id)
+    let url = TwoFactorService::new(state.repos.clone())
+        .pending_otpauth_url(user.user_id, &user.email)
         .await?
         .ok_or_else(|| AppError::NotFound("2FA setup is not pending.".into()))?;
-    if two_fa.enabled || pending_setup_expired(two_fa.pending_since, chrono::Utc::now().timestamp())
-    {
-        return Err(AppError::NotFound("2FA setup is not pending.".into()));
-    }
-
-    let totp = TotpManager::create_totp(&two_fa.totp_secret, &user.email, "Nanofile")
-        .map_err(|e| AppError::internal(e.to_string()))?;
-    let url = TotpManager::get_otpauth_url(&totp);
 
     let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| AppError::internal(e.to_string()))?;
     let svg = qr
@@ -469,22 +326,4 @@ pub async fn qr_code_image(
         ],
         svg,
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_abandoned_setup_expires() {
-        let now = 1_700_000_000;
-        assert!(pending_setup_expired(
-            Some(now - PENDING_SETUP_TTL_SECS - 1),
-            now
-        ));
-        assert!(!pending_setup_expired(Some(now - 1), now));
-        // A row written before the timestamp existed stays pending rather than
-        // being expired by guesswork.
-        assert!(!pending_setup_expired(None, now));
-    }
 }

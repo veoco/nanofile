@@ -15,7 +15,9 @@ use crate::AppState;
 use crate::http::multipart::read_multipart_field_limited;
 use crate::i18n::I18n;
 use crate::service::auth::password::{hash_password_async, verify_password_async};
+use crate::service::auth::two_factor::TwoFactorService;
 use crate::service::credential::{BulkRevoke, CredentialKind, CredentialService};
+use crate::service::user::DeviceService;
 use crate::service::user::avatar::MAX_AVATAR_SIZE;
 use base::error::AppError;
 
@@ -53,7 +55,9 @@ pub async fn build_nav(
             &crate::domain::permission::RepoScope::all(),
         )
         .await?;
-    let two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
+    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
+        .is_enabled(user.user_id)
+        .await?;
     Ok(SettingsNav {
         active,
         is_admin: user.is_admin,
@@ -63,7 +67,7 @@ pub async fn build_nav(
             + inventory.sync_tokens.len()
             + inventory.device_trusts.len(),
         api_key_count: inventory.api_key_count,
-        two_fa_enabled: two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false),
+        two_fa_enabled,
     })
 }
 
@@ -100,8 +104,9 @@ pub async fn settings_page(
         .await?
         .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
 
-    let two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
-    let two_fa_enabled = two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false);
+    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
+        .is_enabled(user.user_id)
+        .await?;
 
     let service = CredentialService::new(state.repos.clone());
     let inventory = service
@@ -548,8 +553,9 @@ pub async fn credentials_page(
     State(state): State<Arc<AppState>>,
     Query(query): Query<CredentialsQuery>,
 ) -> Result<Html<String>, AppError> {
-    let two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
-    let two_fa_enabled = two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false);
+    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
+        .is_enabled(user.user_id)
+        .await?;
     render_credentials(&state, &user, two_fa_enabled, query, None).await
 }
 
@@ -820,8 +826,9 @@ async fn render_credentials_error(
         AppError::Forbidden => StatusCode::FORBIDDEN,
         _ => StatusCode::BAD_REQUEST,
     };
-    let two_fa = state.repos.user_2fa.find_by_user_id(user.user_id).await?;
-    let two_fa_enabled = two_fa.as_ref().map(|tf| tf.enabled).unwrap_or(false);
+    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
+        .is_enabled(user.user_id)
+        .await?;
     let Html(html) = render_credentials(
         state,
         user,
@@ -845,22 +852,13 @@ pub async fn unlink_device(
         form.csrf_token.as_deref(),
     )?;
 
-    state
-        .repos
-        .api_token
-        .delete_many_by_user_platform_device(user.user_id, &form.platform, &form.device_id)
-        .await?;
-
-    state
-        .repos
-        .s2fa_token
-        .delete_by_user_and_device(user.user_id, &form.device_id)
-        .await?;
-
-    state
-        .repos
-        .sync_token
-        .delete_by_user_and_peer(user.user_id, &form.device_id)
+    DeviceService::new(state.repos.clone())
+        .unlink_device(
+            user.user_id,
+            &form.platform,
+            &form.device_id,
+            &crate::domain::permission::RepoScope::all(),
+        )
         .await?;
 
     Ok((

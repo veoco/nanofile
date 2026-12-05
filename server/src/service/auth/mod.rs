@@ -19,3 +19,4 @@ pub mod session_fingerprint;
 pub mod sso;
 pub mod token;
 pub mod totp;
+pub mod two_factor;
