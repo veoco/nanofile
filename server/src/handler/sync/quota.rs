@@ -38,13 +38,14 @@ async fn check_quota(
         .parse::<i64>()
         .map_err(|_| AppError::BadRequest("Invalid delta parameter.".into()))?;
 
-    crate::service::fs::quota::check_sync_quota_for_repo(
-        &state.repos,
-        &repo_id,
-        delta,
-        state.config().storage.default_user_quota_bytes,
-    )
-    .await?;
+    state
+        .quota_service()
+        .check_sync_quota_for_repo(
+            &repo_id,
+            delta,
+            state.config().storage.default_user_quota_bytes,
+        )
+        .await?;
 
     Ok(StatusCode::OK)
 }

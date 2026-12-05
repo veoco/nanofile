@@ -7,15 +7,17 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::AppState;
-use crate::fs::core::download::Downloader;
 use crate::middleware::auth::AuthUser;
-use crate::service::repo::service::RepoService;
 use base::common::FsFileData;
 use base::error::AppError;
 
 /// Whether a capability token's owner is still an active, verified account.
 pub(crate) async fn token_user_active(state: &AppState, user_id: i32) -> Result<bool, AppError> {
-    match crate::service::auth::account_state::load_account_state(&state.repos, user_id).await? {
+    match state
+        .account_state_service()
+        .load_account_state(user_id)
+        .await?
+    {
         crate::service::auth::account_state::AccountState::Active(_) => Ok(true),
         crate::service::auth::account_state::AccountState::Inactive => Ok(false),
         crate::service::auth::account_state::AccountState::Missing => Err(AppError::Unauthorized),
@@ -94,7 +96,8 @@ impl DownloadAuth {
         )
         .await?;
         // Permissions may have been revoked between token issuance and use.
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_read(&token.repo_id, token.user_id)
             .await?;
         Ok(Self {
@@ -114,7 +117,9 @@ pub(crate) async fn get_decryption_key_for_repo(
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, AppError> {
     ensure_token_user_active(state, user_id).await?;
 
-    let crypto = RepoService::encryption(&state.repos, repo_id)
+    let crypto = state
+        .repo_service()
+        .encryption(repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 
@@ -169,7 +174,9 @@ pub(crate) async fn upload_block_key(
         return Err(AppError::Forbidden);
     }
 
-    let crypto = RepoService::encryption(&state.repos, repo_id)
+    let crypto = state
+        .repo_service()
+        .encryption(repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 
@@ -214,13 +221,16 @@ pub async fn repo_file_download(
     let normalized = base::sanitize::safe_normalize_path(&path)
         .map_err(|e| AppError::BadRequest(format!("Invalid path: {e}")))?;
 
-    crate::service::permission::PermissionService::new(state.repos.clone())
+    state
+        .permission_service()
         .check_repo_read(&repo_id, auth.user_id)
         .await?;
 
     let dec_key = get_decryption_key_for_repo(&state, &repo_id, auth.user_id).await?;
 
-    let (file_data, block_ids) = Downloader::resolve_blocks(&state.repos, &repo_id, &normalized)
+    let (file_data, block_ids) = state
+        .fs_protocol_service()
+        .resolve_blocks(&repo_id, &normalized)
         .await
         .map_err(|_| AppError::NotFound("file not found".into()))?;
 
@@ -296,7 +306,9 @@ pub async fn files_download(
 
     let dec_key = get_decryption_key_for_repo(&state, &repo_id, auth.user_id).await?;
 
-    let (file_data, block_ids) = Downloader::resolve_blocks(&state.repos, &repo_id, &path)
+    let (file_data, block_ids) = state
+        .fs_protocol_service()
+        .resolve_blocks(&repo_id, &path)
         .await
         .map_err(|e| AppError::Internal(format!("download failed: {e}")))?;
 

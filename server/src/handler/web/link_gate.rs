@@ -162,7 +162,7 @@ async fn resolve_share_link(
     state: &Arc<AppState>,
     token: &str,
 ) -> Result<share_link::Model, AppError> {
-    crate::service::sharing::share::resolve_share_link(&state.repos, token).await
+    state.share_link_service().resolve_share_link(token).await
 }
 
 /// Resolve an upload link: exists, not expired, and its library still exists.
@@ -173,7 +173,7 @@ pub(crate) async fn resolve_upload_link(
     state: &Arc<AppState>,
     token: &str,
 ) -> Result<upload_link::Model, AppError> {
-    crate::service::sharing::link::resolve_upload_link(&state.repos, token).await
+    state.upload_link_service().resolve_upload_link(token).await
 }
 
 /// Reject a share link whose stored type does not belong to this page.
@@ -210,13 +210,10 @@ async fn resolve_link(
         // The link acts as its creator, so it must stop resolving once the
         // creator loses access to the library (member removed, account
         // deactivated); the view only needs read access.
-        if !crate::service::sharing::share::link_creator_may_access(
-            &state.repos,
-            link.creator_id,
-            &link.repo_id,
-            false,
-        )
-        .await
+        if !state
+            .share_link_service()
+            .link_creator_may_access(link.creator_id, &link.repo_id, false)
+            .await
         {
             return Err(AppError::NotFound(
                 crate::service::sharing::share::UPLOAD_LINK_NOT_FOUND.into(),

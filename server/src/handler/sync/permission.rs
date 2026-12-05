@@ -55,7 +55,8 @@ pub async fn permission_check(
 
     match query.op.as_deref() {
         Some("upload") => {
-            match crate::service::permission::PermissionService::new(state.repos.clone())
+            match state
+                .permission_service()
                 .check_repo_write(&repo_id, _auth.user_id)
                 .await
             {
@@ -74,7 +75,8 @@ pub async fn permission_check(
         }
         _ => {
             // op == "download" (validated above).
-            crate::service::permission::PermissionService::new(state.repos.clone())
+            state
+                .permission_service()
                 .check_repo_read(&repo_id, _auth.user_id)
                 .await?;
         }

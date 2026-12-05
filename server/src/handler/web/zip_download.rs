@@ -18,9 +18,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::AppState;
-use crate::fs::zip::{ZipLimits, acquire_zip_permit, collect_selected_entries, stream_zip};
+use crate::fs::zip::{ZipLimits, acquire_zip_permit, stream_zip};
 use crate::middleware::auth::AuthUser;
-use crate::service::repo::service::RepoService;
 use crate::service::upload::zip_task::{MAX_ZIP_TASKS, ZipTaskInfo, cleanup_expired, mint, take};
 use base::error::AppError;
 
@@ -133,7 +132,8 @@ pub async fn zip_task_handler(
 ) -> Result<JsonResponse<ZipTaskResponse>, AppError> {
     // Authorize before reading the body: parsing it first let an unauthorized
     // caller spend server memory on the request regardless of the answer.
-    crate::service::permission::PermissionService::new(state.repos.clone())
+    state
+        .permission_service()
         .check_repo_read(&repo_id, auth.user_id)
         .await?;
     let mut payload = parse_zip_task_request(&headers, body).await?;
@@ -148,7 +148,9 @@ pub async fn zip_task_handler(
         ));
     }
 
-    let root_fs_id = crate::fs::core::repo_head(&state.repos, &repo_id)
+    let root_fs_id = state
+        .fs_protocol_service()
+        .repo_head(&repo_id)
         .await?
         .require_root()?;
 
@@ -157,18 +159,19 @@ pub async fn zip_task_handler(
     let _permit = acquire_zip_permit().await?;
 
     // Collect files recursively, bounded by the per-archive entry/byte caps (429).
-    let files = collect_selected_entries(
-        &state.repos,
-        &repo_id,
-        &root_fs_id,
-        &payload.parent_dir,
-        &payload.dirents,
-        ZipLimits {
-            max_entries: state.config().storage.max_zip_entries,
-            max_bytes: state.config().storage.max_zip_bytes,
-        },
-    )
-    .await?;
+    let files = state
+        .fs_protocol_service()
+        .collect_selected_entries(
+            &repo_id,
+            &root_fs_id,
+            &payload.parent_dir,
+            &payload.dirents,
+            ZipLimits {
+                max_entries: state.config().storage.max_zip_entries,
+                max_bytes: state.config().storage.max_zip_bytes,
+            },
+        )
+        .await?;
 
     if files.is_empty() {
         return Err(AppError::NotFound("No files to download".into()));
@@ -215,7 +218,8 @@ pub async fn zip_download_handler(
     // `/files/{token}/{filename}` does: a user removed from the library
     // (or deactivated) between `POST /zip-task/` and this GET must not receive
     // the archive.
-    let permitted = crate::service::permission::PermissionService::new(state.repos.clone())
+    let permitted = state
+        .permission_service()
         .check_repo_read(&task.repo_id, task.user_id)
         .await
         .is_ok();
@@ -226,7 +230,9 @@ pub async fn zip_download_handler(
 
     // The token carries no user identity, so an encrypted repo cannot be served here.
     let dec_key: Option<(Vec<u8>, Vec<u8>)> = {
-        let crypto = RepoService::encryption(&state.repos, &task.repo_id)
+        let crypto = state
+            .repo_service()
+            .encryption(&task.repo_id)
             .await?
             .ok_or_else(|| AppError::NotFound("Repository not found".into()))?;
 

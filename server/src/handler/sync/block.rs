@@ -110,7 +110,8 @@ pub async fn put_block(
     // Writing a block mutates the object store; checked before the body is buffered.
     // The same row names the owner the quota is charged to, so the reservation
     // below does not look it up again for every block.
-    let owner = crate::service::permission::PermissionService::new(state.repos.clone())
+    let owner = state
+        .permission_service()
         .repo_write_owner(&repo_id, auth.user_id)
         .await?;
 

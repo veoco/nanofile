@@ -36,7 +36,9 @@ pub async fn get_jwt_token(
         ));
     }
 
-    let user_email = crate::service::auth::account_state::account_email(&state.repos, auth.user_id)
+    let user_email = state
+        .account_state_service()
+        .account_email(auth.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("user not found".into()))?;
 

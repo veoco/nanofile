@@ -17,9 +17,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::handler::{MAX_BLOCK_UPLOAD_BYTES, MAX_SMALL_BODY_BYTES, ok_json};
-use crate::service::repo::service::RepoService;
-use crate::service::sharing::link as upload_link_service;
-use crate::service::upload::cleanup::{UncommittedBlocks, cleanup_block_ids};
+use crate::service::upload::cleanup::UncommittedBlocks;
 use base::error::AppError;
 
 /// Compute the actual target directory from the base `parent_dir` and an
@@ -171,7 +169,8 @@ impl AuthContext {
             },
         )
         .await?;
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_write(&token.repo_id, token.user_id)
             .await?;
         // A shareable upload link has no password cache to draw on, so an
@@ -284,7 +283,11 @@ async fn require_target_exists(
 ) -> Result<(), AppError> {
     let path = base::sanitize::safe_join_path(target_dir, name)
         .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
-    if !crate::fs::core::entry_exists(&state.repos, repo_id, &path).await {
+    if !state
+        .fs_protocol_service()
+        .entry_exists(repo_id, &path)
+        .await
+    {
         return Err(AppError::NotExists);
     }
     Ok(())
@@ -493,12 +496,9 @@ async fn finish_resumable(
     if let Some((owner, upload_id)) = temp_mgr.finish(scope, repo_id, file_path).await
         && let Some(uid) = owner
     {
-        crate::service::fs::quota::release_upload(
-            &state.repos,
-            uid,
-            repo_id,
-            &upload_id.to_string(),
-        );
+        state
+            .quota_service()
+            .release_upload(uid, repo_id, &upload_id.to_string());
     }
 }
 
@@ -588,14 +588,15 @@ async fn try_handle_chunked(
         let Some(upload_id) = temp_mgr.upload_id(&scope, repo_id, &file_path).await else {
             return Err(AppError::Internal("temp upload disappeared".into()));
         };
-        crate::service::fs::quota::reserve_upload_bytes(
-            &state.repos,
-            repo_id,
-            &upload_id.to_string(),
-            file_size as i64,
-            state.config().storage.default_user_quota_bytes,
-        )
-        .await?;
+        state
+            .quota_service()
+            .reserve_upload_bytes(
+                repo_id,
+                &upload_id.to_string(),
+                file_size as i64,
+                state.config().storage.default_user_quota_bytes,
+            )
+            .await?;
     }
 
     temp_mgr
@@ -655,14 +656,9 @@ async fn try_handle_chunked(
                 // (referenced ones are kept) and releases its reservation. Doing
                 // this only for quota failures let every other error hold the disk
                 // until the stale-upload reaper.
-                temp_mgr
-                    .abort(
-                        &state.repos,
-                        &scope,
-                        repo_id,
-                        &file_path,
-                        &state.block_store,
-                    )
+                state
+                    .upload_cleanup_service()
+                    .abort_temp_upload(temp_mgr, &scope, repo_id, &file_path, &state.block_store)
                     .await;
                 return Err(e);
             }
@@ -678,14 +674,9 @@ async fn try_handle_chunked(
     // Fallback path: stream the temp file through the CDC chunker so the whole
     // file is never buffered in memory, then commit the resulting block ids.
     let Some(stream) = temp_mgr.read_stream(&scope, repo_id, &file_path).await else {
-        temp_mgr
-            .abort(
-                &state.repos,
-                &scope,
-                repo_id,
-                &file_path,
-                &state.block_store,
-            )
+        state
+            .upload_cleanup_service()
+            .abort_temp_upload(temp_mgr, &scope, repo_id, &file_path, &state.block_store)
             .await;
         return Err(AppError::Internal(
             "failed to open assembled temp file".into(),
@@ -710,14 +701,9 @@ async fn try_handle_chunked(
             temp_mgr
                 .record_new_blocks(&scope, repo_id, &file_path, &new_block_ids)
                 .await;
-            temp_mgr
-                .abort(
-                    &state.repos,
-                    &scope,
-                    repo_id,
-                    &file_path,
-                    &state.block_store,
-                )
+            state
+                .upload_cleanup_service()
+                .abort_temp_upload(temp_mgr, &scope, repo_id, &file_path, &state.block_store)
                 .await;
             return Err(e);
         }
@@ -730,14 +716,9 @@ async fn try_handle_chunked(
 
     // The streamed total must match the declared file size.
     if total_size as u64 != file_size {
-        temp_mgr
-            .abort(
-                &state.repos,
-                &scope,
-                repo_id,
-                &file_path,
-                &state.block_store,
-            )
+        state
+            .upload_cleanup_service()
+            .abort_temp_upload(temp_mgr, &scope, repo_id, &file_path, &state.block_store)
             .await;
         return Err(AppError::Internal(format!(
             "assembled file size {total_size} does not match expected {file_size}"
@@ -765,14 +746,9 @@ async fn try_handle_chunked(
         Ok(v) => v,
         Err(e) => {
             // As in the fast path: every failed commit aborts the temp upload.
-            temp_mgr
-                .abort(
-                    &state.repos,
-                    &scope,
-                    repo_id,
-                    &file_path,
-                    &state.block_store,
-                )
+            state
+                .upload_cleanup_service()
+                .abort_temp_upload(temp_mgr, &scope, repo_id, &file_path, &state.block_store)
                 .await;
             return Err(e);
         }
@@ -1238,14 +1214,15 @@ pub(crate) async fn read_parts(
 
     let result = read_parts_inner(state, mode, body, headers, max_files, &mut written).await;
     if result.is_err() {
-        cleanup_block_ids(
-            &state.repos,
-            &state.file_service(),
-            &repo_id,
-            &written,
-            release_reservations,
-        )
-        .await;
+        state
+            .upload_cleanup_service()
+            .cleanup_block_ids(
+                &state.file_service(),
+                &repo_id,
+                &written,
+                release_reservations,
+            )
+            .await;
     }
     result
 }
@@ -1644,8 +1621,7 @@ async fn finish_update(
     range: Option<&str>,
     style: ReplyStyle,
 ) -> Result<axum::response::Response, AppError> {
-    let mut guard = UncommittedBlocks::new(
-        state.repos.clone(),
+    let mut guard = state.upload_cleanup_service().uncommitted_blocks(
         state.file_service(),
         auth.repo_id.clone(),
         parts.written_block_ids(),
@@ -1683,8 +1659,7 @@ pub async fn upload_aj_token(
     let query = query_params(&uri);
     // Created before target resolution: a malformed parent_dir or name must not
     // leave the streamed blocks behind.
-    let mut guard = UncommittedBlocks::new(
-        state.repos.clone(),
+    let mut guard = state.upload_cleanup_service().uncommitted_blocks(
         state.file_service(),
         auth.repo_id.clone(),
         parts.written_block_ids(),
@@ -1710,7 +1685,9 @@ pub async fn upload_aj_token(
         return Ok(finished.response);
     }
     if let Some(link_id) = auth.token().upload_link_id {
-        upload_link_service::increment_upload_view_cnt(state.repos.clone(), link_id);
+        state
+            .upload_link_service()
+            .increment_upload_view_cnt(link_id);
     }
     Ok(finished.response)
 }
@@ -1737,8 +1714,7 @@ pub async fn upload_api(
 
     // Like the `-aj` token form, a missing `parent_dir` means the directory the
     // link was minted for; the desktop client sends it, older bodies may not.
-    let mut guard = UncommittedBlocks::new(
-        state.repos.clone(),
+    let mut guard = state.upload_cleanup_service().uncommitted_blocks(
         state.file_service(),
         auth.repo_id.clone(),
         parts.written_block_ids(),
@@ -2024,7 +2000,9 @@ async fn commit_blocks(
                 // The service removed the blocks this request created; drop
                 // their pre-charge as well.
                 for id in &new_block_ids {
-                    crate::service::fs::quota::release_block_bytes(&state.repos, &info.repo_id, id)
+                    state
+                        .quota_service()
+                        .release_block_bytes(&info.repo_id, id)
                         .await;
                 }
             }
@@ -2033,7 +2011,10 @@ async fn commit_blocks(
     };
 
     // The blocks are referenced by HEAD now; their uncommitted reservations end.
-    crate::service::fs::quota::release_blocks(&state.repos, &info.repo_id, &block_ids).await;
+    state
+        .quota_service()
+        .release_blocks(&info.repo_id, &block_ids)
+        .await;
 
     Ok(reply_committed(
         ReplyStyle::PlainOrJson {
@@ -2076,11 +2057,14 @@ async fn block_auth(
     // membership, but that may have been revoked since (matches download). The
     // owner comes back from the same row so the per-block quota reservation does
     // not look it up again.
-    let owner = crate::service::permission::PermissionService::new(state.repos.clone())
+    let owner = state
+        .permission_service()
         .repo_write_owner(&info.repo_id, info.user_id)
         .await?;
 
-    if RepoService::encryption(&state.repos, &info.repo_id)
+    if state
+        .repo_service()
+        .encryption(&info.repo_id)
         .await?
         .is_some_and(|crypto| crypto.encrypted)
     {
@@ -2125,8 +2109,7 @@ pub async fn upload_blks_api(
     // well as deleting blocks when the request fails before a commit references
     // them.
     let written = parts.written_block_ids();
-    let mut guard = UncommittedBlocks::new(
-        state.repos.clone(),
+    let mut guard = state.upload_cleanup_service().uncommitted_blocks(
         state.file_service(),
         info.repo_id.clone(),
         written,

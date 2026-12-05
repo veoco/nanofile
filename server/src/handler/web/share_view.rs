@@ -11,9 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use crate::AppState;
-use crate::fs::core::download::Downloader;
-use crate::fs::core::tree::{read_fs_dir_data, resolve_fs_id};
-use crate::fs::zip::{ZipLimits, acquire_zip_permit, collect_dir_entries, stream_zip};
+use crate::fs::zip::{ZipLimits, acquire_zip_permit, stream_zip};
 use crate::i18n::I18n;
 use crate::ui::files::BreadcrumbItem;
 use crate::ui::format_size;
@@ -94,7 +92,9 @@ async fn resolve_file_meta(
     repo_id: &str,
     path: &str,
 ) -> Result<(FsFileData, Vec<String>), AppError> {
-    Downloader::resolve_blocks(&state.repos, repo_id, path)
+    state
+        .fs_protocol_service()
+        .resolve_blocks(repo_id, path)
         .await
         .map_err(|_| AppError::NotFound("File not found".into()))
 }
@@ -136,7 +136,7 @@ pub async fn shared_file_view(
             .unwrap_or(&link.path)
             .to_string();
 
-        crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
+        state.share_link_service().increment_view_cnt(link.id);
 
         let disposition = crate::http::download::content_disposition(&filename, true);
         let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
@@ -162,7 +162,7 @@ pub async fn shared_file_view(
 
     let (_file_data, _block_ids) = resolve_file_meta(&state, &link.repo_id, &link.path).await?;
 
-    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
+    state.share_link_service().increment_view_cnt(link.id);
 
     let file_name = link
         .path
@@ -276,7 +276,9 @@ pub async fn shared_dir_view(
         super::link_gate::Gate::Password(response) => return Ok(response),
     };
 
-    let head = crate::fs::core::repo_head(&state.repos, &link.repo_id)
+    let head = state
+        .fs_protocol_service()
+        .repo_head(&link.repo_id)
         .await
         .map_err(|e| match e {
             AppError::NotFound(_) => AppError::NotFound("Repo not found".into()),
@@ -302,20 +304,21 @@ pub async fn shared_dir_view(
         // Gate the expensive tree walk too, so a flood of anonymous link-token
         // requests can't bypass the global zip concurrency cap.
         let permit = acquire_zip_permit().await?;
-        let files = collect_dir_entries(
-            &state.repos,
-            &link.repo_id,
-            &head.root_id,
-            &link.path,
-            &dir_name,
-            ZipLimits {
-                max_entries: state.config().storage.max_zip_entries,
-                max_bytes: state.config().storage.max_zip_bytes,
-            },
-        )
-        .await?;
+        let files = state
+            .fs_protocol_service()
+            .collect_dir_entries(
+                &link.repo_id,
+                &head.root_id,
+                &link.path,
+                &dir_name,
+                ZipLimits {
+                    max_entries: state.config().storage.max_zip_entries,
+                    max_bytes: state.config().storage.max_zip_bytes,
+                },
+            )
+            .await?;
 
-        crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
+        state.share_link_service().increment_view_cnt(link.id);
         let stream = stream_zip(
             link.repo_id.clone(),
             state.block_store.clone(),
@@ -344,17 +347,21 @@ pub async fn shared_dir_view(
     // branch above; it walks the tree and renders a page, so it shares the limiter
     // (otherwise a leaked link could amplify database load without one).
     check_share_download_rate(&state, &addr, &headers)?;
-    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
+    state.share_link_service().increment_view_cnt(link.id);
 
     // Resolve the requested directory, clamped to the shared subtree (no `?p=../other-dir`).
     let sub_path = params.get("p").map(|s| s.as_str()).unwrap_or("/");
     let current_path = resolve_share_subpath(&link, sub_path)?;
 
-    let dir_id = resolve_fs_id(&state.repos, &link.repo_id, &head.root_id, &current_path)
+    let dir_id = state
+        .fs_protocol_service()
+        .resolve_fs_id(&link.repo_id, &head.root_id, &current_path)
         .await
         .map_err(|_| AppError::NotFound("Directory not found".into()))?;
 
-    let dir_data = read_fs_dir_data(&state.repos, &link.repo_id, &dir_id)
+    let dir_data = state
+        .fs_protocol_service()
+        .read_fs_dir_data(&link.repo_id, &dir_id)
         .await
         .map_err(|_| AppError::NotFound("Directory not found".into()))?;
 
@@ -517,7 +524,7 @@ pub async fn shared_dir_file_view(
 
     let (file_data, block_ids) = resolve_file_meta(&state, &link.repo_id, &full_path).await?;
 
-    crate::service::sharing::share::increment_view_cnt(&state.repos, link.id);
+    state.share_link_service().increment_view_cnt(link.id);
 
     let filename = full_path
         .rsplit_once('/')
