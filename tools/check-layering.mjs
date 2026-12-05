@@ -85,62 +85,11 @@ const ALLOWED = [
 // mechanism stays so a future regression can be recorded explicitly.
 const DEBT = [];
 
-// Known debt of the second kind: adapters in a module that may not reference
-// `repository` read repository rows through `state.repos.<facade>.` instead of
-// going through a service. Same ratchet as `DEBT`: only the files listed here
-// may keep the edge; everything else fails the gate.
-// Known debt of the second kind: adapters in a module that may not reference
-// `repository` read repository rows through `state.repos.<facade>.` instead of
-// going through a service. Same ratchet as `DEBT`: only the files listed here
-// may keep the edge; everything else fails the gate.
-// Known debt of the second kind: adapters in a module that may not reference
-// `repository` read repository rows through `state.repos.<facade>.` instead of
-// going through a service. Same ratchet as `DEBT`: only the files listed here
-// may keep the edge; everything else fails the gate.
-const DEBT_HANDLE = [
-  {
-    from: "handler",
-    files: [
-      "handler/api_key.rs",
-      "handler/chunked_upload.rs",
-      "handler/device_wipe.rs",
-      "handler/file.rs",
-      "handler/reindex.rs",
-      "handler/repo_password.rs",
-      "handler/sync/block.rs",
-      "handler/sync/fs.rs",
-      "handler/sync/jwt_token.rs",
-      "handler/sync/quota.rs",
-      "handler/trash.rs",
-      "handler/users.rs",
-      "handler/web/download.rs",
-      "handler/web/upload.rs",
-      "handler/web/zip_download.rs",
-    ],
-    reason: "protocol/page adapters still query repository rows directly; move each query into the service that owns it",
-  },
-  {
-    from: "ui",
-    files: [
-      "ui/activities.rs",
-      "ui/api_keys.rs",
-      "ui/auth.rs",
-      "ui/auth_extractor.rs",
-      "ui/email.rs",
-      "ui/repos.rs",
-      "ui/settings.rs",
-      "ui/starred.rs",
-    ],
-    reason: "pages still query the rows they render directly; drain them behind services",
-  },
-  {
-    from: "webdav",
-    files: [
-      "webdav/auth.rs",
-    ],
-    reason: "the WebDAV auth helper still reads repository rows directly",
-  },
-];
+// Known handle debt. Empty: the admin pages, the file browser and the protocol
+// adapters now read through services, so any `state.repos.<facade>.` access (or
+// its local alias) fails the gate immediately. Passing the aggregate itself to a
+// service (`&state.repos`, `state.repos.clone()`) stays allowed.
+const DEBT_HANDLE = [];
 
 const TOP_LEVEL = new Set([
   "app", "body_limit", "console", "desktop", "domain", "face_tags", "filters", "fs",

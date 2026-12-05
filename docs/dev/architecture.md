@@ -92,15 +92,16 @@ direction and file, and a file outside it fails, so the debt cannot grow.
 `--report` also names entries that no longer match; those are safe to delete as
 their migration lands.
 
-The type-path baseline is empty: the file browser, the admin task console, the
-sandbox settings probe, the shared/upload link pages, the trash page, the auth
-pages and WebDAV all read through services now (`service::fs::browse`,
-`service::admin::tasks`, `service::admin::sandbox_page`, `service::sharing::page`,
-`service::fs::tree`, `service::auth::{session,client_login,two_factor}`), so any
-`crate::` reference in a forbidden direction fails immediately. The handle
-baseline still lists the `handler` and `ui` files that query repository rows
-directly (mainly the user, token and remaining link reads); that per-file list is
-the remaining debt and cannot grow.
+Both baselines are empty. The file browser, the admin task console, the sandbox
+settings probe, the shared/upload link pages, the trash page, the activity,
+starred, email and account pages, the auth pages and WebDAV all read through
+services now (`service::fs::{browse,tree}`, `service::admin::{tasks,sandbox_page}`,
+`service::sharing::page`, `service::activity`, `service::mail::admin`,
+`service::auth::{session,client_login,two_factor}`, `service::permission`), so a
+`crate::` reference in a forbidden direction fails immediately, and an adapter
+that reads `state.repos.<facade>` itself (or through a `let repos = &state.repos`
+alias) fails as well. Keep it that way: put new queries in the service that owns
+them and pass the aggregate only as a service argument.
 
 ## Request flow
 
