@@ -7,6 +7,7 @@ pub mod admin;
 pub mod api_key;
 pub mod auth;
 pub mod credential;
+pub mod facades;
 pub mod face_tags;
 pub mod fs;
 pub mod index;

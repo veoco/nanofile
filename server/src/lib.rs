@@ -743,4 +743,199 @@ impl AppState {
             self.index_scheduler(),
         )
     }
+
+    /// The account-profile service.
+    pub fn account_service(&self) -> crate::service::user::account::AccountService {
+        crate::service::user::account::AccountService::new(self.repos.clone())
+    }
+
+    /// The credential inventory service (browser sessions, API keys, sync tokens).
+    pub fn credential_service(&self) -> crate::service::credential::CredentialService {
+        crate::service::credential::CredentialService::new(self.repos.clone())
+    }
+
+    /// The device-unlink service.
+    pub fn device_service(&self) -> crate::service::user::device::DeviceService {
+        crate::service::user::device::DeviceService::new(self.repos.clone())
+    }
+
+    /// The two-factor settings service.
+    pub fn two_factor_service(&self) -> crate::service::auth::two_factor::TwoFactorService {
+        crate::service::auth::two_factor::TwoFactorService::new(self.repos.clone())
+    }
+
+    /// The invitation-code service.
+    pub fn invitation_service(&self) -> crate::service::user::invitation::InvitationService {
+        crate::service::user::invitation::InvitationService::new(self.repos.clone())
+    }
+
+    /// The account registration service.
+    pub fn registration_service(&self) -> crate::service::auth::registration::RegistrationService {
+        crate::service::auth::registration::RegistrationService::new(self.repos.clone())
+    }
+
+    /// The password-reset service, able to revoke in-memory capability URLs on a reset.
+    pub fn password_reset_service(
+        &self,
+    ) -> crate::service::auth::password_reset::PasswordResetService {
+        crate::service::auth::password_reset::PasswordResetService::with_token_manager(
+            self.repos.clone(),
+            self.token_manager.clone(),
+        )
+    }
+
+    /// The email-verification service.
+    pub fn email_verification_service(
+        &self,
+    ) -> crate::service::auth::email_verification::EmailVerificationService {
+        crate::service::auth::email_verification::EmailVerificationService::new(self.repos.clone())
+    }
+
+    /// The library-share admin service; `site_origin` is the absolute origin the
+    /// page links are built from.
+    pub fn library_share_service(
+        &self,
+        site_origin: &str,
+    ) -> crate::service::sharing::library::LibraryShareService {
+        crate::service::sharing::library::LibraryShareService::new(
+            self.repos.clone(),
+            site_origin.to_string(),
+        )
+    }
+
+    /// The membership permission checks.
+    pub fn permission_service(&self) -> crate::service::permission::PermissionService {
+        crate::service::permission::PermissionService::new(self.repos.clone())
+    }
+
+    /// The repository-tree reader (head, directory listings, file reads).
+    pub fn repo_tree_service(&self) -> crate::service::fs::tree::RepoTree {
+        crate::service::fs::tree::RepoTree::new(self.repos.clone())
+    }
+
+    /// Trash and deleted-library operations.
+    pub fn trash_service(&self) -> crate::service::facades::TrashFacade {
+        crate::service::facades::TrashFacade::new(self.repos.clone())
+    }
+
+    /// Share-link reads and mutations.
+    pub fn share_link_service(&self) -> crate::service::facades::ShareLinkFacade {
+        crate::service::facades::ShareLinkFacade::new(self.repos.clone())
+    }
+
+    /// Upload-link reads and mutations.
+    pub fn upload_link_service(&self) -> crate::service::facades::UploadLinkFacade {
+        crate::service::facades::UploadLinkFacade::new(self.repos.clone())
+    }
+
+    /// The shares pages' combined link read model.
+    pub fn sharing_page_service(&self) -> crate::service::facades::SharingPageFacade {
+        crate::service::facades::SharingPageFacade::new(self.repos.clone())
+    }
+
+    /// Library metadata, listing and sync-token operations.
+    pub fn repo_service(&self) -> crate::service::facades::RepoFacade {
+        crate::service::facades::RepoFacade::new(self.repos.clone())
+    }
+
+    /// Unified API key management.
+    pub fn api_key_service(&self) -> crate::service::facades::ApiKeyFacade {
+        crate::service::facades::ApiKeyFacade::new(self.repos.clone())
+    }
+
+    /// File history and historical reversion.
+    pub fn history_service(&self) -> crate::service::facades::HistoryFacade {
+        crate::service::facades::HistoryFacade::new(self.repos.clone())
+    }
+
+    /// Web UI file-browser and preview data assembly.
+    pub fn browse_service(&self) -> crate::service::facades::BrowseFacade {
+        crate::service::facades::BrowseFacade::new(self.repos.clone())
+    }
+
+    /// Storage-quota reservations and releases.
+    pub fn quota_service(&self) -> crate::service::facades::QuotaFacade {
+        crate::service::facades::QuotaFacade::new(self.repos.clone())
+    }
+
+    /// Directory-listing display fields (modifier names, file locks).
+    pub fn dir_meta_service(&self) -> crate::service::facades::DirFacade {
+        crate::service::facades::DirFacade::new(self.repos.clone())
+    }
+
+    /// Activity-log reads.
+    pub fn activity_service(&self) -> crate::service::facades::ActivityFacade {
+        crate::service::facades::ActivityFacade::new(self.repos.clone())
+    }
+
+    /// The sysadmin outbox read model and row actions.
+    pub fn mail_admin_service(&self) -> crate::service::facades::MailAdminFacade {
+        crate::service::facades::MailAdminFacade::new(self.repos.clone())
+    }
+
+    /// The task-system run list page.
+    pub fn admin_task_service(&self) -> crate::service::facades::AdminTaskFacade {
+        crate::service::facades::AdminTaskFacade::new(self.repos.clone())
+    }
+
+    /// Account-state reads for the request extractors.
+    pub fn account_state_service(&self) -> crate::service::facades::AccountStateFacade {
+        crate::service::facades::AccountStateFacade::new(self.repos.clone())
+    }
+
+    /// Browser-session and credential lifecycle operations.
+    pub fn session_service(&self) -> crate::service::facades::SessionFacade {
+        crate::service::facades::SessionFacade::new(self.repos.clone())
+    }
+
+    /// The desktop client's one-time login handoff.
+    pub fn client_login_service(&self) -> crate::service::facades::ClientLoginFacade {
+        crate::service::facades::ClientLoginFacade::new(self.repos.clone())
+    }
+
+    /// Request credential resolution for the API, sync and WebDAV extractors.
+    pub fn request_auth_service(&self) -> crate::service::facades::RequestAuthFacade {
+        crate::service::facades::RequestAuthFacade::new(self.repos.clone())
+    }
+
+    /// Protocol-level filesystem reads.
+    pub fn fs_protocol_service(&self) -> crate::service::facades::FsProtocolFacade {
+        crate::service::facades::FsProtocolFacade::new(self.repos.clone())
+    }
+
+    /// Request-scoped cleanup of uncommitted upload blocks.
+    pub fn upload_cleanup_service(&self) -> crate::service::facades::UploadCleanupFacade {
+        crate::service::facades::UploadCleanupFacade::new(self.repos.clone())
+    }
+
+    /// Encrypted-library password verifier operations.
+    pub fn password_service(&self) -> crate::service::facades::PasswordFacade {
+        crate::service::facades::PasswordFacade::new(self.repos.clone())
+    }
+
+    /// In-place file renames (commit + index scheduling).
+    pub fn file_mutation_service(&self) -> crate::service::facades::FileMutationFacade {
+        crate::service::facades::FileMutationFacade::new(self.repos.clone())
+    }
+
+    /// The full-text indexing service for an explicit file operation.
+    pub fn index_service(&self) -> Result<crate::service::index::IndexService, AppError> {
+        let indexer = self.text_indexer()?.clone();
+        Ok(crate::service::index::IndexService::new(
+            self.repos.clone(),
+            self.block_store.clone(),
+            indexer,
+            self.config.clone(),
+        ))
+    }
+
+    /// The cached left-panel library list for the Web UI shell.
+    pub async fn left_panel_repos(
+        &self,
+        user_id: i32,
+    ) -> Result<Vec<crate::service::repo::service::LeftPanelRepo>, AppError> {
+        self.left_panel_cache
+            .get_for_user(&self.repos, user_id)
+            .await
+    }
 }
