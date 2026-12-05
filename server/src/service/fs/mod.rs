@@ -1,3 +1,4 @@
+pub mod browse;
 pub mod delete;
 pub mod dir;
 pub mod exif;

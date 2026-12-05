@@ -10,13 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::AppState;
-use crate::fs::core::download::Downloader;
 use crate::i18n::I18n;
+use crate::service::fs::browse::{self, BrowseTag};
 use crate::service::urls::encode_repo_path;
 use base::error::AppError;
 use base::mime::{ext_of, mime_guess};
 use infra::common::DirEntry;
-use infra::common::util::{basename, parent_path_from};
+use infra::common::util::parent_path_from;
 
 use super::auth_extractor::WebUser;
 
@@ -286,14 +286,6 @@ pub fn sort_entries(entries: &mut [FileEntry], sort: &str, sort_order: &str) {
     });
 }
 
-fn entry_full_path(path: &str, name: &str) -> String {
-    if path == "/" {
-        format!("/{name}")
-    } else {
-        format!("{}/{}", path.trim_end_matches('/'), name)
-    }
-}
-
 /// Sort dirents exactly like `sort_entries` sorts `FileEntry`.
 fn sort_dirents(dirents: &mut [DirEntry], sort: &str, sort_order: &str) {
     dirents.sort_by(|a, b| {
@@ -336,7 +328,7 @@ fn build_file_entry(
     } else {
         format!("{}/{}", path.trim_start_matches('/'), e.name)
     };
-    let full_path = entry_full_path(path, &e.name);
+    let full_path = browse::entry_full_path(path, &e.name);
     let is_previewable = is_previewable_file(&e.name);
     let ext = if e.entry_type == "file" {
         file_extension(&e.name)
@@ -426,30 +418,29 @@ fn tag_display_name(t: &I18n, label_key: Option<&str>, name: &str) -> String {
     }
 }
 
+/// Group the stored tag rows the browse service returned into per-path chips and
+/// the folder's filter chips, translating automatic labels for this viewer.
 fn build_tags_map(
-    details: Vec<crate::repository::file_tag::TagOnPath>,
+    details: Vec<BrowseTag>,
     t: &I18n,
 ) -> (HashMap<String, Vec<TagChip>>, Vec<TagChip>) {
     let mut tags_by_path: HashMap<String, Vec<TagChip>> = HashMap::new();
     let mut folder_tags: Vec<TagChip> = Vec::new();
     for d in details {
-        let label = tag_display_name(t, d.tag_label_key.as_deref(), &d.tag_name);
+        let label = tag_display_name(t, d.label_key.as_deref(), &d.name);
         let chip = TagChip {
-            name: d.tag_name.clone(),
+            name: d.name.clone(),
             label: label.clone(),
-            color: d.tag_color.clone(),
-            source: d.tag_source.clone(),
+            color: d.color.clone(),
+            source: d.source.clone(),
         };
-        tags_by_path
-            .entry(d.file_path.clone())
-            .or_default()
-            .push(chip);
-        if !folder_tags.iter().any(|t| t.name == d.tag_name) {
+        tags_by_path.entry(d.path.clone()).or_default().push(chip);
+        if !folder_tags.iter().any(|t| t.name == d.name) {
             folder_tags.push(TagChip {
-                name: d.tag_name,
+                name: d.name,
                 label,
-                color: d.tag_color,
-                source: d.tag_source,
+                color: d.color,
+                source: d.source,
             });
         }
     }
@@ -562,15 +553,6 @@ pub struct FileBrowserQuery {
     pub tag: Option<String>,
 }
 
-async fn verify_repo_access(
-    member_repo: &dyn crate::repository::member::MemberRepository,
-    user_id: i32,
-    repo_id: &str,
-) -> Result<(), AppError> {
-    crate::service::permission::check_repo_read_permission(member_repo, repo_id, user_id).await?;
-    Ok(())
-}
-
 /// GET /library/{id}/{name}/ — repo file browser (root).
 pub async fn file_browser_root(
     user: WebUser,
@@ -646,55 +628,9 @@ async fn file_browser_inner(
     query: FileBrowserQuery,
 ) -> Result<impl IntoResponse, AppError> {
     let t = I18n::get(user.language.as_deref());
-    let repos = &state.repos;
-    verify_repo_access(state.repos.member.as_ref(), user.user_id, &repo_id).await?;
 
-    let repo_record = repos
-        .repo
-        .find_by_id(&repo_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Repository not found".to_string()))?;
-
-    // Media / image / text extensions are unambiguously files: serve the preview page
-    // directly; if the name is a directory the preview errors and we fall back.
-    let file_name = path.rsplit('/').next().unwrap_or("");
-    if is_video_file(file_name) || is_audio_file(file_name) || is_previewable_file(file_name) {
-        match serve_file(
-            user.clone(),
-            state.clone(),
-            repo_id.clone(),
-            path.clone(),
-            query.clone(),
-        )
-        .await
-        {
-            Ok(resp) => return Ok(resp.into_response()),
-            Err(_) => {
-                // Not a file — fall through to the directory listing.
-            }
-        }
-    }
-
-    // List directory entries from the FS object tree; a path that is a file falls
-    // through to file serving. For root `/`, errors mean an empty repo.
-    let entries_result =
-        crate::service::fs::dir::list_dir_from_fs_tree(repos, &repo_id, &path).await;
-
-    let entries_data = match entries_result {
-        Ok(data) => data,
-        Err(_e) if path == "/" => (String::new(), vec![]),
-        Err(AppError::NotFound(_)) => {
-            return serve_file(user, state, repo_id, path, query)
-                .await
-                .map(IntoResponse::into_response);
-        }
-        Err(e) => {
-            // Database errors, I/O errors — do NOT mask these as 500 Internal.
-            return Err(e);
-        }
-    };
-
-    // Pagination state is needed before the tag/star lookup width can be decided.
+    // Pagination/view/sort are pure query state, so they are decided before the
+    // service load: the tag lookup width depends on them.
     // Both bounds are clamped: `page` is multiplied by `per_page`, so an unbounded
     // value is one request away from an overflow (panic in debug, huge OFFSET).
     let per_page = query.per_page.unwrap_or(200).clamp(1, 500) as usize;
@@ -723,29 +659,52 @@ async fn file_browser_inner(
     // (`view=all`) or a filter must scan before paginating; partials narrow to the page.
     let needs_full_tags = has_tag_filter || render_view == "all";
 
+    // Permission, library name, listing and (when the whole folder needs them) the
+    // folder's tag rows are one service page load. A path that is not a directory
+    // has no listing: it falls through to file serving.
+    let browser_page =
+        match browse::load_page(&state.repos, user.user_id, &repo_id, &path, needs_full_tags).await
+        {
+            Ok(page) => page,
+            Err(browse::LoadPageError::NotADirectory) => {
+                return serve_file(user, state, repo_id, path, query)
+                    .await
+                    .map(IntoResponse::into_response);
+            }
+            // Database errors, I/O errors — do NOT mask these as 500 Internal.
+            Err(browse::LoadPageError::Failed(e)) => return Err(e),
+        };
+    let repo_name = browser_page.repo_name;
+
+    // Media / image / text extensions are unambiguously files: serve the preview page
+    // directly; if the name is a directory the preview errors and we fall back.
+    let file_name = path.rsplit('/').next().unwrap_or("");
+    if is_video_file(file_name) || is_audio_file(file_name) || is_previewable_file(file_name) {
+        match serve_file(
+            user.clone(),
+            state.clone(),
+            repo_id.clone(),
+            path.clone(),
+            query.clone(),
+        )
+        .await
+        {
+            Ok(resp) => return Ok(resp.into_response()),
+            Err(_) => {
+                // Not a file — fall through to the directory listing.
+            }
+        }
+    }
+
     // Sort/filter/paginate on lightweight dirents first, then build `FileEntry`
     // only for the page slice: cost tracks page size, not folder size.
-    let mut dirents = entries_data.1;
-
-    let mut tags_by_path: HashMap<String, Vec<TagChip>> = HashMap::new();
-    let mut folder_tags: Vec<TagChip> = Vec::new();
-    if needs_full_tags {
-        let folder_paths: Vec<String> = dirents
-            .iter()
-            .map(|e| entry_full_path(&path, &e.name))
-            .collect();
-        let tag_details = state
-            .repos
-            .file_tag
-            .find_tag_details_by_paths(&repo_id, &folder_paths)
-            .await?;
-        (tags_by_path, folder_tags) = build_tags_map(tag_details, t);
-    }
+    let mut dirents = browser_page.entries;
+    let (mut tags_by_path, mut folder_tags) = build_tags_map(browser_page.tags, t);
 
     // Apply the tag filter (current folder only, non-recursive).
     if let Some(tag) = query.tag.as_deref().filter(|t| !t.is_empty()) {
         dirents.retain(|e| {
-            let full_path = entry_full_path(&path, &e.name);
+            let full_path = browse::entry_full_path(&path, &e.name);
             tags_by_path
                 .get(&full_path)
                 .map(|chips| chips.iter().any(|c| c.name == tag))
@@ -803,31 +762,22 @@ async fn file_browser_inner(
     // The star lookup covers only the page; so does the tag lookup unless it needs the folder.
     let mut page_paths: Vec<String> = Vec::with_capacity(list_slice.len() + gallery_slice.len());
     for d in &list_slice {
-        page_paths.push(entry_full_path(&path, &d.name));
+        page_paths.push(browse::entry_full_path(&path, &d.name));
     }
     for d in &gallery_slice {
-        let full_path = entry_full_path(&path, &d.name);
+        let full_path = browse::entry_full_path(&path, &d.name);
         if !page_paths.contains(&full_path) {
             page_paths.push(full_path);
         }
     }
 
     if !needs_full_tags {
-        let tag_details = state
-            .repos
-            .file_tag
-            .find_tag_details_by_paths(&repo_id, &page_paths)
-            .await?;
+        let tag_details = browse::tags_for_paths(&state.repos, &repo_id, &page_paths).await?;
         (tags_by_path, folder_tags) = build_tags_map(tag_details, t);
     }
 
-    let starred_set: HashSet<String> = repos
-        .starred
-        .find_by_user_repo_and_paths(user.user_id, &repo_id, &page_paths)
-        .await?
-        .into_iter()
-        .map(|s| s.path.trim_end_matches('/').to_string())
-        .collect();
+    let starred_set: HashSet<String> =
+        browse::starred_paths(&state.repos, user.user_id, &repo_id, &page_paths).await?;
 
     let entries: Vec<FileEntry> = list_slice
         .iter()
@@ -857,7 +807,7 @@ async fn file_browser_inner(
         let tpl = FileBrowserCoreTemplate {
             urls: crate::static_assets::template_urls(),
             t,
-            repo_name: repo_record.name.clone(),
+            repo_name: repo_name.clone(),
             repo_id: repo_id.clone(),
             current_path: path.clone(),
             breadcrumbs: breadcrumbs.clone(),
@@ -892,7 +842,7 @@ async fn file_browser_inner(
             is_admin: ctx.is_admin,
             csrf_token: ctx.csrf_token,
             repo_id,
-            repo_name: repo_record.name,
+            repo_name,
             current_path: path,
             breadcrumbs,
             entries,
@@ -966,17 +916,12 @@ async fn serve_file(
 
     // Page context shared by the three preview pages, which render inside the app shell.
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
-    let size_display = get_file_size(&state.repos, &repo_id, &path)
-        .await
+    let preview = browse::load_preview(&state.repos, &repo_id, &path).await?;
+    let size_display = preview
+        .size
         .map(format_size)
-        .unwrap_or_else(|_| "?".to_string());
-    let repo_name = state
-        .repos
-        .repo
-        .find_by_id(&repo_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Repository not found".to_string()))?
-        .name;
+        .unwrap_or_else(|| "?".to_string());
+    let repo_name = preview.repo_name;
     let parent_path = parent_path_from(&path).trim_start_matches('/').to_string();
     let content = content_url(&repo_id, &path, false);
     let download = content_url(&repo_id, &path, true);
@@ -1024,12 +969,11 @@ async fn serve_file(
         .render()
     } else {
         // Cap the preview read so huge text files don't blow up memory.
-        let data = Downloader::download_file_limited(
+        let data = browse::read_preview(
             &state.repos,
+            &state.block_store,
             &repo_id,
             &path,
-            &state.block_store,
-            None,
             4 * 1024 * 1024,
         )
         .await
@@ -1058,45 +1002,6 @@ async fn serve_file(
     .map_err(|e| AppError::internal(e.to_string()))?;
 
     Ok(Html(html).into_response())
-}
-
-/// Resolve a file's size from the FS tree without downloading its content.
-async fn get_file_size(
-    repos: &crate::repository::Repositories,
-    repo_id: &str,
-    path: &str,
-) -> Result<i64, AppError> {
-    let head_root_id = crate::fs::core::repo_head(repos, repo_id)
-        .await?
-        .require_root()?;
-    let parent_path = parent_path_from(path);
-    let file_name = basename(path);
-
-    if parent_path == "/" {
-        let dir_data = crate::fs::core::read_fs_dir_data(repos, repo_id, &head_root_id)
-            .await
-            .map_err(|e| AppError::Internal(format!("read parent failed: {e}")))?;
-        return dir_data
-            .dirents
-            .iter()
-            .find(|d| d.name == file_name)
-            .map(|d| d.size)
-            .ok_or_else(|| AppError::NotFound("File not found".to_string()));
-    }
-
-    let parent_fs_id = crate::fs::core::resolve_fs_id(repos, repo_id, &head_root_id, parent_path)
-        .await
-        .map_err(|e| AppError::Internal(format!("resolve parent failed: {e}")))?;
-
-    let dir_data = crate::fs::core::read_fs_dir_data(repos, repo_id, &parent_fs_id)
-        .await
-        .map_err(|e| AppError::Internal(format!("read parent failed: {e}")))?;
-    dir_data
-        .dirents
-        .iter()
-        .find(|d| d.name == file_name)
-        .map(|d| d.size)
-        .ok_or_else(|| AppError::NotFound("File not found".to_string()))
 }
 
 fn urlencode_path(path: &str) -> String {
@@ -1439,13 +1344,12 @@ mod tests {
     #[test]
     fn a_tag_chip_keeps_its_stored_name_for_filtering() {
         let zh = I18n::get(Some("zh"));
-        let details = vec![crate::repository::file_tag::TagOnPath {
-            file_path: "/photo.jpg".to_string(),
-            tag_id: 1,
-            tag_name: "People".to_string(),
-            tag_color: "#3b82f6".to_string(),
-            tag_source: "vision".to_string(),
-            tag_label_key: Some("person_any".to_string()),
+        let details = vec![BrowseTag {
+            path: "/photo.jpg".to_string(),
+            name: "People".to_string(),
+            label_key: Some("person_any".to_string()),
+            color: "#3b82f6".to_string(),
+            source: "vision".to_string(),
         }];
         let (by_path, folder) = build_tags_map(details, zh);
         let chip = &by_path.get("/photo.jpg").expect("the path has a chip")[0];
