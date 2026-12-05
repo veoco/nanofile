@@ -662,18 +662,20 @@ async fn file_browser_inner(
     // Permission, library name, listing and (when the whole folder needs them) the
     // folder's tag rows are one service page load. A path that is not a directory
     // has no listing: it falls through to file serving.
-    let browser_page =
-        match browse::load_page(&state.repos, user.user_id, &repo_id, &path, needs_full_tags).await
-        {
-            Ok(page) => page,
-            Err(browse::LoadPageError::NotADirectory) => {
-                return serve_file(user, state, repo_id, path, query)
-                    .await
-                    .map(IntoResponse::into_response);
-            }
-            // Database errors, I/O errors — do NOT mask these as 500 Internal.
-            Err(browse::LoadPageError::Failed(e)) => return Err(e),
-        };
+    let browser_page = match state
+        .browse_service()
+        .load_page(user.user_id, &repo_id, &path, needs_full_tags)
+        .await
+    {
+        Ok(page) => page,
+        Err(browse::LoadPageError::NotADirectory) => {
+            return serve_file(user, state, repo_id, path, query)
+                .await
+                .map(IntoResponse::into_response);
+        }
+        // Database errors, I/O errors — do NOT mask these as 500 Internal.
+        Err(browse::LoadPageError::Failed(e)) => return Err(e),
+    };
     let repo_name = browser_page.repo_name;
 
     // Media / image / text extensions are unambiguously files: serve the preview page
@@ -772,12 +774,17 @@ async fn file_browser_inner(
     }
 
     if !needs_full_tags {
-        let tag_details = browse::tags_for_paths(&state.repos, &repo_id, &page_paths).await?;
+        let tag_details = state
+            .browse_service()
+            .tags_for_paths(&repo_id, &page_paths)
+            .await?;
         (tags_by_path, folder_tags) = build_tags_map(tag_details, t);
     }
 
-    let starred_set: HashSet<String> =
-        browse::starred_paths(&state.repos, user.user_id, &repo_id, &page_paths).await?;
+    let starred_set: HashSet<String> = state
+        .browse_service()
+        .starred_paths(user.user_id, &repo_id, &page_paths)
+        .await?;
 
     let entries: Vec<FileEntry> = list_slice
         .iter()
@@ -916,7 +923,7 @@ async fn serve_file(
 
     // Page context shared by the three preview pages, which render inside the app shell.
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
-    let preview = browse::load_preview(&state.repos, &repo_id, &path).await?;
+    let preview = state.browse_service().load_preview(&repo_id, &path).await?;
     let size_display = preview
         .size
         .map(format_size)
@@ -969,15 +976,11 @@ async fn serve_file(
         .render()
     } else {
         // Cap the preview read so huge text files don't blow up memory.
-        let data = browse::read_preview(
-            &state.repos,
-            &state.block_store,
-            &repo_id,
-            &path,
-            4 * 1024 * 1024,
-        )
-        .await
-        .map_err(|e| AppError::Internal(format!("download failed: {e}")))?;
+        let data = state
+            .browse_service()
+            .read_preview(&state.block_store, &repo_id, &path, 4 * 1024 * 1024)
+            .await
+            .map_err(|e| AppError::Internal(format!("download failed: {e}")))?;
         PreviewTextTemplate {
             urls: ctx.urls,
             t: ctx.t,

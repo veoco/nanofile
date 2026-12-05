@@ -21,10 +21,7 @@ pub struct PageCtx {
 }
 
 pub async fn build_page_ctx(state: &AppState, user: &WebUser) -> Result<PageCtx, AppError> {
-    let left_panel_repos = state
-        .left_panel_cache
-        .get_for_user(&state.repos, user.user_id)
-        .await?;
+    let left_panel_repos = state.left_panel_repos(user.user_id).await?;
     let csrf_token =
         crate::middleware::csrf::generate_csrf_token(&state.csrf_secret, &user.session_token);
     Ok(PageCtx {

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
-use crate::service::user::{InvitationInfo, InvitationService};
+use crate::service::user::InvitationInfo;
 use crate::ui::auth_extractor::WebUser;
 use base::error::AppError;
 
@@ -48,16 +48,13 @@ pub async fn list_invitations(
         return Err(AppError::Forbidden);
     }
 
-    let svc = InvitationService::new(state.repos.clone());
+    let svc = state.invitation_service();
     let invitations = svc.list_invitations(user.user_id).await?;
 
     let csrf_token =
         crate::middleware::csrf::generate_csrf_token(&state.csrf_secret, &user.session_token);
 
-    let left_panel_repos = state
-        .left_panel_cache
-        .get_for_user(&state.repos, user.user_id)
-        .await?;
+    let left_panel_repos = state.left_panel_repos(user.user_id).await?;
     let nav = crate::ui::settings::build_nav(
         &state,
         &user,
@@ -101,7 +98,7 @@ pub async fn generate_invitation(
         return Err(AppError::Forbidden);
     }
 
-    let svc = InvitationService::new(state.repos.clone());
+    let svc = state.invitation_service();
     svc.generate_invitation(user.user_id, form.email).await?;
 
     Ok((StatusCode::FOUND, [("Location", "/settings/invitations/")]).into_response())
@@ -123,7 +120,7 @@ pub async fn delete_invitation(
         return Err(AppError::Forbidden);
     }
 
-    let svc = InvitationService::new(state.repos.clone());
+    let svc = state.invitation_service();
     svc.delete_invitation(user.user_id, id).await?;
 
     Ok((StatusCode::FOUND, [("Location", "/settings/invitations/")]).into_response())

@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
-use crate::service::activity::load_activity_page;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -124,7 +123,10 @@ pub async fn activities_page(
 ) -> Result<Html<String>, AppError> {
     // The service resolves the library and author names in batch; the page keeps
     // labels, avatars and layout. The row renders at most four names.
-    let rows = load_activity_page(&state.repos, user.user_id, 50, 4).await?;
+    let rows = state
+        .activity_service()
+        .load_activity_page(user.user_id, 50, 4)
+        .await?;
 
     let t = I18n::get(user.language.as_deref());
 

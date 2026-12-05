@@ -57,12 +57,10 @@ pub async fn list_repos(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let rows = crate::service::repo::service::RepoService::load_repo_access(
-        &state.repos,
-        user.user_id,
-        &user.email,
-    )
-    .await?;
+    let rows = state
+        .repo_service()
+        .load_repo_access(user.user_id, &user.email)
+        .await?;
 
     let mut repos = Vec::with_capacity(rows.len());
     for row in rows {

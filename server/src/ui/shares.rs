@@ -117,18 +117,19 @@ pub async fn create_share(
         form.csrf_token.as_deref(),
     )?;
 
-    crate::service::sharing::share::create_share_link_impl(
-        &state.repos,
-        &state.config(),
-        &form.repo_id,
-        &form.path,
-        None,
-        None,
-        None,
-        user.user_id,
-        &crate::domain::permission::RepoScope::all(),
-    )
-    .await?;
+    state
+        .share_link_service()
+        .create_share_link_impl(
+            &state.config(),
+            &form.repo_id,
+            &form.path,
+            None,
+            None,
+            None,
+            user.user_id,
+            &crate::domain::permission::RepoScope::all(),
+        )
+        .await?;
 
     Ok((StatusCode::FOUND, [("Location", "/shares/")]).into_response())
 }
@@ -147,13 +148,14 @@ pub async fn delete_share(
     )?;
 
     // The service is idempotent: a stale page or double submit simply redirects.
-    crate::service::sharing::share::delete_share_link(
-        &state.repos,
-        &token,
-        user.user_id,
-        &crate::domain::permission::RepoScope::all(),
-    )
-    .await?;
+    state
+        .share_link_service()
+        .delete_share_link(
+            &token,
+            user.user_id,
+            &crate::domain::permission::RepoScope::all(),
+        )
+        .await?;
 
     let redirect = match form.get("tab").map(|s| s.as_str()) {
         Some("upload-links") => "/shares/?tab=upload-links",
@@ -177,14 +179,15 @@ pub async fn delete_upload(
 
     // Idempotent as well; the service also revokes tokens already minted from
     // the link.
-    crate::service::sharing::link::delete_upload_link(
-        &state.repos,
-        &token,
-        user.user_id,
-        Some(&state.token_manager),
-        &crate::domain::permission::RepoScope::all(),
-    )
-    .await?;
+    state
+        .upload_link_service()
+        .delete_upload_link(
+            &token,
+            user.user_id,
+            Some(&state.token_manager),
+            &crate::domain::permission::RepoScope::all(),
+        )
+        .await?;
 
     let redirect = match form.get("tab").map(|s| s.as_str()) {
         Some("upload-links") => "/shares/?tab=upload-links",

@@ -4,7 +4,7 @@
 //! lookups; one loader and one row shape keep their error handling from drifting
 //! apart. The queries and the row shape live in the sharing service, so the pages
 //! render a service view model and this module only re-exports it and hands the
-//! service the request's repository aggregate.
+//! request's sharing facade the config and the scope.
 
 use std::sync::Arc;
 
@@ -19,5 +19,8 @@ pub async fn load_links(
     scope: LinkScope,
 ) -> Result<SharePageLinks, AppError> {
     let config = state.config();
-    crate::service::sharing::page::load_links(&state.repos, &config, scope).await
+    state
+        .sharing_page_service()
+        .load_links(&config, scope)
+        .await
 }

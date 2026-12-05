@@ -132,14 +132,15 @@ async fn render_runs(
     query: RunsQuery,
 ) -> Result<Response, AppError> {
     let t = I18n::get(user.language.as_deref());
-    let page = admin_tasks::runs_page(
-        &state.tasks,
-        &state.repos,
-        t,
-        query.kind.as_deref(),
-        query.outcome.as_deref(),
-    )
-    .await?;
+    let page = state
+        .admin_task_service()
+        .runs_page(
+            &state.tasks,
+            t,
+            query.kind.as_deref(),
+            query.outcome.as_deref(),
+        )
+        .await?;
 
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
 

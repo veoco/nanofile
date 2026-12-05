@@ -134,11 +134,10 @@ pub async fn delete_share(
     // Admin delete: no creator check. A stale page or double submit reports the
     // link as already gone instead of erroring.
     let tab = normalize_tab(form.get("tab").map(String::as_str));
-    let deleted = match crate::service::sharing::share::delete_share_link_as_admin(
-        &state.repos,
-        &token,
-    )
-    .await
+    let deleted = match state
+        .share_link_service()
+        .delete_share_link_as_admin(&token)
+        .await
     {
         Ok(deleted) => deleted,
         Err(e) => {
@@ -173,12 +172,10 @@ pub async fn delete_upload(
     )?;
 
     let tab = normalize_tab(form.get("tab").map(String::as_str));
-    let deleted = match crate::service::sharing::link::delete_upload_link_as_admin(
-        &state.repos,
-        &token,
-        Some(&state.token_manager),
-    )
-    .await
+    let deleted = match state
+        .upload_link_service()
+        .delete_upload_link_as_admin(&token, Some(&state.token_manager))
+        .await
     {
         Ok(deleted) => deleted,
         Err(e) => {

@@ -71,10 +71,11 @@ impl WebUser {
     /// session service, so the Web UI and the other browser-session paths cannot
     /// drift apart; this extractor only turns it into the page-facing identity.
     pub async fn from_session_token(state: &Arc<AppState>, session_token: &str) -> Option<Self> {
-        let session =
-            crate::service::auth::session::resolve_browser_session(&state.repos, session_token)
-                .await
-                .ok()??;
+        let session = state
+            .session_service()
+            .resolve_browser_session(session_token)
+            .await
+            .ok()??;
 
         let display_name = session.user.nickname();
         Some(WebUser {

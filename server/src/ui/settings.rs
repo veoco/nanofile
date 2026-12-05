@@ -15,10 +15,8 @@ use crate::AppState;
 use crate::http::multipart::read_multipart_field_limited;
 use crate::i18n::I18n;
 use crate::service::auth::password::{hash_password_async, verify_password_async};
-use crate::service::auth::two_factor::TwoFactorService;
-use crate::service::credential::{BulkRevoke, CredentialKind, CredentialService};
+use crate::service::credential::{BulkRevoke, CredentialKind};
 use crate::service::user::avatar::MAX_AVATAR_SIZE;
-use crate::service::user::{AccountService, DeviceService};
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -47,9 +45,7 @@ pub async fn build_nav(
     user: &WebUser,
     active: &'static str,
 ) -> Result<SettingsNav, AppError> {
-    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
-        .is_enabled(user.user_id)
-        .await?;
+    let two_fa_enabled = state.two_factor_service().is_enabled(user.user_id).await?;
     build_nav_with_two_fa(state, user, active, two_fa_enabled).await
 }
 
@@ -61,7 +57,7 @@ pub async fn build_nav_with_two_fa(
     active: &'static str,
     two_fa_enabled: bool,
 ) -> Result<SettingsNav, AppError> {
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     let inventory = service
         .inventory(
             user.user_id,
@@ -110,11 +106,9 @@ pub async fn settings_page(
 ) -> Result<Html<String>, AppError> {
     let user_display_name = user.display_name.clone();
 
-    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
-        .is_enabled(user.user_id)
-        .await?;
+    let two_fa_enabled = state.two_factor_service().is_enabled(user.user_id).await?;
 
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     let inventory = service
         .inventory(
             user.user_id,
@@ -245,7 +239,8 @@ pub async fn update_display_name(
     } else {
         Some(form.display_name.trim().to_string())
     };
-    AccountService::new(state.repos.clone())
+    state
+        .account_service()
         .update_display_name(user.user_id, display_name)
         .await?;
 
@@ -266,7 +261,8 @@ pub async fn update_language(
 
     let normalized = I18n::normalize_lang(&form.language)
         .ok_or_else(|| AppError::BadRequest("Unsupported language.".to_string()))?;
-    AccountService::new(state.repos.clone())
+    state
+        .account_service()
         .update_language(user.user_id, Some(normalized.to_string()))
         .await?;
 
@@ -348,7 +344,7 @@ pub async fn change_password(
         form.csrf_token.as_deref(),
     )?;
 
-    let account = AccountService::new(state.repos.clone());
+    let account = state.account_service();
     let password_hash = account
         .password_hash(user.user_id)
         .await
@@ -394,13 +390,14 @@ pub async fn change_password(
     // Revoke every other credential — account API tokens, 2FA device-trust
     // tokens and all repository sync tokens — while keeping the acting session
     // alive. Mirrors seahub's `clear_token()` + `update_session_auth_hash()`.
-    crate::service::auth::token::revoke_all_credentials(
-        &state.repos,
-        Some(&state.token_manager),
-        user.user_id,
-        Some(user.session_token.as_str()),
-    )
-    .await?;
+    state
+        .session_service()
+        .revoke_all_credentials(
+            Some(&state.token_manager),
+            user.user_id,
+            Some(user.session_token.as_str()),
+        )
+        .await?;
 
     // Report it: the revocations are a security event the owner should be told about.
     Ok((
@@ -547,9 +544,7 @@ pub async fn credentials_page(
     State(state): State<Arc<AppState>>,
     Query(query): Query<CredentialsQuery>,
 ) -> Result<Html<String>, AppError> {
-    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
-        .is_enabled(user.user_id)
-        .await?;
+    let two_fa_enabled = state.two_factor_service().is_enabled(user.user_id).await?;
     render_credentials(&state, &user, two_fa_enabled, query, None).await
 }
 
@@ -561,7 +556,7 @@ async fn render_credentials(
     query: CredentialsQuery,
     error: Option<String>,
 ) -> Result<Html<String>, AppError> {
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     let inventory = service
         .inventory(
             user.user_id,
@@ -754,7 +749,7 @@ pub async fn revoke_credential(
     // login page rather than on a page you can no longer load.
     let signing_out_self = kind == CredentialKind::BrowserSession && form.id == user.session_id;
 
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     if let Err(err) = service
         .revoke(
             user.user_id,
@@ -792,7 +787,7 @@ pub async fn revoke_bulk(
     let what = BulkRevoke::from_id(&form.action)
         .ok_or_else(|| AppError::BadRequest("unknown bulk action".into()))?;
 
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     let removed = match service
         .revoke_bulk(user.user_id, what, Some(user.session_id))
         .await
@@ -820,9 +815,7 @@ async fn render_credentials_error(
         AppError::Forbidden => StatusCode::FORBIDDEN,
         _ => StatusCode::BAD_REQUEST,
     };
-    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
-        .is_enabled(user.user_id)
-        .await?;
+    let two_fa_enabled = state.two_factor_service().is_enabled(user.user_id).await?;
     let Html(html) = render_credentials(
         state,
         user,
@@ -846,7 +839,8 @@ pub async fn unlink_device(
         form.csrf_token.as_deref(),
     )?;
 
-    DeviceService::new(state.repos.clone())
+    state
+        .device_service()
         .unlink_device(
             user.user_id,
             &form.platform,

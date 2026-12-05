@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::i18n::I18n;
 use crate::service::mail::MailKind;
-use crate::service::mail::admin::{self, EmailStatusCounts};
+use crate::service::mail::admin::EmailStatusCounts;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -153,7 +153,10 @@ async fn render_page(
     let page = query.page.unwrap_or(0);
     // The outbox page carries its own "is there a next page" answer and the
     // status totals, so the page does not need a second count of the filtered rows.
-    let outbox = admin::outbox_page(&state.repos, query.status.as_deref(), page).await?;
+    let outbox = state
+        .mail_admin_service()
+        .outbox_page(query.status.as_deref(), page)
+        .await?;
 
     let rows: Vec<MailRow> = outbox
         .messages
@@ -328,7 +331,7 @@ pub async fn delete_message(
     Form(form): Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     crate::ui::require_admin_csrf(&state, &user, &form)?;
-    if !admin::delete_message(&state.repos, id).await? {
+    if !state.mail_admin_service().delete_message(id).await? {
         let query = query_from(&form);
         let msg = I18n::get(user.language.as_deref())
             .tr("admin.email_not_found")
@@ -349,7 +352,7 @@ pub async fn clear_finished(
     Form(form): Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     crate::ui::require_admin_csrf(&state, &user, &form)?;
-    admin::clear_finished(&state.repos).await?;
+    state.mail_admin_service().clear_finished().await?;
     Ok((
         StatusCode::FOUND,
         [("Location", "/sysadmin/email/?action=cleared")],

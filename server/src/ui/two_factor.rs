@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
-use crate::service::auth::two_factor::TwoFactorService;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -72,9 +71,7 @@ async fn render_page(
     success: Option<String>,
     backup_codes: Option<Vec<String>>,
 ) -> Result<Html<String>, AppError> {
-    let status = TwoFactorService::new(state.repos.clone())
-        .status(user.user_id)
-        .await?;
+    let status = state.two_factor_service().status(user.user_id).await?;
 
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
     // `status` already carries the two-factor state; reuse it rather than asking
@@ -143,7 +140,7 @@ pub async fn setup_2fa(
     // Already enabled: never leak or rotate the existing secret/codes. Checked
     // before the password so the page's normal "already enabled" answer does not
     // depend on a password prompt.
-    let service = TwoFactorService::new(state.repos.clone());
+    let service = state.two_factor_service();
     if service.is_enabled(user.user_id).await? {
         let msg = I18n::get(user.language.as_deref())
             .tr("twofactor.already_enabled")
@@ -208,7 +205,8 @@ pub async fn verify_2fa(
         form.csrf_token.as_deref(),
     )?;
 
-    let fresh_codes = TwoFactorService::new(state.repos.clone())
+    let fresh_codes = state
+        .two_factor_service()
         .verify_and_enable(
             user.user_id,
             &user.email,
@@ -266,7 +264,7 @@ pub async fn disable_2fa(
         return Err(AppError::TooManyRequests);
     }
 
-    let service = TwoFactorService::new(state.repos.clone());
+    let service = state.two_factor_service();
     if !service
         .verify_account_password(
             user.user_id,
@@ -310,7 +308,8 @@ pub async fn qr_code_image(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    let url = TwoFactorService::new(state.repos.clone())
+    let url = state
+        .two_factor_service()
         .pending_otpauth_url(user.user_id, &user.email)
         .await?
         .ok_or_else(|| AppError::NotFound("2FA setup is not pending.".into()))?;

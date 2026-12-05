@@ -18,9 +18,7 @@ use std::time::{Duration, Instant};
 use crate::AppState;
 use crate::domain::capability::{Capability, CapabilityDomain};
 use crate::i18n::I18n;
-use crate::service::api_key::{
-    ApiKeyService, ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog,
-};
+use crate::service::api_key::{ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog};
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -204,12 +202,10 @@ async fn render(
         }
     }
 
-    let repo_infos = crate::service::repo::service::RepoService::list_repos(
-        &state.repos,
-        user.user_id,
-        &user.email,
-    )
-    .await?;
+    let repo_infos = state
+        .repo_service()
+        .list_repos(user.user_id, &user.email)
+        .await?;
     let repo_options: Vec<RepoOption> = repo_infos
         .iter()
         .map(|repo| RepoOption {
@@ -222,7 +218,7 @@ async fn render(
         .map(|repo| (repo.id.clone(), repo.name.clone()))
         .collect();
 
-    let keys = ApiKeyService::list(&state.repos, user.user_id).await?;
+    let keys = state.api_key_service().list(user.user_id).await?;
     let max_ttl_days = state.config().auth.api_key_max_ttl_days;
     let ttl_presets_days = state.config().auth.api_key_ttl_presets_days.clone();
     let cards = keys
@@ -468,7 +464,11 @@ pub async fn create(
         expires,
     };
 
-    match ApiKeyService::create(&state.repos, &state.config().auth, user.user_id, input).await {
+    match state
+        .api_key_service()
+        .create(&state.config().auth, user.user_id, input)
+        .await
+    {
         Ok(created) => {
             // The secret is only ever shown here, so this mail records that the key was created.
             state
@@ -517,14 +517,10 @@ pub async fn update(
         expires: Some(expires),
     };
 
-    match ApiKeyService::update(
-        &state.repos,
-        &state.config().auth,
-        user.user_id,
-        key_id,
-        input,
-    )
-    .await
+    match state
+        .api_key_service()
+        .update(&state.config().auth, user.user_id, key_id, input)
+        .await
     {
         Ok(_) => Ok((StatusCode::FOUND, [("Location", "/settings/api-keys/")]).into_response()),
         Err(error) => render_error(&state, &user, error).await,
@@ -544,7 +540,7 @@ pub async fn revoke(
         form.get("csrf_token").map(String::as_str),
     )?;
 
-    match ApiKeyService::revoke(&state.repos, user.user_id, key_id).await {
+    match state.api_key_service().revoke(user.user_id, key_id).await {
         Ok(()) => Ok((StatusCode::FOUND, [("Location", "/settings/api-keys/")]).into_response()),
         Err(error) => render_error(&state, &user, error).await,
     }

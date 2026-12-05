@@ -11,9 +11,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::i18n::I18n;
-use crate::service::auth::client_login::{
-    ClientLoginOutcome, complete as complete_client_login, confirm_page_account,
-};
+use crate::service::auth::client_login::ClientLoginOutcome;
 use base::error::AppError;
 
 /// Confirmation page for a one-time client-login token. It is always the GET's
@@ -56,7 +54,10 @@ pub async fn client_token_login(
     // would let anyone switch the visitor's browser to their own account, and a
     // blind confirm click would not reveal that. An unknown or expired token still
     // renders the page (the POST refuses it), with no account to show.
-    let account = confirm_page_account(&state.repos, &token_str).await?;
+    let account = state
+        .client_login_service()
+        .confirm_page_account(&token_str)
+        .await?;
 
     let allowed_origin = state.config().server.site_url_origin();
     let html = ClientLoginConfirmTemplate {
@@ -111,17 +112,20 @@ async fn complete_login(
     let allowed_origin = state.config().server.site_url_origin();
     let ttl_days = state.config().auth.api_token_ttl_days;
 
-    let session =
-        match complete_client_login(&state.repos, token_str, user_agent, ttl_days as u32).await? {
-            ClientLoginOutcome::SignedIn(session) => session,
-            // Unknown, expired, already consumed, or an account that may no longer
-            // sign in: the browser cannot tell which, and lands where it asked to go
-            // without a session cookie.
-            ClientLoginOutcome::Invalid => {
-                let next = resolve_next(next, &allowed_origin);
-                return Ok(Redirect::to(&next).into_response());
-            }
-        };
+    let session = match state
+        .client_login_service()
+        .complete_client_login(token_str, user_agent, ttl_days as u32)
+        .await?
+    {
+        ClientLoginOutcome::SignedIn(session) => session,
+        // Unknown, expired, already consumed, or an account that may no longer
+        // sign in: the browser cannot tell which, and lands where it asked to go
+        // without a session cookie.
+        ClientLoginOutcome::Invalid => {
+            let next = resolve_next(next, &allowed_origin);
+            return Ok(Redirect::to(&next).into_response());
+        }
+    };
 
     let secure = if state.config().server.secure_cookies() {
         "; Secure"

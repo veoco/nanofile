@@ -12,12 +12,10 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::domain::session_source::SessionSource;
 use crate::i18n::I18n;
-use crate::service::auth::email_verification::{EmailVerificationService, VerificationOutcome};
+use crate::service::auth::email_verification::VerificationOutcome;
 use crate::service::auth::login::{PendingTokenFailure, SecondFactorState, WebLogin};
-use crate::service::auth::password_reset::PasswordResetService;
 use crate::service::auth::pow::{PowPurpose, PowView, bits_for};
 use crate::service::auth::registration::{RegistrationParams, RegistrationService};
-use crate::service::auth::session::create_web_session_with_lifetime;
 use crate::ui::client_login::resolve_next;
 use crate::ui::user_agent;
 use base::error::AppError;
@@ -213,13 +211,10 @@ async fn notify_new_browser(
         return;
     }
     let agent = user_agent::from_headers(headers);
-    let is_new = match crate::service::auth::session::is_new_browser_login(
-        &state.repos,
-        user_id,
-        agent.as_deref(),
-        exclude_token,
-    )
-    .await
+    let is_new = match state
+        .session_service()
+        .is_new_browser_login(user_id, agent.as_deref(), exclude_token)
+        .await
     {
         Ok(is_new) => is_new,
         Err(e) => {
@@ -339,7 +334,7 @@ async fn unverified_login_response(
         .map(|html| (StatusCode::OK, Html(html)).into_response());
     }
 
-    let service = EmailVerificationService::new(state.repos.clone());
+    let service = state.email_verification_service();
     let now = chrono::Utc::now().timestamp();
     let send = if service.recently_issued(user.id, now).await? {
         true
@@ -791,7 +786,7 @@ pub async fn logout(
     // scan of one header could clear the browser's cookie while leaving the
     // server-side token alive for its full lifetime.
     if let Some(token) = crate::middleware::auth::session_cookie_value(&headers) {
-        let _ = crate::service::auth::session::delete_browser_session(&state.repos, &token).await;
+        let _ = state.session_service().delete_browser_session(&token).await;
     }
 
     let secure_cookies = state.config().server.secure_cookies();
@@ -950,7 +945,7 @@ pub async fn register(
 
     let cfg = &state.config().auth;
 
-    let reg_service = RegistrationService::new(state.repos.clone());
+    let reg_service = state.registration_service();
     let require_invitation = cfg.require_invitation;
     let result = match reg_service
         .register(RegistrationParams {
@@ -980,16 +975,17 @@ pub async fn register(
     // The invitation code is the trust proof, so the new account is signed in
     // straight away. The configured lifetime applies verbatim, as it always has
     // on this path: a configured 0 stores an expired row and a `Max-Age=0` cookie.
-    let session = create_web_session_with_lifetime(
-        &state.repos,
-        result.user.id,
-        Some(cfg.api_token_ttl_days.saturating_mul(86400)),
-        SessionSource::Web,
-        user_agent::from_headers(&headers),
-    )
-    .await?;
+    let session = state
+        .session_service()
+        .create_web_session_with_lifetime(
+            result.user.id,
+            Some(cfg.api_token_ttl_days.saturating_mul(86400)),
+            SessionSource::Web,
+            user_agent::from_headers(&headers),
+        )
+        .await?;
 
-    crate::service::auth::session::record_login(&state.repos, result.user.id).await?;
+    state.session_service().record_login(result.user.id).await?;
 
     let secure_cookies = state.config().server.secure_cookies();
     let cookie = session_cookie(
@@ -1040,7 +1036,7 @@ async fn finish_open_registration(
     client_ip: &str,
     registration: &RegistrationService,
 ) -> Result<Response, AppError> {
-    let service = EmailVerificationService::new(state.repos.clone());
+    let service = state.email_verification_service();
     let sent = async {
         let link = service
             .issue(user.id, &state.config().server.site_url)
@@ -1110,7 +1106,7 @@ pub async fn verify_email(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
-    let service = EmailVerificationService::new(state.repos.clone());
+    let service = state.email_verification_service();
     let verified = matches!(
         service.verify(&token).await?,
         VerificationOutcome::Verified { .. }
@@ -1294,7 +1290,7 @@ pub async fn password_reset(
     // address would otherwise take an SMTP round trip an unknown one does not,
     // and that timing difference is a user-enumeration oracle. Failures are
     // visible on /sysadmin/email/.
-    let reset_service = PasswordResetService::new(state.repos.clone());
+    let reset_service = state.password_reset_service();
     let result = reset_service
         .create_reset_token(&form.email, &state.config().server.site_url)
         .await?;
@@ -1347,7 +1343,7 @@ pub async fn password_reset_confirm_page(
         return Err(AppError::NotFound("password reset is disabled".into()));
     }
 
-    let reset_service = PasswordResetService::new(state.repos.clone());
+    let reset_service = state.password_reset_service();
     let valid = reset_service.validate_token(&token).await?.is_some();
 
     let tpl = PasswordResetConfirmTemplate {
@@ -1397,9 +1393,9 @@ pub async fn password_reset_confirm(
         return Ok((StatusCode::OK, Html(html)).into_response());
     }
 
-    // The token manager is threaded in so the reset drops outstanding in-memory capability URLs.
-    let reset_service =
-        PasswordResetService::with_token_manager(state.repos.clone(), state.token_manager.clone());
+    // The factory's service carries the token manager, so the reset drops outstanding
+    // in-memory capability URLs.
+    let reset_service = state.password_reset_service();
     match reset_service
         .reset_password(
             &token,
