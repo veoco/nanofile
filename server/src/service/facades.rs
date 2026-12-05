@@ -1,8 +1,7 @@
 //! Adapter-facing service facades.
 //!
 //! The HTTP handlers, the Web UI, WebDAV and the middleware used to reach the
-//! repository aggregate themselves (`state.repos`) and hand it to service
-//! functions. Every operation they need is exposed here instead: each facade owns
+//! repository aggregate themselves and hand it to service functions. Every operation they need is exposed here instead: each facade owns
 //! the aggregate and delegates to the existing service function unchanged, and
 //! `AppState` has one factory method per facade (see `lib.rs`), so an adapter never
 //! names the repository type.
@@ -1307,7 +1306,6 @@ impl UploadCleanupFacade {
     ///
     /// The guard type is crate-private, so this method is too; adapters in this
     /// crate hold the guard exactly as they did before.
-    // Not called yet: the upload adapters still build the guard from `state.repos`
     // until the migration that moves them onto the facades lands.
     #[allow(dead_code)]
     pub(crate) fn uncommitted_blocks(

@@ -1,6 +1,6 @@
 //! The sysadmin email page: the outbox read model and the row actions.
 //!
-//! The page used to read `email_messages` through `state.repos.email_message`.
+//! The page used to read `email_messages` through the repository handle directly.
 //! The queries and the derivations the page renders (`can_retry`, the next retry
 //! time) live here now, so `ui` builds the page shell and renders a view DTO
 //! while handing this module the request's repository aggregate.

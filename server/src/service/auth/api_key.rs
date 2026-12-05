@@ -64,7 +64,8 @@ pub(crate) async fn authenticate_api_key(
     presented: &str,
 ) -> Result<ApiKeySession, ApiKeyFailure> {
     let lookup = state
-        .repos
+        .services
+        .repos()
         .api_key
         .find_by_presented(presented)
         .await

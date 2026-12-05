@@ -56,7 +56,12 @@ pub(crate) async fn validate_capability(
         return Err(AppError::BadRequest("upload link has expired".into()));
     }
 
-    if !crate::service::auth::account_state::is_active_account(&state.repos, token.user_id).await? {
+    if !crate::service::auth::account_state::is_active_account(
+        state.services.repos().as_ref(),
+        token.user_id,
+    )
+    .await?
+    {
         return Err(AppError::Forbidden);
     }
 

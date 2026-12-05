@@ -612,8 +612,8 @@ pub async fn verify_link_password(
 
 /// Fire-and-forget view count increment.
 ///
-/// Takes the repository aggregate so a page adapter passes `&state.repos` as
-/// plumbing; the spawned task owns the cloned facade it needs.
+/// Takes the repository aggregate instead of reaching into the application state;
+/// the spawned task owns the cloned facade it needs.
 pub fn increment_view_cnt(repos: &Repositories, link_id: i32) {
     let share_link_repo = repos.share_link.clone();
     tokio::spawn(async move {

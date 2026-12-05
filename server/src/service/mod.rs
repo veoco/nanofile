@@ -13,6 +13,7 @@ pub mod fs;
 pub mod index;
 pub mod mail;
 pub mod permission;
+pub mod registry;
 pub mod repo;
 pub mod sharing;
 pub mod sync;

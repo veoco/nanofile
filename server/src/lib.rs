@@ -122,7 +122,10 @@ pub struct AppState {
     /// Full-text search indexer. `None` when indexing is disabled in config or
     /// the index directory could not be opened for writing.
     pub indexer: Option<TextIndexer>,
-    pub repos: Arc<crate::repository::Repositories>,
+    /// The repository aggregate, owned by the service layer. Adapters reach
+    /// repositories through the service factory methods; the handle itself is not
+    /// part of the public shape.
+    pub services: Arc<crate::service::registry::Services>,
     /// Aggregated authentication rate limiters: login, reset, registration, TOTP, 2FA-disable.
     pub auth_limiters: Arc<AuthRateLimiters>,
     /// One-time proof-of-work challenges for the anonymous web forms. Process-local:
@@ -216,7 +219,14 @@ impl AppState {
     /// settings table have.
     pub fn new(db: DatabaseConnection, config: Config, temp_file_manager: TempFileManager) -> Self {
         let layers = SettingsLayers::plain(&config);
-        Self::build(db, layers, temp_file_manager, None, IndexerSlot::Create)
+        Self::build(
+            db,
+            layers,
+            temp_file_manager,
+            None,
+            IndexerSlot::Create,
+            None,
+        )
     }
 
     /// Build with the process-lifetime task system *and* the index writer selected
@@ -235,6 +245,30 @@ impl AppState {
             temp_file_manager,
             Some(tasks),
             IndexerSlot::Provided(indexer.map(Box::new)),
+            None,
+        )
+    }
+
+    /// Build against a caller-provided repository aggregate.
+    ///
+    /// The integration-test harness needs the same handle for its fixtures, so it
+    /// builds the aggregate itself and passes it here; production builders call
+    /// [`AppState::new`]. The aggregate must use the same database and the ciphers
+    /// derived from this configuration's `secret_key`.
+    pub fn new_with_repositories(
+        db: DatabaseConnection,
+        config: Config,
+        temp_file_manager: TempFileManager,
+        repos: Arc<crate::repository::Repositories>,
+    ) -> Self {
+        let layers = SettingsLayers::plain(&config);
+        Self::build(
+            db,
+            layers,
+            temp_file_manager,
+            None,
+            IndexerSlot::Create,
+            Some(repos),
         )
     }
 
@@ -244,6 +278,7 @@ impl AppState {
         temp_file_manager: TempFileManager,
         tasks: Option<Arc<TaskSystem>>,
         indexer_slot: IndexerSlot,
+        provided_repos: Option<Arc<crate::repository::Repositories>>,
     ) -> Self {
         let db = Arc::new(db);
         // The ciphers are derived from `secret_key`, a read-only setting: it can only come
@@ -255,11 +290,14 @@ impl AppState {
         let totp_cipher = Arc::new(infra::crypto::totp_encryption::TotpCipher::from_master_key(
             secret.as_bytes(),
         ));
-        let repos = Arc::new(crate::repository::Repositories::new(
-            db.clone(),
-            token_cipher.clone(),
-            totp_cipher,
-        ));
+        let repos = match provided_repos {
+            Some(repos) => repos,
+            None => Arc::new(crate::repository::Repositories::new(
+                db.clone(),
+                token_cipher.clone(),
+                totp_cipher,
+            )),
+        };
 
         // Every layer is applied inside the service: environment and config file as `base`,
         // saved rows on top. `config` below is what every startup-time capture reads.
@@ -489,7 +527,7 @@ impl AppState {
         }
 
         Self {
-            repos,
+            services: Arc::new(crate::service::registry::Services::new(repos)),
             db,
             config: runtime,
             settings,
@@ -639,303 +677,5 @@ impl AppState {
             self.indexer.is_some(),
             self.config().face_tags.enabled,
         )
-    }
-
-    pub fn file_service(&self) -> crate::service::fs::file::FileService {
-        crate::service::fs::file::FileService::new(
-            self.repos.clone(),
-            self.db.clone(),
-            self.block_store.clone(),
-            self.indexer.clone(),
-            self.index_scheduler(),
-            self.token_manager.clone(),
-            self.config.clone(),
-            self.notification_manager.clone(),
-        )
-    }
-
-    pub fn dir_service(&self) -> crate::service::fs::dir::DirService {
-        crate::service::fs::dir::DirService::new(
-            self.repos.clone(),
-            self.db.clone(),
-            self.indexer.clone(),
-            self.index_scheduler(),
-            self.block_store.clone(),
-            self.config.clone(),
-        )
-    }
-
-    pub fn metadata_service(&self) -> crate::service::fs::metadata::MetadataService {
-        crate::service::fs::metadata::MetadataService::new(self.repos.clone(), self.config.clone())
-    }
-
-    pub fn fileops_service(&self) -> crate::service::fs::fileops::FileOpsService {
-        crate::service::fs::fileops::FileOpsService::new(
-            self.db.clone(),
-            self.repos.clone(),
-            self.indexer.clone(),
-            self.index_scheduler(),
-            self.config.clone(),
-        )
-    }
-
-    pub fn starred_service(&self) -> crate::service::fs::starred::StarredService {
-        crate::service::fs::starred::StarredService::new(self.repos.clone())
-    }
-
-    pub fn search_service(&self) -> crate::service::fs::search::SearchService {
-        crate::service::fs::search::SearchService::new(self.repos.clone(), self.indexer.clone())
-    }
-
-    pub fn thumbnail_service(&self) -> crate::service::fs::thumbnail::ThumbnailService {
-        crate::service::fs::thumbnail::ThumbnailService::new(
-            self.repos.clone(),
-            self.block_store.clone(),
-            Arc::new(self.config().storage.thumbnail_dir.clone()),
-            Arc::new(self.config().storage.temp_dir.clone()),
-            Arc::new(self.config().storage.ffmpeg_path.clone()),
-        )
-    }
-
-    pub fn exif_service(&self) -> crate::service::fs::exif::ExifService {
-        crate::service::fs::exif::ExifService::new(self.repos.clone(), self.block_store.clone())
-    }
-
-    pub fn avatar_service(&self) -> crate::service::user::AvatarService {
-        crate::service::user::AvatarService::new(
-            self.repos.clone(),
-            Arc::new(self.config().storage.avatar_dir.clone()),
-        )
-    }
-
-    pub fn login_service(&self) -> crate::service::auth::login::LoginService {
-        crate::service::auth::login::LoginService::new(
-            self.repos.clone(),
-            self.config().auth.password_hash_iterations,
-            self.config().auth.api_token_ttl_days,
-            self.auth_limiters.login.clone(),
-            self.auth_limiters.totp.clone(),
-        )
-    }
-
-    pub fn sso_service(&self) -> crate::service::auth::sso::SsoService {
-        crate::service::auth::sso::SsoService::new(
-            self.repos.clone(),
-            self.config().auth.api_token_ttl_days,
-        )
-    }
-
-    pub fn admin_user_service(&self) -> crate::service::admin::AdminUserService {
-        crate::service::admin::AdminUserService::new(self.repos.clone())
-            .with_token_manager(self.token_manager.clone())
-    }
-
-    pub fn admin_service(&self) -> crate::service::admin::AdminService {
-        crate::service::admin::AdminService::new(self.repos.clone())
-    }
-
-    pub fn sync_service(&self) -> crate::service::sync::SyncService {
-        crate::service::sync::SyncService::new(
-            self.repos.clone(),
-            self.db.clone(),
-            self.block_store.clone(),
-            self.indexer.clone(),
-            self.index_scheduler(),
-        )
-    }
-
-    /// The account-profile service.
-    pub fn account_service(&self) -> crate::service::user::account::AccountService {
-        crate::service::user::account::AccountService::new(self.repos.clone())
-    }
-
-    /// The credential inventory service (browser sessions, API keys, sync tokens).
-    pub fn credential_service(&self) -> crate::service::credential::CredentialService {
-        crate::service::credential::CredentialService::new(self.repos.clone())
-    }
-
-    /// The device-unlink service.
-    pub fn device_service(&self) -> crate::service::user::device::DeviceService {
-        crate::service::user::device::DeviceService::new(self.repos.clone())
-    }
-
-    /// The two-factor settings service.
-    pub fn two_factor_service(&self) -> crate::service::auth::two_factor::TwoFactorService {
-        crate::service::auth::two_factor::TwoFactorService::new(self.repos.clone())
-    }
-
-    /// The invitation-code service.
-    pub fn invitation_service(&self) -> crate::service::user::invitation::InvitationService {
-        crate::service::user::invitation::InvitationService::new(self.repos.clone())
-    }
-
-    /// The account registration service.
-    pub fn registration_service(&self) -> crate::service::auth::registration::RegistrationService {
-        crate::service::auth::registration::RegistrationService::new(self.repos.clone())
-    }
-
-    /// The password-reset service, able to revoke in-memory capability URLs on a reset.
-    pub fn password_reset_service(
-        &self,
-    ) -> crate::service::auth::password_reset::PasswordResetService {
-        crate::service::auth::password_reset::PasswordResetService::with_token_manager(
-            self.repos.clone(),
-            self.token_manager.clone(),
-        )
-    }
-
-    /// The email-verification service.
-    pub fn email_verification_service(
-        &self,
-    ) -> crate::service::auth::email_verification::EmailVerificationService {
-        crate::service::auth::email_verification::EmailVerificationService::new(self.repos.clone())
-    }
-
-    /// The library-share admin service; `site_origin` is the absolute origin the
-    /// page links are built from.
-    pub fn library_share_service(
-        &self,
-        site_origin: &str,
-    ) -> crate::service::sharing::library::LibraryShareService {
-        crate::service::sharing::library::LibraryShareService::new(
-            self.repos.clone(),
-            site_origin.to_string(),
-        )
-    }
-
-    /// The membership permission checks.
-    pub fn permission_service(&self) -> crate::service::permission::PermissionService {
-        crate::service::permission::PermissionService::new(self.repos.clone())
-    }
-
-    /// The repository-tree reader (head, directory listings, file reads).
-    pub fn repo_tree_service(&self) -> crate::service::fs::tree::RepoTree {
-        crate::service::fs::tree::RepoTree::new(self.repos.clone())
-    }
-
-    /// Trash and deleted-library operations.
-    pub fn trash_service(&self) -> crate::service::facades::TrashFacade {
-        crate::service::facades::TrashFacade::new(self.repos.clone())
-    }
-
-    /// Share-link reads and mutations.
-    pub fn share_link_service(&self) -> crate::service::facades::ShareLinkFacade {
-        crate::service::facades::ShareLinkFacade::new(self.repos.clone())
-    }
-
-    /// Upload-link reads and mutations.
-    pub fn upload_link_service(&self) -> crate::service::facades::UploadLinkFacade {
-        crate::service::facades::UploadLinkFacade::new(self.repos.clone())
-    }
-
-    /// The shares pages' combined link read model.
-    pub fn sharing_page_service(&self) -> crate::service::facades::SharingPageFacade {
-        crate::service::facades::SharingPageFacade::new(self.repos.clone())
-    }
-
-    /// Library metadata, listing and sync-token operations.
-    pub fn repo_service(&self) -> crate::service::facades::RepoFacade {
-        crate::service::facades::RepoFacade::new(self.repos.clone())
-    }
-
-    /// Unified API key management.
-    pub fn api_key_service(&self) -> crate::service::facades::ApiKeyFacade {
-        crate::service::facades::ApiKeyFacade::new(self.repos.clone())
-    }
-
-    /// File history and historical reversion.
-    pub fn history_service(&self) -> crate::service::facades::HistoryFacade {
-        crate::service::facades::HistoryFacade::new(self.repos.clone())
-    }
-
-    /// Web UI file-browser and preview data assembly.
-    pub fn browse_service(&self) -> crate::service::facades::BrowseFacade {
-        crate::service::facades::BrowseFacade::new(self.repos.clone())
-    }
-
-    /// Storage-quota reservations and releases.
-    pub fn quota_service(&self) -> crate::service::facades::QuotaFacade {
-        crate::service::facades::QuotaFacade::new(self.repos.clone())
-    }
-
-    /// Directory-listing display fields (modifier names, file locks).
-    pub fn dir_meta_service(&self) -> crate::service::facades::DirFacade {
-        crate::service::facades::DirFacade::new(self.repos.clone())
-    }
-
-    /// Activity-log reads.
-    pub fn activity_service(&self) -> crate::service::facades::ActivityFacade {
-        crate::service::facades::ActivityFacade::new(self.repos.clone())
-    }
-
-    /// The sysadmin outbox read model and row actions.
-    pub fn mail_admin_service(&self) -> crate::service::facades::MailAdminFacade {
-        crate::service::facades::MailAdminFacade::new(self.repos.clone())
-    }
-
-    /// The task-system run list page.
-    pub fn admin_task_service(&self) -> crate::service::facades::AdminTaskFacade {
-        crate::service::facades::AdminTaskFacade::new(self.repos.clone())
-    }
-
-    /// Account-state reads for the request extractors.
-    pub fn account_state_service(&self) -> crate::service::facades::AccountStateFacade {
-        crate::service::facades::AccountStateFacade::new(self.repos.clone())
-    }
-
-    /// Browser-session and credential lifecycle operations.
-    pub fn session_service(&self) -> crate::service::facades::SessionFacade {
-        crate::service::facades::SessionFacade::new(self.repos.clone())
-    }
-
-    /// The desktop client's one-time login handoff.
-    pub fn client_login_service(&self) -> crate::service::facades::ClientLoginFacade {
-        crate::service::facades::ClientLoginFacade::new(self.repos.clone())
-    }
-
-    /// Request credential resolution for the API, sync and WebDAV extractors.
-    pub fn request_auth_service(&self) -> crate::service::facades::RequestAuthFacade {
-        crate::service::facades::RequestAuthFacade::new(self.repos.clone())
-    }
-
-    /// Protocol-level filesystem reads.
-    pub fn fs_protocol_service(&self) -> crate::service::facades::FsProtocolFacade {
-        crate::service::facades::FsProtocolFacade::new(self.repos.clone())
-    }
-
-    /// Request-scoped cleanup of uncommitted upload blocks.
-    pub fn upload_cleanup_service(&self) -> crate::service::facades::UploadCleanupFacade {
-        crate::service::facades::UploadCleanupFacade::new(self.repos.clone())
-    }
-
-    /// Encrypted-library password verifier operations.
-    pub fn password_service(&self) -> crate::service::facades::PasswordFacade {
-        crate::service::facades::PasswordFacade::new(self.repos.clone())
-    }
-
-    /// In-place file renames (commit + index scheduling).
-    pub fn file_mutation_service(&self) -> crate::service::facades::FileMutationFacade {
-        crate::service::facades::FileMutationFacade::new(self.repos.clone())
-    }
-
-    /// The full-text indexing service for an explicit file operation.
-    pub fn index_service(&self) -> Result<crate::service::index::IndexService, AppError> {
-        let indexer = self.text_indexer()?.clone();
-        Ok(crate::service::index::IndexService::new(
-            self.repos.clone(),
-            self.block_store.clone(),
-            indexer,
-            self.config.clone(),
-        ))
-    }
-
-    /// The cached left-panel library list for the Web UI shell.
-    pub async fn left_panel_repos(
-        &self,
-        user_id: i32,
-    ) -> Result<Vec<crate::service::repo::service::LeftPanelRepo>, AppError> {
-        self.left_panel_cache
-            .get_for_user(&self.repos, user_id)
-            .await
     }
 }
