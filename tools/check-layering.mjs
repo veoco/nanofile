@@ -35,7 +35,7 @@ const RULES = {
   service: ["handler", "ui", "webdav", "middleware", "settings", "app", "routes"],
   tasks: ["handler", "ui", "webdav", "middleware", "app", "routes"],
   handler: ["repository", "sandbox", "app", "routes"],
-  middleware: ["handler", "ui", "webdav", "tasks", "sandbox", "app", "routes"],
+  middleware: ["handler", "repository", "ui", "webdav", "tasks", "sandbox", "app", "routes"],
   ui: ["handler", "repository", "tasks", "sandbox", "fs", "app", "routes"],
   webdav: ["handler", "ui", "repository", "app", "routes"],
   settings: ["handler", "ui", "webdav", "middleware", "app", "routes"],

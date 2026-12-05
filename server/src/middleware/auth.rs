@@ -11,14 +11,19 @@ use crate::domain::credential::Credential;
 use crate::domain::device::DeviceIdentity;
 use crate::domain::permission::RepoScope;
 use crate::domain::repo_path;
-use crate::domain::token::is_token_expired;
-use crate::repository::Repositories;
 use base::error::AppError;
 
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user_id: i32,
     pub email: String,
+    /// Whether the account held the administrator role when the credential was
+    /// resolved. Handlers read the role from here instead of reloading the
+    /// account row for every admin request.
+    pub is_admin: bool,
+    /// The account's display name (`display_name` → `name` → email local part),
+    /// resolved with the account so a handler does not need a second lookup.
+    pub display_name: String,
     /// What authenticated the request; never [`Credential::SyncToken`], which
     /// only [`SyncAuth`] accepts.
     pub credential: Credential,
@@ -66,12 +71,9 @@ impl AuthUser {
     /// missing line was invisible to the route table and to review.
     pub async fn require_repo_read(&self, state: &AppState, repo_id: &str) -> Result<(), AppError> {
         self.ensure_repo_allowed(repo_id, false)?;
-        crate::service::permission::check_repo_read_permission(
-            state.repos.member.as_ref(),
-            repo_id,
-            self.user_id,
-        )
-        .await
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_read(repo_id, self.user_id)
+            .await
     }
 
     /// Require the account behind this credential to be an administrator.
@@ -79,14 +81,8 @@ impl AuthUser {
     /// Sessions satisfy every capability, so an admin-only endpoint cannot rely
     /// on the route table alone; this is the account-level check that goes with
     /// it.
-    pub async fn require_admin(&self, state: &AppState) -> Result<(), AppError> {
-        let user_record = state
-            .repos
-            .user
-            .find_by_id(self.user_id)
-            .await?
-            .ok_or(AppError::Unauthorized)?;
-        if !user_record.is_admin {
+    pub async fn require_admin(&self, _state: &AppState) -> Result<(), AppError> {
+        if !self.is_admin {
             return Err(AppError::Forbidden);
         }
         Ok(())
@@ -99,12 +95,9 @@ impl AuthUser {
         repo_id: &str,
     ) -> Result<(), AppError> {
         self.ensure_repo_allowed(repo_id, true)?;
-        crate::service::permission::check_repo_write_permission(
-            state.repos.member.as_ref(),
-            repo_id,
-            self.user_id,
-        )
-        .await
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_write(repo_id, self.user_id)
+            .await
     }
 }
 
@@ -136,20 +129,15 @@ async fn sync_auth_with_permission(
     write: bool,
 ) -> Result<SyncAuth, AppError> {
     let auth = SyncAuth::from_request_parts(parts, state).await?;
+    let permission = crate::service::permission::PermissionService::new(state.repos.clone());
     if write {
-        crate::service::permission::check_repo_write_permission(
-            state.repos.member.as_ref(),
-            &auth.repo_id,
-            auth.user_id,
-        )
-        .await?;
+        permission
+            .check_repo_write(&auth.repo_id, auth.user_id)
+            .await?;
     } else {
-        crate::service::permission::check_repo_read_permission(
-            state.repos.member.as_ref(),
-            &auth.repo_id,
-            auth.user_id,
-        )
-        .await?;
+        permission
+            .check_repo_read(&auth.repo_id, auth.user_id)
+            .await?;
     }
     Ok(auth)
 }
@@ -208,7 +196,6 @@ impl FromRequestParts<std::sync::Arc<AppState>> for SyncAuth {
         state: &std::sync::Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
         let token = extract_sync_token(&parts.headers)?;
-        let repos = &state.repos;
 
         // Repo id embedded in the URL path, if any (`/seafhttp/repo/{repo_id}/…`).
         // Endpoints without a repo segment (accessible-repos, head-commits-multi)
@@ -219,116 +206,41 @@ impl FromRequestParts<std::sync::Arc<AppState>> for SyncAuth {
         let url_repo_id =
             extract_url_repo_id(parts.uri.path()).map_err(|_| base::error::AppError::Forbidden)?;
 
-        // Sync token first, looked up here rather than via `from_token` so the
-        // request's client hints can be recorded against it.
-        let sync_record = repos.sync_token.find_by_token(&token).await?;
-
-        if let Some(record) = sync_record {
-            // seaf-daemon only understands 403 (permission) and 400 (malformed),
-            // so an invalid or cross-repo token is 403 — matching seafile's
-            // fileserver (`server/http-server.c`, `fileserver/sync_api.go`).
-            if is_token_expired(record.expires_at) {
-                return Err(base::error::AppError::Forbidden);
-            }
-
-            // A sync token is bound to exactly one repo: it must match the URL's.
-            if let Some(url_repo) = &url_repo_id
-                && record.repo_id != *url_repo
-            {
-                return Err(base::error::AppError::Forbidden);
-            }
-
-            let user_id = record.user_id;
-            let repo_id = record.repo_id.clone();
-
-            // A deactivated or unverified account must not keep syncing.
-            if !crate::service::auth::account_state::is_active_account(
-                state.repos.as_ref(),
-                user_id,
-            )
-            .await?
-            {
-                return Err(base::error::AppError::Forbidden);
-            }
-
-            // The sync protocol names the device in the URL query (`seaf-daemon`
-            // adds it to `permission-check`; see `fileserver/sync_api.go`).
-            let hint = client_hint(parts);
-
-            // Peer info is insert-once, so one device can never take another's
-            // token over (upstream's `RepoTokenPeerInfo` behaves the same).
-            if let Some(device) = &hint
-                && record.peer_id.as_deref().is_none_or(str::is_empty)
-            {
-                let _ = repos
-                    .sync_token
-                    .attach_peer_if_unset(record.id, &device.peer())
-                    .await;
-            }
-
-            // Volatile columns follow each request, throttled per token.
-            if let Some(device) = &hint
-                && repos.peer_info_writes.allows_now(record.id)
-            {
-                let now = chrono::Utc::now().timestamp();
-                let peer_ip = parts
-                    .extensions
-                    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-                    .map(|ci| {
-                        crate::middleware::effective_client_ip(
-                            &ci.0,
-                            &parts.headers,
-                            &state.config().server.trusted_proxies,
-                            state.config().server.trust_cf_connecting_ip,
-                        )
-                    });
-                let _ = repos
-                    .sync_token
-                    .touch_peer(record.id, peer_ip, device.client_version.clone(), now)
-                    .await;
-            }
-
-            let device = device_from_token(&record).or(hint);
-            return Ok(SyncAuth {
-                user_id,
-                repo_id,
-                credential: Credential::SyncToken,
-                device,
+        // The protocol names the device in the URL query (`seaf-daemon` adds it
+        // to `permission-check`; see `fileserver/sync_api.go`), and the peer
+        // columns are recorded against the request when it is known.
+        let hint = client_hint(parts);
+        let peer_ip = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|ci| {
+                crate::middleware::effective_client_ip(
+                    &ci.0,
+                    &parts.headers,
+                    &state.config().server.trusted_proxies,
+                    state.config().server.trust_cf_connecting_ip,
+                )
             });
-        }
 
-        // Fall back to a unified API key or a session API token; neither has a
-        // device, so the URL's `client_id` is the only identity available.
-        let mut auth = match SyncAuth::from_token(
-            repos,
+        let identity = crate::service::auth::request::resolve_sync_identity(
+            &state.repos,
             &token,
             url_repo_id.as_deref(),
-            &parts.method,
+            parts.method.as_str(),
             parts.uri.path(),
+            crate::service::auth::request::SyncRequestHints {
+                device: hint.as_ref(),
+                peer_ip: peer_ip.as_deref(),
+            },
         )
-        .await
-        {
-            Ok(auth) => auth,
-            Err(_) => {
-                // seafile's file server checks that the library still exists
-                // *before* validating credentials and answers 444
-                // (SEAF_HTTP_RES_REPO_DELETED) when it is gone; the desktop client
-                // turns exactly 444 into SYNC_ERROR_ID_SERVER_REPO_DELETED and
-                // offers to remove its local copy (`sync-mgr.c:
-                // on_repo_deleted_on_server`). A repo token dies with its library,
-                // so without this a deleted library only ever looked like 403.
-                if let Some(url_repo) = &url_repo_id
-                    && repos.repo.find_by_id(url_repo).await?.is_none()
-                {
-                    return Err(base::error::AppError::RepoDeleted);
-                }
-                return Err(base::error::AppError::Forbidden);
-            }
-        };
-        if auth.device.is_none() {
-            auth.device = client_hint(parts);
-        }
-        Ok(auth)
+        .await?;
+
+        Ok(SyncAuth {
+            user_id: identity.user_id,
+            repo_id: identity.repo_id,
+            credential: identity.credential,
+            device: identity.device,
+        })
     }
 }
 
@@ -422,8 +334,6 @@ impl FromRequestParts<std::sync::Arc<AppState>> for AuthUser {
         parts: &mut Parts,
         state: &std::sync::Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        let repos = &state.repos;
-
         // Authorization header (external API clients).
         let token_str = match bearer_token(&parts.headers) {
             BearerToken::Missing => None,
@@ -449,88 +359,47 @@ impl FromRequestParts<std::sync::Arc<AppState>> for AuthUser {
         // API keys and session API tokens. Repository-scoped sync tokens are
         // accepted only by [`SyncAuth`], mirroring seahub's `TokenAuthentication`;
         // treating one as an account session would let a leaked library
-        // credential read the whole account. A key and a session token cannot share
-        // a value (both 160-bit random), so the two lookups run together.
-        let (key_lookup, api_record) = tokio::join!(
-            repos.api_key.find_by_presented(&token_str),
-            repos.api_token.find_by_token(&token_str),
-        );
-        let key_lookup = key_lookup.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let api_record = api_record.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        // credential read the whole account.
+        let resolved = match crate::service::auth::request::resolve_account_credential(
+            &state.repos,
+            &token_str,
+        )
+        .await
+        {
+            Ok(resolved) => resolved,
+            Err(crate::service::auth::request::AccountCredentialError::Internal) => {
+                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+            }
+            Err(_) => return Err(StatusCode::UNAUTHORIZED.into()),
+        };
+        enforce_route_access(&resolved.credential, parts)?;
 
-        let (user_id, credential, device) = if let Some(lookup) = key_lookup {
-            let session =
-                crate::service::auth::api_key::session_from_lookup(lookup).map_err(|failure| {
-                    match failure {
-                        crate::service::auth::api_key::ApiKeyFailure::Internal => {
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        }
-                        _ => StatusCode::UNAUTHORIZED,
-                    }
-                })?;
-            // Note the key as used before the route guard decides.
-            crate::service::auth::api_key::note_key_usage(repos, session.key_id).await;
-            let credential = Credential::Key(session.authority);
-            enforce_route_access(&credential, parts)?;
-            // A unified API key belongs to no device.
-            (session.user_id, credential, None)
-        } else if let Some(token_record) = api_record {
-            if is_token_expired(token_record.expires_at) {
+        let user_record = match crate::service::auth::account_state::load_account_state(
+            &state.repos,
+            resolved.user_id,
+        )
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        {
+            crate::service::auth::account_state::AccountState::Active(user) => user,
+            crate::service::auth::account_state::AccountState::Missing => {
                 return Err(StatusCode::UNAUTHORIZED.into());
             }
-            // A 2FA pending token must not be usable as a full session.
-            if token_record.is_pending {
-                return Err(StatusCode::UNAUTHORIZED.into());
+            crate::service::auth::account_state::AccountState::Inactive => {
+                return Err(StatusCode::FORBIDDEN.into());
             }
-            let credential = Credential::Session;
-            enforce_route_access(&credential, parts)?;
-            let device = device_from_api_token(&token_record);
-            (token_record.user_id, credential, device)
-        } else {
-            return Err(StatusCode::UNAUTHORIZED.into());
         };
 
-        let user_record =
-            match crate::service::auth::account_state::load_account_state(&state.repos, user_id)
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            {
-                crate::service::auth::account_state::AccountState::Active(user) => user,
-                crate::service::auth::account_state::AccountState::Missing => {
-                    return Err(StatusCode::UNAUTHORIZED.into());
-                }
-                crate::service::auth::account_state::AccountState::Inactive => {
-                    return Err(StatusCode::FORBIDDEN.into());
-                }
-            };
-
+        let display_name = user_record.nickname();
         Ok(AuthUser {
             user_id: user_record.id,
             email: user_record.email,
-            credential,
-            device,
+            is_admin: user_record.is_admin,
+            display_name,
+            credential: resolved.credential,
+            device: resolved.device,
         })
     }
-}
-
-/// The device an account token was issued to, when its login reported one.
-fn device_from_api_token(record: &infra::entity::api_token::Model) -> Option<DeviceIdentity> {
-    DeviceIdentity::new(
-        record.platform.clone(),
-        record.device_id.clone(),
-        record.device_name.clone(),
-        record.client_version.clone(),
-    )
-}
-
-/// The device a sync token is already attributed to.
-fn device_from_token(record: &infra::entity::sync_token::Model) -> Option<DeviceIdentity> {
-    DeviceIdentity::new(
-        None,
-        record.peer_id.clone(),
-        record.peer_name.clone(),
-        record.client_version.clone(),
-    )
 }
 
 /// The device the sync protocol named in the request URL.
@@ -687,153 +556,6 @@ fn try_extract_cookie_session(
     }
 
     Some(session_token)
-}
-
-impl SyncAuth {
-    /// Authenticate a sync request; `url_repo_id` is the repo in the URL path,
-    /// which a sync token must match and whose membership an API token's caller
-    /// must hold.
-    pub async fn from_token(
-        repos: &Repositories,
-        token_str: &str,
-        url_repo_id: Option<&str>,
-        method: &axum::http::Method,
-        path: &str,
-    ) -> Result<Self, StatusCode> {
-        let sync_fut = repos.sync_token.find_by_token(token_str);
-        let api_fut = repos.api_token.find_by_token(token_str);
-        let key_fut = repos.api_key.find_by_presented(token_str);
-
-        let (sync_result, api_result, key_result) = tokio::join!(sync_fut, api_fut, key_fut);
-
-        if let Some(record) = sync_result.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? {
-            // The same validity rules the body-token endpoints use: unexpired,
-            // right library, active owner.
-            match crate::service::auth::token::validate_sync_token_record(
-                repos,
-                &record,
-                url_repo_id,
-            )
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            {
-                crate::service::auth::token::SyncTokenValidity::Valid => {}
-                crate::service::auth::token::SyncTokenValidity::UserMissing => {
-                    return Err(StatusCode::UNAUTHORIZED);
-                }
-                crate::service::auth::token::SyncTokenValidity::Expired
-                | crate::service::auth::token::SyncTokenValidity::RepoMismatch
-                | crate::service::auth::token::SyncTokenValidity::Inactive => {
-                    return Err(StatusCode::FORBIDDEN);
-                }
-            }
-
-            let device = device_from_token(&record);
-            return Ok(SyncAuth {
-                user_id: record.user_id,
-                repo_id: record.repo_id,
-                credential: Credential::SyncToken,
-                device,
-            });
-        }
-
-        // A unified API key: it must carry the sync capability this request
-        // needs, and cover the library in the URL.
-        if let Some(lookup) = key_result.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? {
-            let session =
-                crate::service::auth::api_key::session_from_lookup(lookup).map_err(|failure| {
-                    match failure {
-                        crate::service::auth::api_key::ApiKeyFailure::Internal => {
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        }
-                        _ => StatusCode::FORBIDDEN,
-                    }
-                })?;
-            let needed = if crate::domain::capability::requires_sync_write(method.as_str(), path) {
-                crate::domain::capability::Capability::SyncWrite
-            } else {
-                crate::domain::capability::Capability::SyncRead
-            };
-            // A sync client makes many small requests, so throttle this write.
-            crate::service::auth::api_key::note_key_usage(repos, session.key_id).await;
-            if !session.authority.has(needed) {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            if let Some(url_repo) = url_repo_id {
-                if !session.authority.allows_repo(url_repo, needed.is_write()) {
-                    return Err(StatusCode::FORBIDDEN);
-                }
-                // The key's scope is a ceiling, not a grant: the permission
-                // check still decides, so a revoked account loses access at once.
-                crate::service::permission::check_repo_read_permission(
-                    repos.member.as_ref(),
-                    url_repo,
-                    session.user_id,
-                )
-                .await
-                .map_err(|_| StatusCode::FORBIDDEN)?;
-            }
-
-            ensure_active_user(repos, session.user_id).await?;
-
-            return Ok(SyncAuth {
-                user_id: session.user_id,
-                repo_id: url_repo_id.unwrap_or("").to_string(),
-                credential: Credential::Key(session.authority),
-                device: None,
-            });
-        }
-
-        // Fall back to a session API token — check expiration like AuthUser does.
-        if let Some(record) = api_result.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)? {
-            if is_token_expired(record.expires_at) {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            // A 2FA pending token must not be usable as a full session.
-            if record.is_pending {
-                return Err(StatusCode::FORBIDDEN);
-            }
-
-            // Session tokens are not repo-scoped. On repo-scoped endpoints the
-            // caller must be a member of the URL repo, closing the cross-repo
-            // IDOR while keeping seaf-daemon's API-token logon working.
-            if let Some(url_repo) = url_repo_id {
-                crate::service::permission::check_repo_read_permission(
-                    repos.member.as_ref(),
-                    url_repo,
-                    record.user_id,
-                )
-                .await
-                .map_err(|_| StatusCode::FORBIDDEN)?;
-            }
-
-            ensure_active_user(repos, record.user_id).await?;
-
-            let device = device_from_api_token(&record);
-            return Ok(SyncAuth {
-                user_id: record.user_id,
-                repo_id: url_repo_id.unwrap_or("").to_string(),
-                credential: Credential::Session,
-                device,
-            });
-        }
-
-        Err(StatusCode::FORBIDDEN)
-    }
-}
-
-/// Ensure the user behind a sync/API token still exists and is active, so a
-/// deactivated or unverified account cannot keep syncing through a token issued
-/// earlier.
-async fn ensure_active_user(repos: &Repositories, user_id: i32) -> Result<(), StatusCode> {
-    match crate::service::auth::account_state::load_account_state(repos, user_id)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    {
-        crate::service::auth::account_state::AccountState::Active(_) => Ok(()),
-        crate::service::auth::account_state::AccountState::Missing => Err(StatusCode::UNAUTHORIZED),
-        crate::service::auth::account_state::AccountState::Inactive => Err(StatusCode::FORBIDDEN),
-    }
 }
 
 /// Extract a sync/API token from headers: `Seafile-Repo-Token` first, then `Authorization`.

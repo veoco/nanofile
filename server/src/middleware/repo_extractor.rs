@@ -56,13 +56,10 @@ impl FromRequestParts<Arc<AppState>> for RepoPathRead {
             .await
             .map_err(|_| AppError::BadRequest("missing repo_id in path".into()))?;
 
-        let permission = crate::service::permission::repo_permission(
-            state.repos.member.as_ref(),
-            &repo_id,
-            user.user_id,
-        )
-        .await?
-        .ok_or(AppError::Forbidden)?;
+        let permission = crate::service::permission::PermissionService::new(state.repos.clone())
+            .repo_permission(&repo_id, user.user_id)
+            .await?
+            .ok_or(AppError::Forbidden)?;
 
         // A unified API key adds a library-scope ceiling on top of membership:
         // the key must be bound to this library (or bound to all of them), and a
@@ -102,12 +99,9 @@ impl FromRequestParts<Arc<AppState>> for RepoPathWrite {
             .await
             .map_err(|_| AppError::BadRequest("missing repo_id in path".into()))?;
 
-        crate::service::permission::check_repo_write_permission(
-            state.repos.member.as_ref(),
-            &repo_id,
-            user.user_id,
-        )
-        .await?;
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_write(&repo_id, user.user_id)
+            .await?;
 
         // A unified API key adds a library-scope ceiling: a read ceiling on this
         // library blocks the write even when the member's permission allows it.
