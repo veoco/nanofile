@@ -1,14 +1,14 @@
 //! The message an admin page shows for a failed action.
 //!
-//! Client-facing errors (`BadRequest`) are shown verbatim; anything else keeps
-//! its detail in the log and shows a translated generic message.
+//! Client-facing errors (`BadRequest`, `Conflict`) are shown verbatim; anything
+//! else keeps its detail in the log and shows a translated generic message.
 
 use crate::i18n::I18n;
 use base::error::AppError;
 
 pub fn action_error(t: &I18n, error: &AppError) -> String {
     match error {
-        AppError::BadRequest(message) => message.clone(),
+        AppError::BadRequest(message) | AppError::Conflict(message) => message.clone(),
         _ => t.tr("admin.action_failed").to_string(),
     }
 }
@@ -22,6 +22,15 @@ mod tests {
         let t = I18n::get(Some("en"));
         assert_eq!(
             action_error(t, &AppError::BadRequest("user already exists".into())),
+            "user already exists"
+        );
+    }
+
+    #[test]
+    fn a_conflict_is_also_shown_verbatim() {
+        let t = I18n::get(Some("en"));
+        assert_eq!(
+            action_error(t, &AppError::Conflict("user already exists".into())),
             "user already exists"
         );
     }

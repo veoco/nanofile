@@ -90,6 +90,26 @@ async fn admin_api_user_crud_uses_the_seahub_shape() {
         "quota_total is bytes, or -1 when unlimited: {created}"
     );
 
+    // The service reports the duplicate as a conflict; the seahub-shaped API
+    // still answers 400 with the message the handler formats.
+    let duplicate = client
+        .post_json(
+            "/api/v2.1/admin/users/",
+            Some(&token),
+            &json!({"email": "user@example.com", "password": "password123"}),
+        )
+        .await;
+    assert_eq!(
+        duplicate.status(),
+        400,
+        "a duplicate email must be a bad request on the admin API"
+    );
+    let duplicate: serde_json::Value = duplicate.json().await.unwrap();
+    assert_eq!(
+        duplicate["error_msg"], "User user@example.com already exists.",
+        "the duplicate answer must keep the seahub message"
+    );
+
     let list = client.get("/api/v2.1/admin/users/", Some(&token)).await;
     assert_eq!(list.status(), 200, "list users failed");
     let list: serde_json::Value = list.json().await.unwrap();

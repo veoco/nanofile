@@ -9,4 +9,4 @@ pub use tasks::{
     ActiveRunRow, FilterChip, LoadRow, RegisteredRow, RegistryPage, RunRow, RunsPage, RunsQuery,
     SkippedRow, StateBadge, TaskGroup, TriggerError,
 };
-pub use users::{AdminUserService, UserAdminInfo};
+pub use users::{AdminAccount, AdminUserService, UserAdminInfo};

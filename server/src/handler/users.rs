@@ -117,6 +117,23 @@ fn item_from_admin_info(state: &AppState, user: &UserAdminInfo) -> Value {
     )
 }
 
+/// The `nickname()` fallback when no display name is set: the email local part.
+fn email_local_part(email: &str) -> String {
+    email
+        .split('@')
+        .next()
+        .map(str::to_string)
+        .unwrap_or_default()
+}
+
+/// Reflect a display-name write in an already-read answer, instead of reading
+/// the account a second time. Setting a name makes it the nickname; clearing it
+/// falls back to the address's local part (the `name` column is not exposed by
+/// this API and is not written, so it cannot shadow that fallback here).
+fn apply_display_name(info: &mut UserAdminInfo, name: Option<String>) {
+    info.name = name.unwrap_or_else(|| email_local_part(&info.email));
+}
+
 /// `GET /api/v2.1/admin/users/` — list all accounts in seahub's envelope.
 pub async fn list_users(
     auth: AuthUser,
@@ -226,11 +243,6 @@ pub async fn create_user(
         Some(email) if crate::service::mail::settings::is_valid_address(&email) => email,
         _ => return Err(AppError::BadRequest("email invalid.".into())),
     };
-    if state.admin_user_service().exists_by_email(&email).await? {
-        return Err(AppError::BadRequest(format!(
-            "User {email} already exists."
-        )));
-    }
     let password = get_str(&body, "password")
         .ok_or_else(|| AppError::BadRequest("password required.".into()))?;
     let config = state.config();
@@ -254,7 +266,7 @@ pub async fn create_user(
     )
     .await;
     let svc = state.admin_user_service();
-    let created_id = svc
+    let mut created = match svc
         .create_user(
             email.clone(),
             password_hash,
@@ -262,14 +274,22 @@ pub async fn create_user(
             is_active,
             storage_quota,
         )
-        .await?;
+        .await
+    {
+        Ok(created) => created,
+        // The admin API keeps seahub's 400 shape for a duplicate address even
+        // though the service reports the race as a conflict.
+        Err(AppError::Conflict(_)) => {
+            return Err(AppError::BadRequest(format!(
+                "User {email} already exists."
+            )));
+        }
+        Err(error) => return Err(error),
+    };
     if let Some(name) = name {
-        svc.update_display_name(created_id, name).await?;
+        svc.update_display_name(created.id, name.clone()).await?;
+        apply_display_name(&mut created, name);
     }
-    let created = svc
-        .find_by_email(&email)
-        .await?
-        .ok_or_else(|| AppError::Internal("user not found after creation".into()))?;
     Ok(Json(item_from_admin_info(&state, &created)))
 }
 
@@ -284,7 +304,7 @@ pub async fn update_user(
 
     let svc = state.admin_user_service();
     let existing = svc
-        .find_by_email(&email)
+        .find_account_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
 
@@ -299,10 +319,14 @@ pub async fn update_user(
     let password = get_str(&body, "password");
     validate_role(get_str(&body, "role"))?;
 
-    svc.update_user(existing.id, is_admin, is_active, storage_quota)
+    // The service answers with the row it already read (plus the new flags), so
+    // only a changed display name needs another write; no read-back is needed.
+    let mut updated = svc
+        .update_user(existing.id, is_admin, is_active, storage_quota)
         .await?;
     if let Some(name) = name {
-        svc.update_display_name(existing.id, name).await?;
+        svc.update_display_name(existing.id, name.clone()).await?;
+        apply_display_name(&mut updated, name);
     }
     if let Some(password) = password {
         let config = state.config();
@@ -320,10 +344,6 @@ pub async fn update_user(
         svc.update_password(existing.id, hash).await?;
     }
 
-    let updated = svc
-        .find_by_email(&email)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
     let mut item = item_from_admin_info(&state, &updated);
     item["update_status_tip"] = Value::String(String::new());
     Ok(Json(item))
@@ -337,8 +357,10 @@ pub async fn delete_user(
 ) -> Result<Json<Value>, AppError> {
     auth.require_admin(&state).await?;
     let svc = state.admin_user_service();
+    // Deleting only needs the id: skip the usage aggregate the single-user read
+    // would compute.
     let user = svc
-        .find_by_email(&email)
+        .find_account_by_email(&email)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
     svc.delete_user(user.id).await?;

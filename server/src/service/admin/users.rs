@@ -20,11 +20,42 @@ pub struct UserAdminInfo {
     pub last_login_at: Option<i64>,
 }
 
+/// An admin-managed account without its storage usage: the CRUD routes need the
+/// identity and the flags, and only the single-user read and the mutation
+/// responses need the usage aggregate.
+pub struct AdminAccount {
+    pub id: i32,
+    pub email: String,
+    /// Display name (`display_name` → `name` → email local part).
+    pub name: String,
+    pub is_active: bool,
+    pub is_admin: bool,
+    pub email_verified: bool,
+    pub storage_quota: Option<i64>,
+    pub created_at: i64,
+    pub last_login_at: Option<i64>,
+}
+
 /// An account offered by the administrator's share-dialog picker: the two
 /// fields the row renders, without the admin list's quota/usage columns.
 pub struct UserDirectoryEntry {
     pub email: String,
     pub name: String,
+}
+
+fn admin_account(user: user::Model) -> AdminAccount {
+    let name = user.nickname();
+    AdminAccount {
+        id: user.id,
+        email: user.email,
+        name,
+        is_active: user.is_active,
+        is_admin: user.is_admin,
+        email_verified: user.email_verified,
+        storage_quota: user.storage_quota,
+        created_at: user.created_at,
+        last_login_at: user.last_login_at,
+    }
 }
 
 fn user_admin_info(user: user::Model, usage: i64) -> UserAdminInfo {
@@ -118,6 +149,21 @@ impl AdminUserService {
         Ok(Some(user_admin_info(user, usage)))
     }
 
+    /// One account without the usage aggregate. The CRUD routes only need the
+    /// identity and the flags; the usage SUM is reserved for the single-user
+    /// read and the mutation responses.
+    pub async fn find_account_by_email(
+        &self,
+        email: &str,
+    ) -> Result<Option<AdminAccount>, AppError> {
+        Ok(self
+            .repos
+            .user
+            .find_by_email(email)
+            .await?
+            .map(admin_account))
+    }
+
     /// Whether an account with this email exists.
     pub async fn exists_by_email(&self, email: &str) -> Result<bool, AppError> {
         self.repos.user.exists_by_email(email).await
@@ -151,7 +197,9 @@ impl AdminUserService {
         self.repos.compute_user_usage(user_id).await
     }
 
-    /// Create a new user (password should already be hashed); returns its id.
+    /// Create a new user (password should already be hashed); returns the new
+    /// row together with its usage. A duplicate address is a conflict for the
+    /// caller to translate into its own error shape.
     pub async fn create_user(
         &self,
         email: String,
@@ -159,25 +207,28 @@ impl AdminUserService {
         is_admin: bool,
         is_active: bool,
         storage_quota: Option<i64>,
-    ) -> Result<i32, AppError> {
+    ) -> Result<UserAdminInfo, AppError> {
         if self.repos.user.exists_by_email(&email).await? {
-            return Err(AppError::BadRequest("user already exists".into()));
+            return Err(AppError::Conflict("user already exists".into()));
         }
         let created = self
             .repos
             .user
             .create_with_params(email, password_hash, is_admin, is_active, storage_quota)
             .await?;
-        Ok(created.id)
+        let usage = self.compute_usage(created.id).await?;
+        Ok(user_admin_info(created, usage))
     }
 
+    /// Update an account's flags and quota; returns the new row with its usage
+    /// (computed once, after the writes).
     pub async fn update_user(
         &self,
         user_id: i32,
         is_admin: bool,
         is_active: bool,
         storage_quota: Option<i64>,
-    ) -> Result<(), AppError> {
+    ) -> Result<UserAdminInfo, AppError> {
         let old = self
             .repos
             .user
@@ -224,7 +275,17 @@ impl AdminUserService {
             )
             .await?;
         }
-        Ok(())
+
+        // Build the answer from the row already read (plus the new flags), so
+        // the caller does not have to read the account again; the display name
+        // is not part of this method and is only re-read if the caller changes
+        // it.
+        let mut updated = old;
+        updated.is_admin = is_admin;
+        updated.is_active = is_active;
+        updated.storage_quota = storage_quota;
+        let usage = self.compute_usage(user_id).await?;
+        Ok(user_admin_info(updated, usage))
     }
 
     pub async fn delete_user(&self, user_id: i32) -> Result<(), AppError> {
