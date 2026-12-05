@@ -47,6 +47,20 @@ pub async fn build_nav(
     user: &WebUser,
     active: &'static str,
 ) -> Result<SettingsNav, AppError> {
+    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
+        .is_enabled(user.user_id)
+        .await?;
+    build_nav_with_two_fa(state, user, active, two_fa_enabled).await
+}
+
+/// [`build_nav`] for a page that already knows the two-factor state: it reuses
+/// `two_fa_enabled` instead of querying `user_2fa` a second time.
+pub async fn build_nav_with_two_fa(
+    state: &AppState,
+    user: &WebUser,
+    active: &'static str,
+    two_fa_enabled: bool,
+) -> Result<SettingsNav, AppError> {
     let service = CredentialService::new(state.repos.clone());
     let inventory = service
         .inventory(
@@ -54,9 +68,6 @@ pub async fn build_nav(
             Some(user.session_id),
             &crate::domain::permission::RepoScope::all(),
         )
-        .await?;
-    let two_fa_enabled = TwoFactorService::new(state.repos.clone())
-        .is_enabled(user.user_id)
         .await?;
     Ok(SettingsNav {
         active,

@@ -77,8 +77,15 @@ async fn render_page(
         .await?;
 
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
-    let nav =
-        super::settings::build_nav(state, user, super::settings::SettingsNav::SECURITY).await?;
+    // `status` already carries the two-factor state; reuse it rather than asking
+    // `user_2fa` again from the shared navigation.
+    let nav = super::settings::build_nav_with_two_fa(
+        state,
+        user,
+        super::settings::SettingsNav::SECURITY,
+        status.enabled,
+    )
+    .await?;
     let tpl = TwoFactorTemplate {
         urls: ctx.urls,
         t: ctx.t,
