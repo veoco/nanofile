@@ -6,13 +6,15 @@
 // script scans the source for cross-module references and fails on a direction
 // the architecture doc forbids.
 //
-// Two kinds of reference are checked:
+// Three kinds of reference are checked:
 //   1. type paths (`crate::repository::...`), extracted with `crateTargets`;
 //   2. direct repository-handle access (`state.repos.repo.find_by_id(..)`, and
 //      a local `let repos = &state.repos;` alias), extracted with
-//      `repoHandleTargets`. Passing the handle itself to a service
-//      (`&state.repos`, `state.repos.clone()`) is plumbing and allowed; the
-//      adapter must not read repository rows itself.
+//      `repoHandleTargets`; the aggregate field is gone, so this only catches a
+//      raw field reintroduced later;
+//   3. the service-registry accessor (`state.services.repos()`), which is
+//      visible only inside the service layer; adapters must use the AppState
+//      service factories instead.
 //
 // Two escape hatches exist, both explicit: `ALLOWED` (a permanent, reasoned
 // exception) and the known-debt baselines (`DEBT` for type paths,
@@ -85,10 +87,10 @@ const ALLOWED = [
 // mechanism stays so a future regression can be recorded explicitly.
 const DEBT = [];
 
-// Known handle debt. Empty: the admin pages, the file browser and the protocol
-// adapters now read through services, so any `state.repos.<facade>.` access (or
-// its local alias) fails the gate immediately. Passing the aggregate itself to a
-// service (`&state.repos`, `state.repos.clone()`) stays allowed.
+// Known handle debt. Empty: the repository aggregate now lives behind
+// `service::registry::Services`, whose accessor is service-only, so adapters
+// cannot name it at all. The detector stays as a second line of defence in case
+// a raw `state.repos` field is ever reintroduced.
 const DEBT_HANDLE = [];
 
 const TOP_LEVEL = new Set([
@@ -294,6 +296,17 @@ function repoHandleTargets(code) {
   return found;
 }
 
+// Direct use of the service registry's repository accessor. It is declared
+// `pub(in crate::service)`, so this is normally a compile error in an adapter;
+// the check keeps the boundary visible and catches a widened visibility.
+function registryAccessTargets(code) {
+  const found = [];
+  const re = /\bservices\s*\.\s*repos\s*\(/g;
+  let match;
+  while ((match = re.exec(code))) found.push({ offset: match.index });
+  return found;
+}
+
 function lineOfOffset(code, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) if (code[i] === "\n") line++;
@@ -332,6 +345,21 @@ if (process.argv.includes("--selftest")) {
         console.error(`layering selftest: handle ${field} missing from ${JSON.stringify(code)} (got ${fields})`);
         process.exit(1);
       }
+    }
+  }
+
+  // Registry detector: the service-only aggregate accessor is caught in an
+  // adapter-shaped expression and ignored in a service-shaped spelling.
+  const registrySamples = [
+    ["let repos = state.services.repos();", 1],
+    ["state.services.repos().repo.find_by_id(id)", 1],
+    ["state.file_service()", 0],
+  ];
+  for (const [code, expected] of registrySamples) {
+    const hits = registryAccessTargets(code).length;
+    if (hits !== expected) {
+      console.error(`layering selftest: registry accessor ${JSON.stringify(code)} expected ${expected}, got ${hits}`);
+      process.exit(1);
     }
   }
   console.log("Layer guard selftest: ok");
@@ -375,6 +403,20 @@ for (const file of walk(SERVER_SRC)) {
         to,
         text: `crate::${to}`,
       });
+  }
+
+  // Third detector: adapters must use the service factories, not the
+  // service-only registry accessor.
+  if (RULES[from]?.includes("repository")) {
+    for (const hit of registryAccessTargets(code)) {
+      violations.push({
+        file: rel,
+        line: lineOfOffset(code, hit.offset),
+        from,
+        to: "repository",
+        text: "registry accessor: services.repos",
+      });
+    }
   }
 
   // Second detector: an adapter reading rows through the repository handle is a

@@ -46,8 +46,9 @@ that need the membership row live in `service::permission`.
 
 ## Dependency rules
 
-The layers are directory conventions, not compiler errors. These directions are
-wrong and are checked by `tools/check-layering.mjs` in CI:
+The layers are directory conventions; the repository boundary below is additionally
+compiler-enforced, and the remaining directions are checked by
+`tools/check-layering.mjs` in CI:
 
 | Module | May not reference |
 |---|---|
@@ -58,7 +59,7 @@ wrong and are checked by `tools/check-layering.mjs` in CI:
 | `service` | `handler`, `ui`, `webdav`, `middleware`, `settings`, `app`, `routes` |
 | `tasks` | `handler`, `ui`, `webdav`, `middleware`, `app`, `routes` |
 | `handler` | `repository`, `sandbox`, `app`, `routes` |
-| `middleware` | `handler`, `ui`, `webdav`, `tasks`, `sandbox`, `app`, `routes` |
+| `middleware` | `handler`, `repository`, `ui`, `webdav`, `tasks`, `sandbox`, `app`, `routes` |
 | `ui` | `handler`, `repository`, `tasks`, `sandbox`, `fs`, `app`, `routes` |
 | `webdav` | `handler`, `ui`, `repository`, `app`, `routes` |
 | `settings` | `handler`, `ui`, `webdav`, `middleware`, `app`, `routes` |
@@ -77,31 +78,33 @@ carry a reason in the guard script:
 - `service/{face_tags,index,mail}` are job bodies and the index scheduler; the
   task system is the service layer's executor.
 
-The guard checks two kinds of reference. **Type paths** are the obvious one
-(`crate::repository::...` in a module that may not reference `repository`).
-**Repository handles** are the subtler one: `state.repos.repo.find_by_id(..)` in
-an adapter names no repository type but reads the same rows. Both are debts when
-they already exist and failures when they are new. Passing the aggregate itself
-to a service is plumbing, not row access, and stays allowed: `&state.repos` and
-`state.repos.clone()` are how an adapter calls the service that owns the query.
+The guard checks **type paths**: a `crate::repository::...` reference in a module
+that may not reference `repository` fails. The repository aggregate itself is not
+part of `AppState`'s public shape any more: `AppState` exposes one service factory
+per facade (`state.file_service()`, `state.repo_service()`, …), and the
+`Arc<Repositories>` lives in `service::registry::Services`, whose accessor is
+`pub(in crate::service)`. An adapter therefore cannot name the handle at all — a
+new adapter-side query is a compile error, not a review comment. The guard keeps
+its handle detector as a second line of defence in case a raw field is ever
+reintroduced.
 
-`node tools/check-layering.mjs --report` prints both baselines (`DEBT` for type
-paths, `DEBT_HANDLE` for handle access); a new violation fails the gate even
-while old ones are being cleaned up. A baseline entry is registered per
-direction and file, and a file outside it fails, so the debt cannot grow.
-`--report` also names entries that no longer match; those are safe to delete as
-their migration lands.
+`node tools/check-layering.mjs --report` prints the `DEBT` baseline (type paths;
+empty) and checks that no module outside `service` calls the registry accessor.
+A new violation fails the gate. A baseline entry is registered per direction and
+file, and a file outside it fails, so debt cannot grow; `--report` also names
+entries that no longer match, which are safe to delete.
 
-Both baselines are empty. The file browser, the admin task console, the sandbox
-settings probe, the shared/upload link pages, the trash page, the activity,
-starred, email and account pages, the auth pages and WebDAV all read through
-services now (`service::fs::{browse,tree}`, `service::admin::{tasks,sandbox_page}`,
-`service::sharing::page`, `service::activity`, `service::mail::admin`,
-`service::auth::{session,client_login,two_factor}`, `service::permission`), so a
-`crate::` reference in a forbidden direction fails immediately, and an adapter
-that reads `state.repos.<facade>` itself (or through a `let repos = &state.repos`
-alias) fails as well. Keep it that way: put new queries in the service that owns
-them and pass the aggregate only as a service argument.
+Both baselines are empty. Handlers, the Web UI, WebDAV and middleware reach
+repositories only through the factories and facades: the file browser, the admin
+task console, the sync and web protocol adapters, the settings, auth, sharing,
+trash and account pages all go through services now (`service::fs::{browse,tree}`,
+`service::admin::{tasks,sandbox_page}`, `service::sharing::page`,
+`service::activity`, `service::mail::admin`,
+`service::auth::{session,client_login,two_factor,request}`,
+`service::permission`, and the adapter-facing facades in `service::facades`). Keep
+it that way: put new queries in the service that owns them and add a factory or
+facade method for the adapter rather than passing the aggregate around.
+
 
 ## Request flow
 
