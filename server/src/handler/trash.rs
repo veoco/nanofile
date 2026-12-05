@@ -13,7 +13,6 @@ use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::auth::AuthUser;
 use crate::middleware::repo_extractor::{RepoPathRead, RepoPathWrite};
 use crate::service::fs::trash as trash_service;
-use crate::service::user::AccountService;
 use base::error::AppError;
 use infra::common::util::timestamp_rfc3339;
 
@@ -219,10 +218,7 @@ pub async fn list_deleted_repos(
     let repos =
         trash_service::list_deleted_repos(&state.repos, auth.user_id, &auth.repo_scope()).await?;
 
-    let owner_name = AccountService::new(state.repos.clone())
-        .display_name(auth.user_id)
-        .await?
-        .unwrap_or_else(|| auth.email.split('@').next().unwrap_or("").to_string());
+    let owner_name = auth.display_name.clone();
 
     let items: Vec<serde_json::Value> = repos
         .iter()

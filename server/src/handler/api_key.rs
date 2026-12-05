@@ -16,7 +16,6 @@ use crate::middleware::auth::AuthUser;
 use crate::service::api_key::{
     ApiKeyService, ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog,
 };
-use crate::service::user::AccountService;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -212,9 +211,7 @@ pub async fn api_key_catalog(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let is_admin = AccountService::new(state.repos.clone())
-        .is_admin(auth.user_id)
-        .await?;
+    let is_admin = auth.is_admin;
     let (entries, presets) = catalog(is_admin);
     Ok(Json(json!({
         "capabilities": entries

@@ -21,7 +21,6 @@ use crate::i18n::I18n;
 use crate::service::api_key::{
     ApiKeyService, ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog,
 };
-use crate::service::user::AccountService;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
@@ -180,9 +179,7 @@ async fn render(
     error: Option<String>,
     success: Option<String>,
 ) -> Result<Html<String>, AppError> {
-    let is_admin = AccountService::new(state.repos.clone())
-        .is_admin(user.user_id)
-        .await?;
+    let is_admin = user.is_admin;
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
     let t = ctx.t;
 

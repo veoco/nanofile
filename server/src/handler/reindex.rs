@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::user::AccountService;
 use crate::tasks::compat::reindex_progress as project_reindex_progress;
 use crate::tasks::run::{RunId, Viewer};
 use crate::tasks::spec::JobKey;
@@ -134,9 +133,7 @@ pub async fn reindex_progress(
     // to somebody else is reported exactly like one that does not.
     let viewer = Viewer::User {
         id: auth.user_id,
-        is_admin: AccountService::new(state.repos.clone())
-            .is_admin(auth.user_id)
-            .await?,
+        is_admin: auth.is_admin,
     };
     let run = state
         .tasks

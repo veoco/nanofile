@@ -97,10 +97,7 @@ pub async fn settings_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let user_display_name = AccountService::new(state.repos.clone())
-        .display_name(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let user_display_name = user.display_name.clone();
 
     let two_fa_enabled = TwoFactorService::new(state.repos.clone())
         .is_enabled(user.user_id)
@@ -192,10 +189,7 @@ pub async fn profile_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Html<String>, AppError> {
-    let user_display_name = AccountService::new(state.repos.clone())
-        .display_name(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let user_display_name = user.display_name.clone();
 
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
     let nav = build_nav(&state, &user, SettingsNav::PROFILE).await?;
@@ -935,10 +929,7 @@ async fn render_profile_error(
     user: &WebUser,
     error: String,
 ) -> Result<Response, AppError> {
-    let user_display_name = AccountService::new(state.repos.clone())
-        .display_name(user.user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let user_display_name = user.display_name.clone();
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
     let nav = build_nav(state, user, SettingsNav::PROFILE).await?;
     let tpl = ProfileTemplate {

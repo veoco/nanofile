@@ -21,6 +21,9 @@ pub struct WebUser {
     /// The `api_tokens` row this session is, so a session list can mark it.
     pub session_id: i32,
     pub is_admin: bool,
+    /// The account's display name (`display_name` → `name` → email local part),
+    /// resolved with the account so a page does not need a second lookup.
+    pub display_name: String,
     /// Preferred UI language from the user profile (None = browser default).
     pub language: Option<String>,
 }
@@ -73,12 +76,14 @@ impl WebUser {
                 .await
                 .ok()??;
 
+        let display_name = session.user.nickname();
         Some(WebUser {
             user_id: session.user.id,
             email: session.user.email,
             session_token: session_token.to_string(),
             session_id: session.session_id,
             is_admin: session.user.is_admin,
+            display_name,
             language: session.user.language.clone(),
         })
     }
