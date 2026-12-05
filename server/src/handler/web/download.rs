@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::fs::core::download::Downloader;
 use crate::middleware::auth::AuthUser;
+use crate::service::repo::service::RepoService;
 use base::common::FsFileData;
 use base::error::AppError;
 
@@ -113,14 +114,11 @@ pub(crate) async fn get_decryption_key_for_repo(
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, AppError> {
     ensure_token_user_active(state, user_id).await?;
 
-    let repo_model = state
-        .repos
-        .repo
-        .find_by_id(repo_id)
+    let crypto = RepoService::encryption(&state.repos, repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 
-    if repo_model.encrypted == 0 {
+    if !crypto.encrypted {
         return Ok(None); // Not encrypted, no key needed
     }
 
@@ -171,14 +169,11 @@ pub(crate) async fn upload_block_key(
         return Err(AppError::Forbidden);
     }
 
-    let repo_model = state
-        .repos
-        .repo
-        .find_by_id(repo_id)
+    let crypto = RepoService::encryption(&state.repos, repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 
-    if repo_model.encrypted == 0 {
+    if !crypto.encrypted {
         return Ok(None);
     }
 
@@ -355,14 +350,13 @@ async fn serve_block(
     file_id: &str,
     block_id: &str,
 ) -> Result<Response, AppError> {
-    let file_obj = state
-        .repos
-        .fs_object
-        .find_by_repo_and_fs_id(repo_id, file_id)
+    let file_obj_data = state
+        .file_service()
+        .fs_object_data(repo_id, file_id)
         .await?
         .ok_or_else(|| AppError::NotFound("file not found".into()))?;
 
-    let file_data: FsFileData = serde_json::from_str(&file_obj.data)
+    let file_data: FsFileData = serde_json::from_str(&file_obj_data)
         .map_err(|e| AppError::Internal(format!("invalid file data: {e}")))?;
 
     if !file_data.block_ids.iter().any(|id| id == block_id) {

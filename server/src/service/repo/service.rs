@@ -166,6 +166,23 @@ pub struct V21RepoInfo {
 
 pub struct RepoService;
 
+/// Encryption flags of one library, for protocol adapters that gate a path on them.
+#[derive(Debug, Clone, Copy)]
+pub struct RepoEncryption {
+    pub encrypted: bool,
+    /// Raw stored format version, echoed as sent (unencrypted libraries keep their
+    /// column value, which is what the block-list endpoint has always reported).
+    pub enc_version: i32,
+}
+
+/// The stored verifier a library-password check compares a client's `magic` against.
+#[derive(Debug, Clone)]
+pub struct RepoPasswordMaterial {
+    pub encrypted: bool,
+    /// Stored `magic`; `None` for a library that has none (`pwd_hash` libraries).
+    pub magic: Option<String>,
+}
+
 /// The `pwd_hash` verifier triple of a Seafile 11+ encrypted library, mirroring
 /// seafile-server's `RepoCryptInfo` (`server/repo-mgr.c`).
 ///
@@ -455,6 +472,37 @@ fn build_repo_info_v21_from_access(a: &RepoAccess, user_id: i32) -> V21RepoInfo 
 }
 
 impl RepoService {
+    /// Read a library's encryption flags; `None` when the library does not exist.
+    pub async fn encryption(
+        repos: &Repositories,
+        repo_id: &str,
+    ) -> Result<Option<RepoEncryption>, AppError> {
+        Ok(repos
+            .repo
+            .find_by_id(repo_id)
+            .await?
+            .map(|r| RepoEncryption {
+                encrypted: r.encrypted != 0,
+                enc_version: r.enc_version as i32,
+            }))
+    }
+
+    /// Read the stored `magic` verifier and encryption flag of a library;
+    /// `None` when the library does not exist.
+    pub async fn password_material(
+        repos: &Repositories,
+        repo_id: &str,
+    ) -> Result<Option<RepoPasswordMaterial>, AppError> {
+        Ok(repos
+            .repo
+            .find_by_id(repo_id)
+            .await?
+            .map(|r| RepoPasswordMaterial {
+                encrypted: r.encrypted != 0,
+                magic: r.magic,
+            }))
+    }
+
     /// Load every library the caller can reach: owned libraries, explicit member
     /// grants and `public` libraries, with the owner identity resolved in batched
     /// queries. One repository appears once; `owner` wins over a member grant,
@@ -587,6 +635,7 @@ impl RepoService {
             owner_name,
         })
     }
+
     /// List all repos accessible to the given user (v2 API).
     pub async fn list_repos(
         repos: &Repositories,

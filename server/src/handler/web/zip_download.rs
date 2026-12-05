@@ -20,6 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::AppState;
 use crate::fs::zip::{ZipLimits, acquire_zip_permit, collect_selected_entries, stream_zip};
 use crate::middleware::auth::AuthUser;
+use crate::service::repo::service::RepoService;
 use crate::service::upload::zip_task::{MAX_ZIP_TASKS, ZipTaskInfo, cleanup_expired, mint, take};
 use base::error::AppError;
 
@@ -225,14 +226,11 @@ pub async fn zip_download_handler(
 
     // The token carries no user identity, so an encrypted repo cannot be served here.
     let dec_key: Option<(Vec<u8>, Vec<u8>)> = {
-        let repo_model = state
-            .repos
-            .repo
-            .find_by_id(&task.repo_id)
+        let crypto = RepoService::encryption(&state.repos, &task.repo_id)
             .await?
             .ok_or_else(|| AppError::NotFound("Repository not found".into()))?;
 
-        if repo_model.encrypted == 0 {
+        if !crypto.encrypted {
             None
         } else {
             return Err(AppError::BadRequest(

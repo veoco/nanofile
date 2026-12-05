@@ -135,15 +135,14 @@ pub async fn get_block_map(
     _auth: SyncRepoRead,
     Path((repo_id, file_id)): Path<(String, String)>,
 ) -> Result<Json<Vec<i64>>, AppError> {
-    let fs_obj = state
-        .repos
-        .fs_object
-        .find_by_repo_and_fs_id(&repo_id, &file_id)
+    let fs_obj_data = state
+        .file_service()
+        .fs_object_data(&repo_id, &file_id)
         .await?
         .ok_or_else(|| AppError::NotFound("file not found".into()))?;
 
     let json_val: serde_json::Value =
-        serde_json::from_str(&fs_obj.data).map_err(|e| AppError::internal(e.to_string()))?;
+        serde_json::from_str(&fs_obj_data).map_err(|e| AppError::internal(e.to_string()))?;
 
     let block_ids = json_val
         .get("block_ids")

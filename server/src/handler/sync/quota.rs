@@ -38,16 +38,9 @@ async fn check_quota(
         .parse::<i64>()
         .map_err(|_| AppError::BadRequest("Invalid delta parameter.".into()))?;
 
-    let repo_record = state
-        .repos
-        .repo
-        .find_by_id(&repo_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
-
-    crate::service::fs::quota::check_sync_quota(
+    crate::service::fs::quota::check_sync_quota_for_repo(
         &state.repos,
-        repo_record.owner_id,
+        &repo_id,
         delta,
         state.config().storage.default_user_quota_bytes,
     )

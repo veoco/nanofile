@@ -37,6 +37,18 @@ pub async fn check_sync_quota(
     Ok(())
 }
 
+/// [`check_sync_quota`] for the sync protocol's library-scoped probe: resolves the
+/// library owner first, so a missing library stays a 404 before any quota read.
+pub async fn check_sync_quota_for_repo(
+    repos: &Repositories,
+    repo_id: &str,
+    delta: i64,
+    default_quota: u64,
+) -> Result<(), AppError> {
+    let owner = repos.repo_owner_id(repo_id).await?;
+    check_sync_quota(repos, owner, delta, default_quota).await
+}
+
 /// Reserve one **new** block write against the repository owner's quota.
 ///
 /// The block id makes the reservation idempotent: a client that re-sends the same

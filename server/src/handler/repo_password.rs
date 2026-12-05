@@ -15,6 +15,7 @@ use crate::domain::capability::Capability;
 use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::auth::AuthUser;
 use crate::service::repo::password::PasswordService;
+use crate::service::repo::service::RepoService;
 use base::error::AppError;
 
 use super::repos::{parse_body_field, rename_repo, update_repo};
@@ -172,18 +173,15 @@ pub async fn check_repo_password_v2(
 
     let magic = parse_body_field(&bytes, "magic", "magic required")?;
 
-    let repo_model = state
-        .repos
-        .repo
-        .find_by_id(&repo_id)
+    let material = RepoService::password_material(&state.repos, &repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 
-    if repo_model.encrypted == 0 {
+    if !material.encrypted {
         return Err(AppError::BadRequest("repo is not encrypted".into()));
     }
 
-    let stored_magic = repo_model
+    let stored_magic = material
         .magic
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("repo has no stored magic".into()))?;

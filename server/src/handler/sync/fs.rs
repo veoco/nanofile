@@ -227,9 +227,8 @@ pub async fn check_fs(
 
     // Only fs_ids are needed: a column-projected, chunked query beats reading `data`.
     let existing = state
-        .repos
-        .fs_object
-        .find_existing_fs_ids(&repo_id, &fs_ids)
+        .file_service()
+        .existing_fs_ids(&repo_id, &fs_ids)
         .await?;
 
     // seafile's `seaf_fs_manager_object_exists()` treats EMPTY_SHA1 as always

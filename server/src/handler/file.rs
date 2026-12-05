@@ -19,6 +19,7 @@ use crate::middleware::auth::AuthUser;
 use crate::middleware::repo_extractor::{RepoPathRead, RepoPathWrite};
 use crate::service::fs::file as file_svc;
 use crate::service::repo::history::HistoryService;
+use crate::service::repo::service::RepoService;
 use base::error::AppError;
 
 pub(crate) use file_svc::rename_entry;
@@ -124,15 +125,13 @@ pub async fn download_file(
                 // A zero-byte file has no blocks, so no library key is needed.
                 Vec::new()
             } else {
-                let obj = state
-                    .repos
-                    .fs_object
-                    .find_by_repo_and_fs_id(repo_id, &file_fs_id)
-                    .await?
-                    .ok_or_else(|| {
-                        AppError::OperationFailed("Failed to get file block list".into())
-                    })?;
-                let value: serde_json::Value = serde_json::from_str(&obj.data).map_err(|e| {
+                let obj_data =
+                    svc.fs_object_data(repo_id, &file_fs_id)
+                        .await?
+                        .ok_or_else(|| {
+                            AppError::OperationFailed("Failed to get file block list".into())
+                        })?;
+                let value: serde_json::Value = serde_json::from_str(&obj_data).map_err(|e| {
                     AppError::OperationFailed(format!("Failed to get file block list: {e}"))
                 })?;
                 value
@@ -152,13 +151,10 @@ pub async fn download_file(
             let (encrypted, enc_version) = if block_ids.is_empty() {
                 (false, 0)
             } else {
-                let repo = state
-                    .repos
-                    .repo
-                    .find_by_id(repo_id)
+                let crypto = RepoService::encryption(&state.repos, repo_id)
                     .await?
                     .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
-                (repo.encrypted != 0, repo.enc_version as i32)
+                (crypto.encrypted, crypto.enc_version)
             };
 
             Ok((

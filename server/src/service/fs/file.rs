@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
@@ -562,6 +563,36 @@ impl FileService {
         self.repos
             .fs_object
             .references_block(repo_id, block_id)
+            .await
+    }
+
+    /// Raw stored JSON of one FS object; `None` when the library has no such object.
+    ///
+    /// Protocol adapters (block lists, block maps) parse the object themselves and
+    /// accept more than a file object, so the service hands back the stored payload
+    /// instead of a decoded DTO.
+    pub async fn fs_object_data(
+        &self,
+        repo_id: &str,
+        fs_id: &str,
+    ) -> Result<Option<String>, AppError> {
+        Ok(self
+            .repos
+            .fs_object
+            .find_by_repo_and_fs_id(repo_id, fs_id)
+            .await?
+            .map(|obj| obj.data))
+    }
+
+    /// Subset of `fs_ids` stored in `repo_id`, projected to the id column only.
+    pub async fn existing_fs_ids(
+        &self,
+        repo_id: &str,
+        fs_ids: &[String],
+    ) -> Result<HashSet<String>, AppError> {
+        self.repos
+            .fs_object
+            .find_existing_fs_ids(repo_id, fs_ids)
             .await
     }
 

@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::handler::{MAX_BLOCK_UPLOAD_BYTES, MAX_SMALL_BODY_BYTES, ok_json};
+use crate::service::repo::service::RepoService;
 use crate::service::sharing::link as upload_link_service;
 use crate::service::upload::cleanup::{UncommittedBlocks, cleanup_block_ids};
 use base::error::AppError;
@@ -2079,8 +2080,9 @@ async fn block_auth(
         .repo_write_owner(&info.repo_id, info.user_id)
         .await?;
 
-    if let Some(repo_model) = state.repos.repo.find_by_id(&info.repo_id).await?
-        && repo_model.encrypted != 0
+    if RepoService::encryption(&state.repos, &info.repo_id)
+        .await?
+        .is_some_and(|crypto| crypto.encrypted)
     {
         return Err(AppError::BadRequest(
             "block upload is not supported for encrypted libraries".into(),
