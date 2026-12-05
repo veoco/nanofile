@@ -77,14 +77,24 @@ carry a reason in the guard script:
 - `service/{face_tags,index,mail}` are job bodies and the index scheduler; the
   task system is the service layer's executor.
 
-`node tools/check-layering.mjs --report` prints the known-debt baseline; a new
-violation fails the gate even while old ones are being cleaned up. The baseline
-is registered per direction and file: `ui → repository` (the admin and page
-handlers that read the rows they render), `ui → tasks` (`ui/admintasks.rs`),
-`ui → fs` (the file and trash pages), `ui → sandbox` (the settings probe) and
-`webdav → repository` (the tree helpers). A file outside the baseline fails, so
-the debt cannot grow; `--report` also names entries that no longer match, which
-are safe to delete.
+The guard checks two kinds of reference. **Type paths** are the obvious one
+(`crate::repository::...` in a module that may not reference `repository`).
+**Repository handles** are the subtler one: `state.repos.repo.find_by_id(..)` in
+an adapter names no repository type but reads the same rows. Both are debts when
+they already exist and failures when they are new. Passing the aggregate itself
+to a service is plumbing, not row access, and stays allowed: `&state.repos` and
+`state.repos.clone()` are how an adapter calls the service that owns the query.
+
+`node tools/check-layering.mjs --report` prints both baselines (`DEBT` for type
+paths, `DEBT_HANDLE` for handle access); a new violation fails the gate even
+while old ones are being cleaned up. A baseline entry is registered per
+direction and file, and a file outside it fails, so the debt cannot grow.
+`--report` also names entries that no longer match; those are safe to delete as
+their migration lands. Current type-path debt: `ui → fs` (the file and trash
+pages), `ui → repository` (the admin and page handlers that read the rows they
+render), `ui → tasks` (`ui/admintasks.rs`), `ui → sandbox` (the settings probe)
+and `webdav → repository` (the tree helpers). Current handle debt is concentrated
+in `handler`, `ui` and `webdav`; the per-file list is the baseline itself.
 
 ## Request flow
 

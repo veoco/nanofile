@@ -4,9 +4,21 @@
 // The layers are conventions, not compiler errors, so a `crate::service::...`
 // import added inside `repository` compiles and is invisible in review. This
 // script scans the source for cross-module references and fails on a direction
-// the architecture doc forbids. Two escape hatches exist, both explicit:
-// `ALLOWED` (a permanent, reasoned exception) and `DEBT` (a known violation with
-// a named file, so a *new* one cannot slip in while the old ones are cleaned up).
+// the architecture doc forbids.
+//
+// Two kinds of reference are checked:
+//   1. type paths (`crate::repository::...`), extracted with `crateTargets`;
+//   2. direct repository-handle access (`state.repos.repo.find_by_id(..)`, and
+//      a local `let repos = &state.repos;` alias), extracted with
+//      `repoHandleTargets`. Passing the handle itself to a service
+//      (`&state.repos`, `state.repos.clone()`) is plumbing and allowed; the
+//      adapter must not read repository rows itself.
+//
+// Two escape hatches exist, both explicit: `ALLOWED` (a permanent, reasoned
+// exception) and the known-debt baselines (`DEBT` for type paths,
+// `DEBT_HANDLE` for handle access) where each entry names the direction and the
+// files that may still hit it, so a *new* one cannot slip in while the old ones
+// are cleaned up.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
@@ -107,6 +119,67 @@ const DEBT = [
   },
 ];
 
+// Known debt of the second kind: adapters in a module that may not reference
+// `repository` read repository rows through `state.repos.<facade>.` instead of
+// going through a service. Same ratchet as `DEBT`: only the files listed here
+// may keep the edge; everything else fails the gate.
+const DEBT_HANDLE = [
+  {
+    from: "handler",
+    files: [
+      "handler/api_key.rs",
+      "handler/chunked_upload.rs",
+      "handler/device_wipe.rs",
+      "handler/file.rs",
+      "handler/links.rs",
+      "handler/password.rs",
+      "handler/reindex.rs",
+      "handler/repo_password.rs",
+      "handler/sync/block.rs",
+      "handler/sync/commit.rs",
+      "handler/sync/fs.rs",
+      "handler/sync/jwt_token.rs",
+      "handler/sync/permission.rs",
+      "handler/sync/quota.rs",
+      "handler/trash.rs",
+      "handler/users.rs",
+      "handler/web/download.rs",
+      "handler/web/link_gate.rs",
+      "handler/web/share_view.rs",
+      "handler/web/upload.rs",
+      "handler/web/zip_download.rs",
+    ],
+    reason: "protocol/page adapters read repository rows directly; move each query into the service that owns it",
+  },
+  {
+    from: "ui",
+    files: [
+      "ui/activities.rs",
+      "ui/admintasks.rs",
+      "ui/api_keys.rs",
+      "ui/auth.rs",
+      "ui/auth_extractor.rs",
+      "ui/client_login.rs",
+      "ui/email.rs",
+      "ui/files.rs",
+      "ui/repos.rs",
+      "ui/settings.rs",
+      "ui/shares_data.rs",
+      "ui/starred.rs",
+      "ui/two_factor.rs",
+    ],
+    reason: "pages read the rows they render; drain them behind services page by page",
+  },
+  {
+    from: "webdav",
+    files: [
+      "webdav/auth.rs",
+      "webdav/propfind.rs",
+    ],
+    reason: "the WebDAV auth and tree helpers read repository rows directly",
+  },
+];
+
 const TOP_LEVEL = new Set([
   "app", "body_limit", "console", "desktop", "domain", "face_tags", "filters", "fs",
   "handler", "http", "i18n", "indexer", "logging", "middleware", "notification", "ocr",
@@ -117,6 +190,8 @@ const TOP_LEVEL = new Set([
 const violations = [];
 const debtHits = new Set();
 const debtHitEntries = new Set();
+const handleDebtHits = new Map(); // `${from} -> repository ${rel}` -> site count
+const handleHitEntries = new Set();
 
 function walk(dir) {
   const out = [];
@@ -273,6 +348,41 @@ function crateTargets(code) {
   return found;
 }
 
+// `state.repos` fields that are plumbing rather than row access: cloning the
+// aggregate for a service constructor and re-borrowing it for a service call.
+const HANDLE_ALLOWED_FIELDS = new Set(["clone", "as_ref"]);
+
+// Collect direct repository-handle access: `state.repos.<facade>.` plus the same
+// access through a local alias (`let repos = &state.repos; repos.<facade>.`).
+// Only the field name and its offset are returned; the direction rule decides
+// whether that module may touch a repository at all.
+function repoHandleTargets(code) {
+  const found = [];
+  const direct = /state\s*\.\s*repos\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+  let match;
+  while ((match = direct.exec(code))) {
+    if (HANDLE_ALLOWED_FIELDS.has(match[1])) continue;
+    found.push({ field: match[1], offset: match.index, via: "state.repos" });
+  }
+
+  // `let repos = &state.repos;` (and the `state.repos` clone-free spelling) is
+  // how several files shorten the path; follow those aliases inside the file.
+  const aliases = new Set();
+  const alias = /let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*&?\s*state\s*\.\s*repos\s*;/g;
+  while ((match = alias.exec(code))) aliases.add(match[1]);
+  for (const name of aliases) {
+    const use = new RegExp(`\\b${name}\\s*\\.\\s*([A-Za-z_][A-Za-z0-9_]*)`, "g");
+    let hit;
+    while ((hit = use.exec(code))) {
+      if (HANDLE_ALLOWED_FIELDS.has(hit[1])) continue;
+      // Skip the `name` in unrelated paths such as `repos.foo` that are a
+      // different local; only a bare alias followed by a field is recorded.
+      found.push({ field: hit[1], offset: hit.index, via: name });
+    }
+  }
+  return found;
+}
+
 function lineOfOffset(code, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) if (code[i] === "\n") line++;
@@ -291,6 +401,24 @@ if (process.argv.includes("--selftest")) {
     for (const name of expected) {
       if (!names.has(name)) {
         console.error(`layering selftest: ${name} missing from ${JSON.stringify(code)} (got ${[...names]})`);
+        process.exit(1);
+      }
+    }
+  }
+
+  // Handle detector: direct access and alias access are caught, plumbing is not.
+  const handleSamples = [
+    ["let x = state.repos.repo.find_by_id(id).await?;", ["repo"]],
+    ["let repos = &state.repos; let u = repos.user.find_by_id(id).await?;", ["user"]],
+    ["let repos = state.repos.clone();", []],
+    ["let r = service::repo::load(&state.repos, id);", []],
+    ["let repos = &state.repos; let _ = repos.clone();", []],
+  ];
+  for (const [code, expected] of handleSamples) {
+    const fields = repoHandleTargets(code).map((t) => t.field);
+    for (const field of expected) {
+      if (!fields.includes(field)) {
+        console.error(`layering selftest: handle ${field} missing from ${JSON.stringify(code)} (got ${fields})`);
         process.exit(1);
       }
     }
@@ -337,6 +465,36 @@ for (const file of walk(SERVER_SRC)) {
         text: `crate::${to}`,
       });
   }
+
+  // Second detector: an adapter reading rows through the repository handle is a
+  // repository reference even when no `crate::repository` path appears.
+  if (RULES[from]?.includes("repository")) {
+    const seenOnLine = new Set();
+    for (const hit of repoHandleTargets(code)) {
+      const line = lineOfOffset(code, hit.offset);
+      // A file that both writes `state.repos.x` and reaches the same row through
+      // an alias would otherwise count and report the hit twice.
+      const key = `${line}:${hit.field}`;
+      if (seenOnLine.has(key)) continue;
+      seenOnLine.add(key);
+      const handleEntry = DEBT_HANDLE.findIndex(
+        (d) => d.from === from && matchesAny(rel, d.files),
+      );
+      if (handleEntry >= 0) {
+        const key = `${from} -> repository ${rel}`;
+        handleDebtHits.set(key, (handleDebtHits.get(key) ?? 0) + 1);
+        handleHitEntries.add(handleEntry);
+        continue;
+      }
+      violations.push({
+        file: rel,
+        line,
+        from,
+        to: "repository",
+        text: `repository handle: ${hit.via}.${hit.field}`,
+      });
+    }
+  }
 }
 
 if (process.argv.includes("--report")) {
@@ -349,6 +507,21 @@ if (process.argv.includes("--report")) {
     console.log(`Stale debt entries (${stale.length}) - remove them:`);
     for (const { entry } of stale) {
       console.log(`  ${entry.from} -> ${entry.to}: ${entry.files.join(", ")}`);
+    }
+  }
+
+  const handleSites = [...handleDebtHits.values()].reduce((sum, n) => sum + n, 0);
+  console.log(
+    `Known handle debt (${handleSites} sites in ${handleDebtHits.size} file edges):`,
+  );
+  for (const [hit, sites] of [...handleDebtHits].sort()) console.log(`  ${hit} (${sites})`);
+  const staleHandles = DEBT_HANDLE.map((entry, index) => ({ entry, index })).filter(
+    ({ index }) => !handleHitEntries.has(index),
+  );
+  if (staleHandles.length) {
+    console.log(`Stale handle-debt entries (${staleHandles.length}) - remove them:`);
+    for (const { entry } of staleHandles) {
+      console.log(`  ${entry.from} -> repository: ${entry.files.join(", ")}`);
     }
   }
 }
