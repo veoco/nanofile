@@ -7,8 +7,8 @@ use axum::{
 use std::sync::Arc;
 
 use crate::AppState;
-use crate::fs::core::trash;
 use crate::i18n::I18n;
+use crate::service::fs::trash as trash_service;
 use crate::ui::files::format_size;
 use base::error::AppError;
 
@@ -89,20 +89,9 @@ pub async fn trash_list_page(
     let q = query.q.as_deref().unwrap_or("").to_string();
 
     let result = if q.is_empty() {
-        trash::list_trash_for_user(db, &state.repos, user.user_id, page, per_page).await?
+        trash_service::list_for_user(db, &state.repos, user.user_id, page, per_page).await?
     } else {
-        trash::search_trash_for_user(
-            db,
-            &state.repos,
-            user.user_id,
-            &q,
-            page,
-            per_page,
-            None,
-            None,
-            None,
-        )
-        .await?
+        trash_service::search_for_user(db, &state.repos, user.user_id, &q, page, per_page).await?
     };
 
     let items: Vec<TrashEntryView> = result
@@ -132,7 +121,7 @@ pub async fn trash_list_page(
 
     // Deleted libraries live in their own tab; the list is per owner and short
     // (one row per deleted library), so it is always loaded for the tab count.
-    let deleted_repos: Vec<DeletedRepoView> = trash::list_deleted_repos(
+    let deleted_repos: Vec<DeletedRepoView> = trash_service::deleted_repos(
         &state.repos,
         user.user_id,
         &crate::domain::permission::RepoScope::all(),

@@ -3,7 +3,8 @@
 //! The handlers only parse their request shape. Wrapping the `fs::core::trash`
 //! operations here keeps the last direct filesystem dependency out of `handler`,
 //! and it puts the activity entry for a cleanup next to the cleanup it describes.
-//! The web pages in `ui` still read the same rows through the same functions.
+//! The web pages in `ui` read their rows through the page-level facade at the
+//! bottom, so they never import `fs` either.
 
 use sea_orm::DatabaseConnection;
 use std::collections::HashMap;
@@ -170,4 +171,112 @@ pub(crate) async fn purge_deleted_repos_of_owner(
     scope: &RepoScope,
 ) -> Result<Vec<String>, AppError> {
     core::purge_deleted_repos_of_owner(db, repos, block_store, user_id, scope).await
+}
+
+// The web trash page is a read-only consumer of the account-wide queries above.
+// It gets its own row types so `ui` can render a page without importing `fs`.
+
+/// One page of the caller's trash for the web trash page.
+///
+/// The row shape mirrors the filesystem engine's `TrashListResult`, minus its
+/// `can_search` flag: the engine reports that as a constant `true` and no caller
+/// reads it, so the page facade only carries what the page renders.
+#[derive(Debug)]
+pub struct TrashPage {
+    pub items: Vec<TrashRow>,
+    pub total_count: i64,
+}
+
+/// One trashed file or directory on the web trash page.
+#[derive(Debug)]
+pub struct TrashRow {
+    pub obj_name: String,
+    pub parent_dir: String,
+    /// Unix seconds; the page renders it in the viewer's timezone.
+    pub deleted_time_ts: i64,
+    pub commit_id: String,
+    pub is_dir: bool,
+    pub size: i64,
+    pub repo_id: String,
+    pub repo_name: String,
+}
+
+/// One library in the caller's trash, as the deleted-libraries tab lists it.
+#[derive(Debug)]
+pub struct TrashRepoRow {
+    pub repo_id: String,
+    pub repo_name: String,
+    pub size: i64,
+    pub del_time: i64,
+}
+
+/// One page of the caller's trash across every library they can access.
+///
+/// Pagination and the page-size clamp stay in the filesystem engine; only the
+/// row shape is adapted here.
+pub async fn list_for_user(
+    db: &DatabaseConnection,
+    repos: &Repositories,
+    user_id: i32,
+    page: u32,
+    per_page: u32,
+) -> Result<TrashPage, AppError> {
+    let result = core::list_trash_for_user(db, repos, user_id, page, per_page).await?;
+    Ok(page_from_result(result))
+}
+
+/// Search the caller's trash across every library they can access.
+///
+/// The page has a free-text query only, so the endpoint's optional time and
+/// suffix filters stay unset.
+pub async fn search_for_user(
+    db: &DatabaseConnection,
+    repos: &Repositories,
+    user_id: i32,
+    query: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<TrashPage, AppError> {
+    let result =
+        core::search_trash_for_user(db, repos, user_id, query, page, per_page, None, None, None)
+            .await?;
+    Ok(page_from_result(result))
+}
+
+/// The libraries in the caller's trash, newest deletion first.
+pub async fn deleted_repos(
+    repos: &Repositories,
+    user_id: i32,
+    scope: &RepoScope,
+) -> Result<Vec<TrashRepoRow>, AppError> {
+    let rows = core::list_deleted_repos(repos, user_id, scope).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| TrashRepoRow {
+            repo_id: row.repo_id,
+            repo_name: row.repo_name,
+            size: row.size,
+            del_time: row.del_time,
+        })
+        .collect())
+}
+
+fn page_from_result(result: core::TrashListResult) -> TrashPage {
+    TrashPage {
+        items: result
+            .items
+            .into_iter()
+            .map(|entry| TrashRow {
+                obj_name: entry.obj_name,
+                parent_dir: entry.parent_dir,
+                deleted_time_ts: entry.deleted_time_ts,
+                commit_id: entry.commit_id,
+                is_dir: entry.is_dir,
+                size: entry.size,
+                repo_id: entry.repo_id,
+                repo_name: entry.repo_name,
+            })
+            .collect(),
+        total_count: result.total_count,
+    }
 }
