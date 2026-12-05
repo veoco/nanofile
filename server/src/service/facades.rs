@@ -781,9 +781,6 @@ impl RepoFacade {
     ///
     /// The row type is crate-private, so the method is too; adapters in this crate
     /// call it (the Web UI library list renders the rows).
-    // Not called yet: the adapter migration that replaces the direct
-    // `RepoService::load_repo_access(&state.repos, …)` call lands separately.
-    #[allow(dead_code)]
     pub(crate) async fn load_repo_access(
         &self,
         user_id: i32,
