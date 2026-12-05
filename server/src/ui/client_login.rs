@@ -10,13 +10,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::AppState;
-use crate::domain::session_source::SessionSource;
 use crate::i18n::I18n;
-use crate::repository::api_token::CreateSessionTokenParams;
-use crate::service::auth::token::generate_api_token;
+use crate::service::auth::client_login::{
+    ClientLoginOutcome, complete as complete_client_login, confirm_page_account,
+};
 use base::error::AppError;
-
-const TOKEN_TTL_SECS: i64 = 30;
 
 /// Confirmation page for a one-time client-login token. It is always the GET's
 /// output: the POST is the only request that can create the session.
@@ -58,24 +56,7 @@ pub async fn client_token_login(
     // would let anyone switch the visitor's browser to their own account, and a
     // blind confirm click would not reveal that. An unknown or expired token still
     // renders the page (the POST refuses it), with no account to show.
-    let record = state
-        .repos
-        .client_login_token
-        .find_by_token(&token_str)
-        .await
-        .map_err(|_| AppError::internal("database error"))?;
-    let account = match record {
-        Some(record) => {
-            let now = chrono::Utc::now().timestamp();
-            if (0..=TOKEN_TTL_SECS).contains(&(now - record.created_at)) {
-                Some(record.username)
-            } else {
-                let _ = state.repos.client_login_token.delete(record).await;
-                None
-            }
-        }
-        None => None,
-    };
+    let account = confirm_page_account(&state.repos, &token_str).await?;
 
     let allowed_origin = state.config().server.site_url_origin();
     let html = ClientLoginConfirmTemplate {
@@ -128,104 +109,41 @@ async fn complete_login(
     user_agent: Option<String>,
 ) -> Result<axum::response::Response, AppError> {
     let allowed_origin = state.config().server.site_url_origin();
-    let record = state
-        .repos
-        .client_login_token
-        .find_by_token(token_str)
-        .await
-        .map_err(|_| AppError::internal("database error"))?;
-
-    let record = match record {
-        Some(r) => r,
-        None => {
-            let next = resolve_next(next, &allowed_origin);
-            return Ok(Redirect::to(&next).into_response());
-        }
-    };
-
-    // Check 30-second expiry
-    let now = chrono::Utc::now().timestamp();
-    let elapsed = now - record.created_at;
-    if !(0..=TOKEN_TTL_SECS).contains(&elapsed) {
-        let _ = state.repos.client_login_token.delete(record).await;
-        let next = resolve_next(next, &allowed_origin);
-        return Ok(Redirect::to(&next).into_response());
-    }
-
-    // Token is valid — get the username before deleting. The delete is the
-    // one-time-use gate: two concurrent confirmations both reach this line, and
-    // only the request whose conditional delete rows the token may sign in.
-    let username = record.username.clone();
-    if !state
-        .repos
-        .client_login_token
-        .delete_by_token(token_str)
-        .await
-        .map_err(|_| AppError::internal("database error"))?
-    {
-        let next = resolve_next(next, &allowed_origin);
-        return Ok(Redirect::to(&next).into_response());
-    }
-
-    let user_record = state
-        .repos
-        .user
-        .find_by_email(&username)
-        .await
-        .map_err(|_| AppError::internal("database error"))?;
-
-    let user_record = match user_record {
-        Some(u) if u.is_active && u.email_verified => u,
-        _ => {
-            let next = resolve_next(next, &allowed_origin);
-            return Ok(Redirect::to(&next).into_response());
-        }
-    };
-
-    let api_token = generate_api_token();
     let ttl_days = state.config().auth.api_token_ttl_days;
-    let expires_at = now + (ttl_days as i64 * 86400);
 
-    state
-        .repos
-        .api_token
-        .create_session_token(CreateSessionTokenParams {
-            user_id: user_record.id,
-            token: api_token.clone(),
-            created_at: now,
-            expires_at: Some(expires_at),
-            device_id: None,
-            platform: None,
-            device_name: None,
-            client_version: None,
-            is_pending: false,
-            // The desktop client opened this in a browser and it sets the session
-            // cookie, but the user did not sign in to get it — hence the label.
-            source: SessionSource::WebClientLogin,
-            user_agent,
-        })
-        .await
-        .map_err(|e| AppError::internal(format!("failed to create session token: {e}")))?;
+    let session =
+        match complete_client_login(&state.repos, token_str, user_agent, ttl_days as u32).await? {
+            ClientLoginOutcome::SignedIn(session) => session,
+            // Unknown, expired, already consumed, or an account that may no longer
+            // sign in: the browser cannot tell which, and lands where it asked to go
+            // without a session cookie.
+            ClientLoginOutcome::Invalid => {
+                let next = resolve_next(next, &allowed_origin);
+                return Ok(Redirect::to(&next).into_response());
+            }
+        };
 
     let secure = if state.config().server.secure_cookies() {
         "; Secure"
     } else {
         ""
     };
-    let cookie = format!(
-        "seahub-session={}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}{}",
-        api_token,
-        ttl_days * 86400,
-        secure,
+    let mut cookie = format!(
+        "seahub-session={}; HttpOnly; SameSite=Lax; Path=/",
+        session.token
     );
+    if let Some(max_age) = session.max_age_seconds {
+        cookie.push_str(&format!("; Max-Age={max_age}"));
+    }
+    cookie.push_str(secure);
 
     let next = resolve_next(next, &allowed_origin);
 
     let csrf_cookie = crate::middleware::csrf::csrf_cookie_header(
         &state.csrf_secret,
-        &api_token,
+        &session.token,
         state.config().server.secure_cookies(),
-        Some(ttl_days * 86400),
+        session.max_age_seconds,
     );
 
     let mut resp_headers = HeaderMap::new();

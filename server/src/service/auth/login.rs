@@ -8,6 +8,7 @@ use crate::service::auth::password::{
     dummy_password_hash, hash_password_async, needs_rehash, verify_password_async,
 };
 use crate::service::auth::s2fa::{S2FA_TTL_SECONDS, generate_s2fa_token};
+use crate::service::auth::session::create_web_session;
 use crate::service::auth::token::generate_api_token;
 use crate::service::auth::totp::TotpManager;
 use base::error::AppError;
@@ -16,9 +17,6 @@ use infra::rate_limit::{GenericRateLimiter, LoginKeys, LoginRateLimiter};
 /// How long a half-authenticated token lives between the password step and the
 /// TOTP step of a Web sign-in.
 const PENDING_TOKEN_TTL_SECONDS: i64 = 300;
-
-/// A browser session that did not ask to be remembered lasts one day.
-const UNREMEMBERED_WEB_SESSION_SECONDS: u64 = 86400;
 
 /// Issuer name the Web UI's authenticator setup registered. Verification only
 /// uses the secret, but keeping the same label avoids a second, divergent TOTP
@@ -392,29 +390,27 @@ impl LoginService {
             });
         }
 
-        let now = chrono::Utc::now().timestamp();
-        let token = generate_api_token();
         // "Remember me" keeps the configured lifetime; unchecked gives a
         // one-day session. A configured lifetime of 0 means no expiry, which a
         // session cookie (no Max-Age) expresses.
-        let max_age_seconds = self.web_session_seconds(remember_me);
-        self.create_web_session(
+        let session = create_web_session(
+            &self.repos,
             user_record.id,
-            &token,
-            now,
-            max_age_seconds.map(|seconds| now + seconds as i64),
+            self.api_token_ttl_days as u32,
+            remember_me,
+            SessionSource::Web,
             user_agent,
         )
         .await?;
         self.repos
             .user
-            .touch_last_login(user_record.id, now)
+            .touch_last_login(user_record.id, chrono::Utc::now().timestamp())
             .await?;
 
         Ok(WebLogin::Session {
             user_id: user_record.id,
-            token,
-            max_age_seconds,
+            token: session.token,
+            max_age_seconds: session.max_age_seconds,
         })
     }
 
@@ -504,25 +500,26 @@ impl LoginService {
         self.totp_rate_limiter.clear(&totp_key);
         let _ = self.repos.api_token.delete_by_token(pending_token).await;
 
-        let now = chrono::Utc::now().timestamp();
-        let token = generate_api_token();
         // The password step's "remember me" choice decides the same lifetime as
         // the non-2FA path: the second step must not silently extend or shorten it.
-        let max_age_seconds = self.web_session_seconds(remember_me);
-        self.create_web_session(
+        let session = create_web_session(
+            &self.repos,
             user_id,
-            &token,
-            now,
-            max_age_seconds.map(|seconds| now + seconds as i64),
+            self.api_token_ttl_days as u32,
+            remember_me,
+            SessionSource::Web,
             user_agent,
         )
         .await?;
-        self.repos.user.touch_last_login(user_id, now).await?;
+        self.repos
+            .user
+            .touch_last_login(user_id, chrono::Utc::now().timestamp())
+            .await?;
 
         Ok(WebLogin::Session {
             user_id,
-            token,
-            max_age_seconds,
+            token: session.token,
+            max_age_seconds: session.max_age_seconds,
         })
     }
 
@@ -582,52 +579,6 @@ impl LoginService {
                 user_record.id
             );
         }
-    }
-
-    /// Lifetime of a configured browser session, or `None` when the setting is 0
-    /// (no expiry: the cookie is then a browser-session cookie).
-    /// Session lifetime for a password-form sign-in. A configured token lifetime
-    /// of 0 means no expiry when remembered, and one day when not; the 2FA step
-    /// reads the same rule instead of pinning the configured value.
-    fn web_session_seconds(&self, remember_me: bool) -> Option<u64> {
-        if remember_me {
-            self.configured_web_session_seconds()
-        } else {
-            Some(UNREMEMBERED_WEB_SESSION_SECONDS)
-        }
-    }
-
-    fn configured_web_session_seconds(&self) -> Option<u64> {
-        (self.api_token_ttl_days > 0).then(|| self.api_token_ttl_days.saturating_mul(86400))
-    }
-
-    /// Create a `SessionSource::Web` session row.
-    async fn create_web_session(
-        &self,
-        user_id: i32,
-        token: &str,
-        now: i64,
-        expires_at: Option<i64>,
-        user_agent: Option<String>,
-    ) -> Result<(), AppError> {
-        self.repos
-            .api_token
-            .create_session_token(CreateSessionTokenParams {
-                user_id,
-                token: token.to_string(),
-                created_at: now,
-                expires_at,
-                device_id: None,
-                platform: None,
-                device_name: None,
-                client_version: None,
-                is_pending: false,
-                source: SessionSource::Web,
-                user_agent,
-            })
-            .await
-            .map_err(|e| AppError::internal(format!("failed to create session token: {e}")))?;
-        Ok(())
     }
 
     /// Mint the short-lived half-credential that the TOTP page exchanges for a

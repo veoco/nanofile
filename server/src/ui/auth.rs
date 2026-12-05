@@ -12,13 +12,12 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::domain::session_source::SessionSource;
 use crate::i18n::I18n;
-use crate::repository::api_token::CreateSessionTokenParams;
 use crate::service::auth::email_verification::{EmailVerificationService, VerificationOutcome};
 use crate::service::auth::login::{PendingTokenFailure, SecondFactorState, WebLogin};
 use crate::service::auth::password_reset::PasswordResetService;
 use crate::service::auth::pow::{PowPurpose, PowView, bits_for};
 use crate::service::auth::registration::{RegistrationParams, RegistrationService};
-use crate::service::auth::token::generate_api_token;
+use crate::service::auth::session::create_web_session_with_lifetime;
 use crate::ui::client_login::resolve_next;
 use crate::ui::user_agent;
 use base::error::AppError;
@@ -979,48 +978,37 @@ pub async fn register(
         return finish_open_registration(&state, &headers, &result.user, &client_ip).await;
     }
 
-    let now = chrono::Utc::now().timestamp();
-    let session_token = generate_api_token();
-    let ttl_days = cfg.api_token_ttl_days;
-
-    state
-        .repos
-        .api_token
-        .create_session_token(CreateSessionTokenParams {
-            user_id: result.user.id,
-            token: session_token.clone(),
-            created_at: now,
-            expires_at: Some(now + (ttl_days as i64 * 86400)),
-            device_id: None,
-            platform: None,
-            device_name: None,
-            client_version: None,
-            is_pending: false,
-            source: SessionSource::Web,
-            user_agent: user_agent::from_headers(&headers),
-        })
-        .await
-        .map_err(|e| AppError::internal(format!("failed to create session token: {e}")))?;
+    // The invitation code is the trust proof, so the new account is signed in
+    // straight away. The configured lifetime applies verbatim, as it always has
+    // on this path: a configured 0 stores an expired row and a `Max-Age=0` cookie.
+    let session = create_web_session_with_lifetime(
+        &state.repos,
+        result.user.id,
+        Some(cfg.api_token_ttl_days.saturating_mul(86400)),
+        SessionSource::Web,
+        user_agent::from_headers(&headers),
+    )
+    .await?;
 
     state
         .repos
         .user
-        .touch_last_login(result.user.id, now)
+        .touch_last_login(result.user.id, chrono::Utc::now().timestamp())
         .await?;
 
     let secure_cookies = state.config().server.secure_cookies();
     let cookie = session_cookie(
         "seahub-session",
-        &session_token,
-        Some(ttl_days * 86400),
+        &session.token,
+        session.max_age_seconds,
         secure_cookies,
     );
 
     let csrf_cookie = crate::middleware::csrf::csrf_cookie_header(
         &state.csrf_secret,
-        &session_token,
+        &session.token,
         secure_cookies,
-        Some(ttl_days * 86400),
+        session.max_age_seconds,
     );
 
     let mut resp_headers = axum::http::HeaderMap::new();
