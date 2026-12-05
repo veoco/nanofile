@@ -8,7 +8,7 @@
 //! [`AppState::new_with_repositories`].
 //!
 //! The factories are defined in this module rather than in `lib.rs`: only a
-//! module inside [`crate::service`] can reach [`Services::repos`].
+//! module inside [`crate::service`] can reach the `Services::repos` accessor.
 
 use std::sync::Arc;
 
