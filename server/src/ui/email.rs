@@ -17,14 +17,15 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::i18n::I18n;
 use crate::service::mail::MailKind;
+use crate::service::mail::admin::{self, EmailStatusCounts};
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
 
-const PAGE_SIZE: u64 = 25;
-
 pub struct MailRow {
     pub id: i32,
+    /// The kind's translated label, or the stored id for a kind this build does
+    /// not recognise.
     pub kind: String,
     /// A status id (`pending`/`sent`/`failed`), or `unknown` for a value this
     /// build does not recognise.
@@ -39,12 +40,6 @@ pub struct MailRow {
     pub sent_at_ts: Option<i64>,
     pub last_error: Option<String>,
     pub can_retry: bool,
-}
-
-pub struct MailSummary {
-    pub pending: u64,
-    pub sent: u64,
-    pub failed: u64,
 }
 
 #[derive(Template)]
@@ -74,7 +69,8 @@ pub struct EmailTemplate {
     pub missing_text: Option<String>,
     /// A saved setting is waiting for the next start.
     pub restart_pending: bool,
-    pub summary: MailSummary,
+    /// The status totals over the whole outbox, not the filtered page.
+    pub summary: EmailStatusCounts,
 
     pub messages: Vec<MailRow>,
     /// `""` (all), `pending`, `sent` or `failed`.
@@ -126,15 +122,6 @@ fn missing_labels(t: &I18n, fields: &[&'static str]) -> Vec<String> {
         .collect()
 }
 
-fn status_filter(query: &EmailQuery) -> Option<infra::entity::email_message::Status> {
-    use infra::entity::email_message::Status;
-    query
-        .status
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .and_then(Status::from_id)
-}
-
 /// GET /sysadmin/email/ — delivery state, outbox and the test message.
 pub async fn email_page(
     user: WebUser,
@@ -163,41 +150,27 @@ async fn render_page(
     let t = I18n::get(user.language.as_deref());
     let settings = state.mail.settings();
 
-    let filter = status_filter(query);
     let page = query.page.unwrap_or(0);
-    // One extra row tells us whether a next page exists without a second count.
-    let mut messages = state
-        .repos
-        .email_message
-        .list_recent_page(filter, PAGE_SIZE + 1, page * PAGE_SIZE)
-        .await?;
-    let has_next = messages.len() as u64 > PAGE_SIZE;
-    messages.truncate(PAGE_SIZE as usize);
+    // The outbox page carries its own "is there a next page" answer and the
+    // status totals, so the page does not need a second count of the filtered rows.
+    let outbox = admin::outbox_page(&state.repos, query.status.as_deref(), page).await?;
 
-    let counts = state.repos.email_message.count_by_status().await?;
-    let count_of = |status: infra::entity::email_message::Status| {
-        counts.get(status.id()).copied().unwrap_or(0)
-    };
-    use infra::entity::email_message::Status;
-
-    let rows: Vec<MailRow> = messages
+    let rows: Vec<MailRow> = outbox
+        .messages
         .into_iter()
         .map(|row| MailRow {
             id: row.id,
             kind: MailKind::from_id(&row.kind)
                 .map(|kind| t.tr(kind.i18n_key()).to_string())
-                .unwrap_or_else(|| row.kind.clone()),
-            status: row.status.clone(),
+                .unwrap_or(row.kind),
+            status: row.status,
             to_address: row.to_address,
             subject: row.subject,
             attempts: row.attempts,
-            created_at_ts: row.created_at,
-            next_attempt_at_ts: (row.status == Status::Pending.id()
-                && row.next_attempt_at > 0
-                && row.attempts > 0)
-                .then_some(row.next_attempt_at),
-            sent_at_ts: row.sent_at,
-            can_retry: row.status == Status::Failed.id(),
+            created_at_ts: row.created_at_ts,
+            next_attempt_at_ts: row.next_attempt_at_ts,
+            sent_at_ts: row.sent_at_ts,
+            can_retry: row.can_retry,
             last_error: row.last_error,
         })
         .collect();
@@ -242,11 +215,7 @@ async fn render_page(
             .pending_restart()
             .iter()
             .any(|key| key.starts_with("email.")),
-        summary: MailSummary {
-            pending: count_of(Status::Pending),
-            sent: count_of(Status::Sent),
-            failed: count_of(Status::Failed),
-        },
+        summary: outbox.counts,
 
         messages: rows,
         status_filter: query.status.clone().unwrap_or_default(),
@@ -264,7 +233,7 @@ async fn render_page(
         .collect(),
         page,
         has_previous: page > 0,
-        has_next,
+        has_next: outbox.has_next,
         // Registered unconditionally, so the button is always honest.
         drain_available: true,
         test_to: test_to.unwrap_or_default(),
@@ -359,7 +328,7 @@ pub async fn delete_message(
     Form(form): Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     crate::ui::require_admin_csrf(&state, &user, &form)?;
-    if !state.repos.email_message.delete_by_id(id).await? {
+    if !admin::delete_message(&state.repos, id).await? {
         let query = query_from(&form);
         let msg = I18n::get(user.language.as_deref())
             .tr("admin.email_not_found")
@@ -380,7 +349,7 @@ pub async fn clear_finished(
     Form(form): Form<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     crate::ui::require_admin_csrf(&state, &user, &form)?;
-    state.repos.email_message.delete_finished().await?;
+    admin::clear_finished(&state.repos).await?;
     Ok((
         StatusCode::FOUND,
         [("Location", "/sysadmin/email/?action=cleared")],

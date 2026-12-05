@@ -3,6 +3,7 @@
 //! * [`settings`] — effective SMTP settings from the layered configuration.
 //! * [`message`] — a kind rendered into subject + text + HTML, and the raw RFC 5322 message.
 //! * [`queue`] — the outbox table: queueing, claiming, backoff, retention.
+//! * [`admin`] — the sysadmin email page's outbox read model and row actions.
 //! * [`transport`] — SMTP with mandatory certificate validation.
 //! * [`detect`] — whether a login is from an unused device or browser.
 //!
@@ -11,6 +12,7 @@
 //! While [`Mailer::ready`] is false nothing is minted, queued or sent, which keeps
 //! the password-reset flow honest; a reset link is never stored in the clear.
 
+pub mod admin;
 pub mod detect;
 pub mod i18n;
 pub mod message;
