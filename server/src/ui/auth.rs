@@ -207,24 +207,27 @@ async fn notify_new_browser(
     client_ip: &str,
     exclude_token: Option<&str>,
 ) {
-    use crate::service::mail::{MailKind, detect};
+    use crate::service::mail::MailKind;
 
     if !state.mail.allows(MailKind::NewLogin) {
         return;
     }
     let agent = user_agent::from_headers(headers);
-    let mut prior = match state.repos.api_token.list_sessions(user_id).await {
-        Ok(sessions) => sessions,
+    let is_new = match crate::service::auth::session::is_new_browser_login(
+        &state.repos,
+        user_id,
+        agent.as_deref(),
+        exclude_token,
+    )
+    .await
+    {
+        Ok(is_new) => is_new,
         Err(e) => {
             tracing::warn!("could not list sessions for a new-login check: {e}");
             return;
         }
     };
-    if let Some(excluded) = exclude_token {
-        let excluded_hash = infra::crypto::token_hash::sha256_hex(excluded);
-        prior.retain(|session| session.token != excluded_hash);
-    }
-    if !detect::is_new_browser(&prior, agent.as_deref()) {
+    if !is_new {
         return;
     }
     state
@@ -365,12 +368,7 @@ async fn unverified_login_response(
                 // Drop the token we just minted so an immediate retry is not
                 // suppressed by the resend cooldown. The old link was already
                 // replaced by issue(), so there is nothing to keep.
-                if let Err(cleanup) = state
-                    .repos
-                    .email_verification_token
-                    .delete_by_user(user.id)
-                    .await
-                {
+                if let Err(cleanup) = service.discard_link(user.id).await {
                     tracing::warn!(
                         "could not clear the unusable verification token for user {}: {cleanup}",
                         user.id
@@ -793,7 +791,7 @@ pub async fn logout(
     // scan of one header could clear the browser's cookie while leaving the
     // server-side token alive for its full lifetime.
     if let Some(token) = crate::middleware::auth::session_cookie_value(&headers) {
-        let _ = state.repos.api_token.delete_by_token(&token).await;
+        let _ = crate::service::auth::session::delete_browser_session(&state.repos, &token).await;
     }
 
     let secure_cookies = state.config().server.secure_cookies();
@@ -975,7 +973,8 @@ pub async fn register(
     };
 
     if !require_invitation {
-        return finish_open_registration(&state, &headers, &result.user, &client_ip).await;
+        return finish_open_registration(&state, &headers, &result.user, &client_ip, &reg_service)
+            .await;
     }
 
     // The invitation code is the trust proof, so the new account is signed in
@@ -990,11 +989,7 @@ pub async fn register(
     )
     .await?;
 
-    state
-        .repos
-        .user
-        .touch_last_login(result.user.id, chrono::Utc::now().timestamp())
-        .await?;
+    crate::service::auth::session::record_login(&state.repos, result.user.id).await?;
 
     let secure_cookies = state.config().server.secure_cookies();
     let cookie = session_cookie(
@@ -1043,6 +1038,7 @@ async fn finish_open_registration(
     headers: &HeaderMap,
     user: &infra::entity::user::Model,
     client_ip: &str,
+    registration: &RegistrationService,
 ) -> Result<Response, AppError> {
     let service = EmailVerificationService::new(state.repos.clone());
     let sent = async {
@@ -1068,7 +1064,7 @@ async fn finish_open_registration(
             "open registration for {} could not send a verification link: {e}; rolling back",
             user.id
         );
-        if let Err(cleanup) = state.repos.user.delete_user(user.id).await {
+        if let Err(cleanup) = registration.rollback_new_account(user.id).await {
             tracing::error!(
                 "could not roll back unverified account {}: {cleanup}",
                 user.id

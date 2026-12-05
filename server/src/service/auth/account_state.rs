@@ -43,6 +43,29 @@ pub async fn load_account_state(
     }
 }
 
+/// [`load_account_state`] for a credential that names the account by its login
+/// email (WebDAV's username). The same rule decides, so the two spellings cannot
+/// disagree about who may act.
+pub async fn load_account_state_by_email(
+    repos: &Repositories,
+    email: &str,
+) -> Result<AccountState, AppError> {
+    match repos.user.find_by_email(email).await? {
+        None => Ok(AccountState::Missing),
+        Some(user) if user_is_active(&user) => Ok(AccountState::Active(user)),
+        Some(_) => Ok(AccountState::Inactive),
+    }
+}
+
+/// The login email of an account, or `None` when the row is gone.
+///
+/// For a claim in a token whose request has already been authenticated (the
+/// notification JWT's `username`). Usability gating goes through
+/// [`load_account_state`] instead.
+pub async fn account_email(repos: &Repositories, user_id: i32) -> Result<Option<String>, AppError> {
+    Ok(repos.user.find_by_id(user_id).await?.map(|user| user.email))
+}
+
 /// Whether an already-loaded account may act.
 pub fn user_is_active(user: &user::Model) -> bool {
     user.is_active && user.email_verified

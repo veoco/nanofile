@@ -159,6 +159,13 @@ impl RegistrationService {
 
         Ok(RegistrationResult { user: new_user })
     }
+
+    /// Remove the account a registration left behind when its follow-up could not
+    /// complete (open mode's verification mail failed to queue), so the same
+    /// address can be registered again instead of being stranded unverified.
+    pub async fn rollback_new_account(&self, user_id: i32) -> Result<(), AppError> {
+        self.repos.user.delete_user(user_id).await
+    }
 }
 
 /// The refusal for an address that already has an account, worded per mode.

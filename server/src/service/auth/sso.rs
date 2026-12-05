@@ -291,6 +291,44 @@ impl SsoService {
         tracing::info!("device wiped: user_id={}, device_id={}", user_id, device_id);
         Ok(())
     }
+
+    /// Interpret the credential a wiped device reported and revoke what it holds.
+    ///
+    /// The endpoint accepts a raw token (header or form field), so the token
+    /// rules live here beside [`Self::device_wiped`]: an unknown, expired or
+    /// 2FA-pending token is a bad request rather than a session — none of them
+    /// can authenticate, and a pending half-credential must not revoke the
+    /// account's real sessions. Returns the owning account id so the caller can
+    /// also drop that user's in-memory capability URLs.
+    pub async fn device_wiped_with_token(&self, token: &str) -> Result<i32, AppError> {
+        let token_record = self
+            .repos
+            .api_token
+            .find_by_token(token)
+            .await?
+            .ok_or_else(|| AppError::BadRequest("invalid token".into()))?;
+
+        // An expired token must not be able to trigger session revocation even
+        // though it can no longer authenticate (matches middleware/auth.rs).
+        if matches!(
+            token_record.expires_at,
+            Some(exp) if chrono::Utc::now().timestamp() > exp
+        ) {
+            return Err(AppError::BadRequest("token expired".into()));
+        }
+        // A 2FA-pending token is not a full credential and must not revoke sessions.
+        if token_record.is_pending {
+            return Err(AppError::BadRequest("token is pending".into()));
+        }
+
+        let device_id = token_record
+            .device_id
+            .clone()
+            .ok_or_else(|| AppError::BadRequest("token has no device".into()))?;
+
+        self.device_wiped(token_record.user_id, &device_id).await?;
+        Ok(token_record.user_id)
+    }
 }
 
 pub enum PollResult {

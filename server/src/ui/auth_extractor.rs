@@ -64,44 +64,22 @@ impl WebUser {
     /// Resolve a session cookie value to the user it belongs to.
     ///
     /// `None` for unknown or expired tokens, 2FA-pending tokens, deleted or
-    /// deactivated users, or a failed lookup.
+    /// deactivated users, or a failed lookup. The row interpretation lives in the
+    /// session service, so the Web UI and the other browser-session paths cannot
+    /// drift apart; this extractor only turns it into the page-facing identity.
     pub async fn from_session_token(state: &Arc<AppState>, session_token: &str) -> Option<Self> {
-        let token_record = state
-            .repos
-            .api_token
-            .find_by_token(session_token)
-            .await
-            .ok()??;
-
-        if let Some(expires_at) = token_record.expires_at
-            && chrono::Utc::now().timestamp() > expires_at
-        {
-            return None;
-        }
-
-        // A 2FA pending token must not be usable as a full session.
-        if token_record.is_pending {
-            return None;
-        }
-
-        let user_record = state
-            .repos
-            .user
-            .find_by_id(token_record.user_id)
-            .await
-            .ok()??;
-
-        if !user_record.is_active || !user_record.email_verified {
-            return None;
-        }
+        let session =
+            crate::service::auth::session::resolve_browser_session(&state.repos, session_token)
+                .await
+                .ok()??;
 
         Some(WebUser {
-            user_id: user_record.id,
-            email: user_record.email,
+            user_id: session.user.id,
+            email: session.user.email,
             session_token: session_token.to_string(),
-            session_id: token_record.id,
-            is_admin: user_record.is_admin,
-            language: user_record.language.clone(),
+            session_id: session.session_id,
+            is_admin: session.user.is_admin,
+            language: session.user.language.clone(),
         })
     }
 }

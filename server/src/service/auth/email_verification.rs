@@ -74,6 +74,18 @@ impl EmailVerificationService {
             .is_some_and(|created| now - created < EMAIL_VERIFICATION_RESEND_COOLDOWN_SECS))
     }
 
+    /// Drop the link a failed send could not deliver.
+    ///
+    /// `issue` has already replaced any previous link, so there is nothing to
+    /// keep; deleting the new one means an immediate retry is not suppressed by
+    /// the resend cooldown.
+    pub async fn discard_link(&self, user_id: i32) -> Result<(), AppError> {
+        self.repos
+            .email_verification_token
+            .delete_by_user(user_id)
+            .await
+    }
+
     /// Claim a link and mark its account verified.
     ///
     /// The claim is the single-use gate: two concurrent visits of the same link

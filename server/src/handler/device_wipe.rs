@@ -31,37 +31,15 @@ pub async fn device_wiped(
         }
     };
 
-    let token_record = state
-        .repos
-        .api_token
-        .find_by_token(&token)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("invalid token".into()))?;
-
-    // An expired token must not be able to trigger session revocation even
-    // though it can no longer authenticate (matches middleware/auth.rs).
-    if matches!(
-        token_record.expires_at,
-        Some(exp) if chrono::Utc::now().timestamp() > exp
-    ) {
-        return Err(AppError::BadRequest("token expired".into()));
-    }
-    // A 2FA-pending token is not a full credential and must not revoke sessions.
-    if token_record.is_pending {
-        return Err(AppError::BadRequest("token is pending".into()));
-    }
-
-    let device_id = token_record
-        .device_id
-        .clone()
-        .ok_or_else(|| AppError::BadRequest("token has no device".into()))?;
-
+    // The token rules (exists, unexpired, not 2FA-pending, reported a device) and
+    // the revocation itself belong to the service; a bad token is a 400 with the
+    // same wording it has always used.
     let svc = state.sso_service();
-    svc.device_wiped(token_record.user_id, &device_id).await?;
+    let user_id = svc.device_wiped_with_token(&token).await?;
     // The device's `/files/…` and `/upload-api/…` capability
     // URLs are credentials too, and they are not addressed by device id, so drop
     // all of the user's outstanding ones.
-    state.token_manager.revoke_user(token_record.user_id);
+    state.token_manager.revoke_user(user_id);
 
     Ok(ok_json())
 }

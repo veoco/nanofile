@@ -36,10 +36,7 @@ pub async fn get_jwt_token(
         ));
     }
 
-    let user = state
-        .repos
-        .user
-        .find_by_id(auth.user_id)
+    let user_email = crate::service::auth::account_state::account_email(&state.repos, auth.user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("user not found".into()))?;
 
@@ -49,7 +46,7 @@ pub async fn get_jwt_token(
 
     let claims = serde_json::json!({
         "repo_id": repo_id,
-        "username": user.email,
+        "username": user_email,
         "exp": exp,
     });
 

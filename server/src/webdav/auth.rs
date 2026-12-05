@@ -125,40 +125,41 @@ impl WebDavAuth {
         key: &str,
         method: &axum::http::Method,
     ) -> Result<Self, WebDavAuthError> {
-        let user = state
-            .repos
-            .user
-            .find_by_email(email)
-            .await
-            .map_err(|_| WebDavAuthError::Unauthorized)?
-            .ok_or(WebDavAuthError::Unauthorized)?;
-        if !crate::service::auth::account_state::user_is_active(&user) {
-            return Err(WebDavAuthError::Unauthorized);
-        }
+        let user = match crate::service::auth::account_state::load_account_state_by_email(
+            &state.repos,
+            email,
+        )
+        .await
+        .map_err(|_| WebDavAuthError::Unauthorized)?
+        {
+            crate::service::auth::account_state::AccountState::Active(user) => user,
+            // Missing and deactivated accounts answer the same 401: neither may
+            // act, and WebDAV must not turn the difference into an oracle.
+            crate::service::auth::account_state::AccountState::Missing
+            | crate::service::auth::account_state::AccountState::Inactive => {
+                return Err(WebDavAuthError::Unauthorized);
+            }
+        };
 
         // Repo must exist and be unencrypted (WebDAV has no way to supply the
         // library encryption password).
-        let repo = state
-            .repos
-            .repo
-            .find_by_id(repo_id)
-            .await
-            .map_err(|_| WebDavAuthError::NotFound)?
-            .ok_or(WebDavAuthError::NotFound)?;
-        if repo.encrypted != 0 {
+        let encrypted =
+            crate::service::repo::service::RepoService::encryption(&state.repos, repo_id)
+                .await
+                .map_err(|_| WebDavAuthError::NotFound)?
+                .ok_or(WebDavAuthError::NotFound)?
+                .encrypted;
+        if encrypted {
             return Err(WebDavAuthError::Forbidden);
         }
 
         // Same permission strings the JSON listings report (`"rw"`/`"r"`), from the
         // one helper that owns the owner-vs-member rule.
-        let permission = crate::service::permission::repo_permission(
-            state.repos.member.as_ref(),
-            repo_id,
-            user.id,
-        )
-        .await
-        .map_err(|_| WebDavAuthError::Unauthorized)?
-        .ok_or(WebDavAuthError::Unauthorized)?;
+        let permission = crate::service::permission::PermissionService::new(state.repos.clone())
+            .repo_permission(repo_id, user.id)
+            .await
+            .map_err(|_| WebDavAuthError::Unauthorized)?
+            .ok_or(WebDavAuthError::Unauthorized)?;
 
         // The secret must be this user's unified API key with WebDAV access; the
         // shared helper owns the hash lookup, expiry and capability decoding, and
