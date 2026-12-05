@@ -147,7 +147,7 @@ pub struct AppState {
     /// Repos with a running reindex task, keyed by repo_id, to prevent concurrent reindex.
     pub reindex_running: Arc<std::sync::Mutex<HashMap<String, ()>>>,
     /// Per-user TTL cache of the left-panel repo list (web UI).
-    pub left_panel_cache: Arc<crate::ui::left_panel_cache::LeftPanelRepoCache>,
+    pub left_panel_cache: Arc<crate::service::repo::LeftPanelRepoCache>,
     /// Outbound mail: settings, queue and transport. Always present; whether it
     /// can actually send is decided by config and the saved settings.
     pub mail: Arc<crate::service::mail::Mailer>,
@@ -508,7 +508,7 @@ impl AppState {
             tasks,
             reindex_tasks: Arc::new(std::sync::Mutex::new(HashMap::new())),
             reindex_running: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            left_panel_cache: Arc::new(crate::ui::left_panel_cache::LeftPanelRepoCache::default()),
+            left_panel_cache: Arc::new(crate::service::repo::LeftPanelRepoCache::default()),
             mail,
             restart: Arc::new(crate::restart::RestartSignal::new()),
         }

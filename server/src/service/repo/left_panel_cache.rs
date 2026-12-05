@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use base::error::AppError;
 
+use super::service::{LeftPanelRepo, load_left_panel_repos};
 use crate::repository::Repositories;
-use crate::service::repo::service::{LeftPanelRepo, load_left_panel_repos};
 
 /// How long a cached left-panel list is considered fresh.
 const LEFT_PANEL_TTL: Duration = Duration::from_secs(60);
