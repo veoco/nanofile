@@ -6,11 +6,9 @@ use std::sync::Arc;
 use base::common::DirEntry;
 
 use crate::AppState;
-use crate::service::fs::dir::{list_dir_from_root, list_dir_recursive_from_root};
+use crate::service::fs::tree::{HeadContext, RepoTree};
 use crate::webdav::auth::WebDavAuth;
-use crate::webdav::util::{
-    Depth, HeadContext, build_href, entry_metadata_with_head, http_date, join_path, parse_depth,
-};
+use crate::webdav::util::{Depth, build_href, http_date, join_path, parse_depth};
 use crate::webdav::xml::{
     PropResponse, ResourceProps, build_finite_depth_error, build_multistatus,
 };
@@ -23,6 +21,7 @@ pub async fn propfind(
     headers: &HeaderMap,
     body: Body,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Response {
     let depth = match parse_depth(headers) {
         Ok(d) => d,
@@ -30,8 +29,7 @@ pub async fn propfind(
     };
     let propname_only = body_requests_propname(body).await;
 
-    let target_meta = match entry_metadata_with_head(&state.repos, &auth.repo_id, head, &path).await
-    {
+    let target_meta = match tree.metadata(&auth.repo_id, head, &path).await {
         Ok(Some(m)) => m,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -54,14 +52,10 @@ pub async fn propfind(
     let mut responses = Vec::new();
 
     let displayname = if path == "/" {
-        state
-            .repos
-            .repo
-            .find_by_id(&auth.repo_id)
+        tree.repo_name(&auth.repo_id)
             .await
             .ok()
             .flatten()
-            .map(|r| r.name)
             .unwrap_or_default()
     } else {
         path.rsplit_once('/')
@@ -90,9 +84,7 @@ pub async fn propfind(
         match depth {
             Depth::Zero => {}
             Depth::One => {
-                if let Ok((_, entries)) =
-                    list_dir_from_root(&state.repos, &auth.repo_id, &head.root_id, &path).await
-                {
+                if let Ok((_, entries)) = tree.list_dir(&auth.repo_id, head, &path).await {
                     if exceeds_limit(entries.len() + responses.len()) {
                         return finite_depth_refusal();
                     }
@@ -110,15 +102,9 @@ pub async fn propfind(
                 } else {
                     None
                 };
-                if let Ok((_, entries, truncated)) = list_dir_recursive_from_root(
-                    &state.repos,
-                    &auth.repo_id,
-                    &head.root_id,
-                    &path,
-                    false,
-                    budget,
-                )
-                .await
+                if let Ok((_, entries, truncated)) = tree
+                    .list_dir_recursive(&auth.repo_id, head, &path, false, budget)
+                    .await
                 {
                     if truncated || exceeds_limit(entries.len() + responses.len()) {
                         return finite_depth_refusal();

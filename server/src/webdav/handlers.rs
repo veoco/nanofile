@@ -11,11 +11,9 @@ use infra::common::util::{basename, parent_path_from};
 
 use crate::AppState;
 use crate::fs::core::FileOps;
+use crate::service::fs::tree::{EntryMeta, HeadContext, RepoTree};
 use crate::webdav::auth::WebDavAuth;
-use crate::webdav::util::{
-    EntryMeta, HeadContext, entry_metadata_with_head, join_path, normalize_webdav_path,
-    parse_destination, parse_overwrite, resolve_head,
-};
+use crate::webdav::util::{join_path, normalize_webdav_path, parse_destination, parse_overwrite};
 use crate::webdav::xml::{build_empty_multistatus, build_lock_body};
 
 /// Entry point for `/dav/{repo_id}` and `/dav/{repo_id}/` (library root).
@@ -66,8 +64,10 @@ async fn route_request(
     let headers = parts.headers;
 
     // Resolve the repo + head commit once per request so no handler re-queries
-    // them for each path it probes.
-    let head = match resolve_head(&state.repos, &auth.repo_id).await {
+    // them for each path it probes. The tree reader carries the repository
+    // aggregate, so the handlers below never touch `state.repos` for tree reads.
+    let tree = RepoTree::new(state.repos.clone());
+    let head = match tree.head(&auth.repo_id).await {
         Ok(h) => h,
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -75,15 +75,28 @@ async fn route_request(
     match method.as_str() {
         "OPTIONS" => options_response(),
         "PROPFIND" => {
-            crate::webdav::propfind::propfind(state, auth, webdav_path, &headers, body, &head).await
+            crate::webdav::propfind::propfind(
+                state,
+                auth,
+                webdav_path,
+                &headers,
+                body,
+                &head,
+                &tree,
+            )
+            .await
         }
-        "GET" => get_handler(&state, &auth, &webdav_path, false, &head, &headers).await,
-        "HEAD" => get_handler(&state, &auth, &webdav_path, true, &head, &headers).await,
-        "PUT" => put_handler(&state, &auth, &webdav_path, &headers, body, &head).await,
-        "MKCOL" => mkcol_handler(&state, &auth, &webdav_path, &head).await,
-        "DELETE" => delete_handler(&state, &auth, &webdav_path, &head).await,
-        "MOVE" => move_copy_handler(&state, &auth, &webdav_path, &headers, true, &head).await,
-        "COPY" => move_copy_handler(&state, &auth, &webdav_path, &headers, false, &head).await,
+        "GET" => get_handler(&state, &auth, &webdav_path, false, &head, &headers, &tree).await,
+        "HEAD" => get_handler(&state, &auth, &webdav_path, true, &head, &headers, &tree).await,
+        "PUT" => put_handler(&state, &auth, &webdav_path, &headers, body, &head, &tree).await,
+        "MKCOL" => mkcol_handler(&state, &auth, &webdav_path, &head, &tree).await,
+        "DELETE" => delete_handler(&state, &auth, &webdav_path, &head, &tree).await,
+        "MOVE" => {
+            move_copy_handler(&state, &auth, &webdav_path, &headers, true, &head, &tree).await
+        }
+        "COPY" => {
+            move_copy_handler(&state, &auth, &webdav_path, &headers, false, &head, &tree).await
+        }
         "PROPPATCH" => proppatch_response(),
         "LOCK" => lock_response(),
         "UNLOCK" => unlock_response(),
@@ -98,29 +111,20 @@ async fn get_handler(
     is_head: bool,
     head: &HeadContext,
     headers: &HeaderMap,
+    tree: &RepoTree,
 ) -> Response {
     // Resolve fs_id + metadata in one tree walk, then read the fs_object directly.
-    let fs_id = match crate::fs::core::resolve_file_entry_with_head(
-        &state.repos,
-        &auth.repo_id,
-        &head.root_id,
-        path,
-    )
-    .await
-    {
+    let fs_id = match tree.resolve_file(&auth.repo_id, head, path).await {
         Ok(Some((_, true, _, _))) => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
         Ok(Some((fs_id, false, _, _))) => fs_id,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
 
-    let file_data =
-        match crate::fs::core::FileOps::read_file_fs_object(&state.repos, &auth.repo_id, &fs_id)
-            .await
-        {
-            Ok(d) => d,
-            Err(_) => return StatusCode::NOT_FOUND.into_response(),
-        };
+    let file_data = match tree.read_file(&auth.repo_id, &fs_id).await {
+        Ok(d) => d,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
     let block_ids = file_data.block_ids;
     // The response body comes from the block list, so its size is authoritative; the tree's
     // `size` is only what the entry recorded.
@@ -162,6 +166,7 @@ async fn put_handler(
     headers: &HeaderMap,
     body: Body,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Response {
     if auth.permission != "rw" {
         return StatusCode::FORBIDDEN.into_response();
@@ -179,12 +184,12 @@ async fn put_handler(
 
     let parent = parent_path_from(path);
     // The parent must exist (RFC 4918: 409 Conflict otherwise).
-    match entry_metadata_with_head(&state.repos, &auth.repo_id, head, parent).await {
+    match tree.metadata(&auth.repo_id, head, parent).await {
         Ok(Some(m)) if m.is_dir => {}
         _ => return StatusCode::CONFLICT.into_response(),
     }
 
-    let existing = match entry_metadata_with_head(&state.repos, &auth.repo_id, head, path).await {
+    let existing = match tree.metadata(&auth.repo_id, head, path).await {
         Ok(v) => v,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
@@ -285,6 +290,7 @@ async fn mkcol_handler(
     auth: &WebDavAuth,
     path: &str,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Response {
     if auth.permission != "rw" {
         return StatusCode::FORBIDDEN.into_response();
@@ -300,14 +306,11 @@ async fn mkcol_handler(
         return StatusCode::BAD_REQUEST.into_response();
     }
     // Target must not already exist (405).
-    if matches!(
-        entry_metadata_with_head(&state.repos, &auth.repo_id, head, path).await,
-        Ok(Some(_))
-    ) {
+    if matches!(tree.metadata(&auth.repo_id, head, path).await, Ok(Some(_))) {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let parent = parent_path_from(path);
-    match entry_metadata_with_head(&state.repos, &auth.repo_id, head, parent).await {
+    match tree.metadata(&auth.repo_id, head, parent).await {
         Ok(Some(m)) if m.is_dir => {}
         _ => return StatusCode::CONFLICT.into_response(),
     }
@@ -326,6 +329,7 @@ async fn delete_handler(
     auth: &WebDavAuth,
     path: &str,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Response {
     if auth.permission != "rw" {
         return StatusCode::FORBIDDEN.into_response();
@@ -333,7 +337,7 @@ async fn delete_handler(
     if path == "/" {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    let meta = match entry_metadata_with_head(&state.repos, &auth.repo_id, head, path).await {
+    let meta = match tree.metadata(&auth.repo_id, head, path).await {
         Ok(m) => m,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
@@ -357,10 +361,10 @@ async fn delete_handler(
     }
 }
 
-/// Memoized `entry_metadata_with_head`; MOVE/COPY probes src and dst twice.
+/// Memoized [`RepoTree::metadata`]; MOVE/COPY probes src and dst twice.
 async fn cached_entry_metadata(
     cache: &mut HashMap<String, Option<EntryMeta>>,
-    repos: &crate::repository::Repositories,
+    tree: &RepoTree,
     repo_id: &str,
     head: &HeadContext,
     path: &str,
@@ -368,9 +372,7 @@ async fn cached_entry_metadata(
     if let Some(v) = cache.get(path) {
         return Some(v.clone());
     }
-    let v = entry_metadata_with_head(repos, repo_id, head, path)
-        .await
-        .ok()?;
+    let v = tree.metadata(repo_id, head, path).await.ok()?;
     cache.insert(path.to_string(), v.clone());
     Some(v)
 }
@@ -382,6 +384,7 @@ async fn move_copy_handler(
     headers: &HeaderMap,
     is_move: bool,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Response {
     // Per-path metadata cache: repeated src/dst probes skip the tree walk.
     let mut meta_cache: HashMap<String, Option<EntryMeta>> = HashMap::new();
@@ -414,7 +417,7 @@ async fn move_copy_handler(
     }
     // Moving/copying a directory into its own subtree is invalid.
     if let Some(Some(meta)) =
-        cached_entry_metadata(&mut meta_cache, &state.repos, &auth.repo_id, head, src_path).await
+        cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, src_path).await
         && meta.is_dir
     {
         let prefix = format!("{}/", src_path);
@@ -427,27 +430,13 @@ async fn move_copy_handler(
 
     // Destination parent must exist.
     let dst_parent = parent_path_from(&dst_path);
-    match cached_entry_metadata(
-        &mut meta_cache,
-        &state.repos,
-        &auth.repo_id,
-        head,
-        dst_parent,
-    )
-    .await
-    {
+    match cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, dst_parent).await {
         Some(Some(meta)) if meta.is_dir => {}
         _ => return StatusCode::CONFLICT.into_response(),
     }
 
-    let dst_meta = cached_entry_metadata(
-        &mut meta_cache,
-        &state.repos,
-        &auth.repo_id,
-        head,
-        &dst_path,
-    )
-    .await;
+    let dst_meta =
+        cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, &dst_path).await;
     let dst_existed = matches!(dst_meta, Some(Some(_)));
     if dst_existed {
         if !overwrite {
@@ -468,9 +457,9 @@ async fn move_copy_handler(
     }
 
     let result = if is_move {
-        do_move(state, auth, src_path, &dst_path, head).await
+        do_move(state, auth, src_path, &dst_path, head, tree).await
     } else {
-        do_copy(state, auth, src_path, &dst_path, head).await
+        do_copy(state, auth, src_path, &dst_path, head, tree).await
     };
     match result {
         Ok(()) => {
@@ -493,13 +482,15 @@ async fn do_move(
     src: &str,
     dst: &str,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Result<(), AppError> {
     let src_parent = parent_path_from(src);
     let src_name = basename(src);
     let dst_parent = parent_path_from(dst);
     let dst_name = basename(dst);
 
-    let is_dir = entry_metadata_with_head(&state.repos, &auth.repo_id, head, src)
+    let is_dir = tree
+        .metadata(&auth.repo_id, head, src)
         .await?
         .map(|m| m.is_dir)
         .unwrap_or(false);
@@ -566,6 +557,7 @@ async fn do_copy(
     src: &str,
     dst: &str,
     head: &HeadContext,
+    tree: &RepoTree,
 ) -> Result<(), AppError> {
     let src_parent = parent_path_from(src);
     let src_name = basename(src);
@@ -587,7 +579,8 @@ async fn do_copy(
 
     if dst_name != src_name {
         let copied_path = join_path(dst_parent, src_name);
-        let is_dir = entry_metadata_with_head(&state.repos, &auth.repo_id, head, &copied_path)
+        let is_dir = tree
+            .metadata(&auth.repo_id, head, &copied_path)
             .await?
             .map(|m| m.is_dir)
             .unwrap_or(false);

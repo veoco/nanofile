@@ -11,6 +11,7 @@ pub mod search;
 pub mod starred;
 pub mod thumbnail;
 pub mod trash;
+pub mod tree;
 
 /// Error for a failed parent-directory resolution on a write path.
 ///
