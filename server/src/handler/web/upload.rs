@@ -170,12 +170,9 @@ impl AuthContext {
             },
         )
         .await?;
-        crate::service::permission::check_repo_write_permission(
-            state.repos.member.as_ref(),
-            &token.repo_id,
-            token.user_id,
-        )
-        .await?;
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_write(&token.repo_id, token.user_id)
+            .await?;
         // A shareable upload link has no password cache to draw on, so an
         // encrypted library is refused outright; every other caller must have
         // warmed the server-side library key (440 otherwise).
@@ -2078,12 +2075,9 @@ async fn block_auth(
     // membership, but that may have been revoked since (matches download). The
     // owner comes back from the same row so the per-block quota reservation does
     // not look it up again.
-    let owner = crate::service::permission::repo_write_owner(
-        state.repos.member.as_ref(),
-        &info.repo_id,
-        info.user_id,
-    )
-    .await?;
+    let owner = crate::service::permission::PermissionService::new(state.repos.clone())
+        .repo_write_owner(&info.repo_id, info.user_id)
+        .await?;
 
     if let Some(repo_model) = state.repos.repo.find_by_id(&info.repo_id).await?
         && repo_model.encrypted != 0

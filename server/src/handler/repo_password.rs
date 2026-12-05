@@ -103,12 +103,9 @@ async fn set_repo_password_with_body(
     repo_id: &str,
     bytes: &[u8],
 ) -> Result<Json<serde_json::Value>, AppError> {
-    crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        repo_id,
-        user_id,
-    )
-    .await?;
+    crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(repo_id, user_id)
+        .await?;
 
     if !state
         .auth_limiters
@@ -166,12 +163,9 @@ pub async fn check_repo_password_v2(
     auth.require_capability(Capability::LibraryPassword)?;
 
     // Check user has access to this repo (matching seahub's check_folder_permission).
-    crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(&repo_id, auth.user_id)
+        .await?;
 
     let (_parts, body) = req.into_parts();
     let bytes = read_body_limited(body, MAX_SMALL_BODY_BYTES).await?;

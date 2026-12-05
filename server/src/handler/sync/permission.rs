@@ -55,12 +55,9 @@ pub async fn permission_check(
 
     match query.op.as_deref() {
         Some("upload") => {
-            match crate::service::permission::check_repo_write_permission(
-                state.repos.member.as_ref(),
-                &repo_id,
-                _auth.user_id,
-            )
-            .await
+            match crate::service::permission::PermissionService::new(state.repos.clone())
+                .check_repo_write(&repo_id, _auth.user_id)
+                .await
             {
                 Ok(()) => {}
                 // Read-only members (and any non-write access) are reported to
@@ -77,12 +74,9 @@ pub async fn permission_check(
         }
         _ => {
             // op == "download" (validated above).
-            crate::service::permission::check_repo_read_permission(
-                state.repos.member.as_ref(),
-                &repo_id,
-                _auth.user_id,
-            )
-            .await?;
+            crate::service::permission::PermissionService::new(state.repos.clone())
+                .check_repo_read(&repo_id, _auth.user_id)
+                .await?;
         }
     }
 

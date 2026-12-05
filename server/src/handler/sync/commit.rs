@@ -55,12 +55,9 @@ pub async fn get_head_commit(
         .ok_or(AppError::RepoDeleted)?;
 
     // Defense in depth: `SyncAuth` also binds the token to the URL repo.
-    crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(&repo_id, auth.user_id)
+        .await?;
 
     let head_commit_id = repo_model
         .head_commit_id

@@ -93,12 +93,9 @@ impl DownloadAuth {
         )
         .await?;
         // Permissions may have been revoked between token issuance and use.
-        crate::service::permission::check_repo_read_permission(
-            state.repos.member.as_ref(),
-            &token.repo_id,
-            token.user_id,
-        )
-        .await?;
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_read(&token.repo_id, token.user_id)
+            .await?;
         Ok(Self {
             repo_id: token.repo_id.clone(),
             user_id: token.user_id,
@@ -222,12 +219,9 @@ pub async fn repo_file_download(
     let normalized = base::sanitize::safe_normalize_path(&path)
         .map_err(|e| AppError::BadRequest(format!("Invalid path: {e}")))?;
 
-    crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(&repo_id, auth.user_id)
+        .await?;
 
     let dec_key = get_decryption_key_for_repo(&state, &repo_id, auth.user_id).await?;
 

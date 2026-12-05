@@ -110,12 +110,9 @@ pub async fn put_block(
     // Writing a block mutates the object store; checked before the body is buffered.
     // The same row names the owner the quota is charged to, so the reservation
     // below does not look it up again for every block.
-    let owner = crate::service::permission::repo_write_owner(
-        state.repos.member.as_ref(),
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    let owner = crate::service::permission::PermissionService::new(state.repos.clone())
+        .repo_write_owner(&repo_id, auth.user_id)
+        .await?;
 
     // A block upload is part of a multi-request sync; keep GC out of the repo
     // until the branch update arrives (or the lease expires).

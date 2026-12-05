@@ -10,6 +10,78 @@ use crate::domain::repo_visibility::RepoVisibility;
 use crate::repository::Repositories;
 use crate::repository::member::MemberRepository;
 use base::error::AppError;
+
+/// Request-scoped entry point to the membership checks.
+///
+/// The free functions below stay public because callers that already hold a
+/// `&dyn MemberRepository` — services, unit tests with a fake — pass it
+/// directly. Adapters (`handler`) reach the same policy through this facade:
+/// they hand over the aggregate they already have and never name the member
+/// handle themselves, which keeps the `handler -> repository` handle edge out
+/// of new code and lets the free functions be tested without an `AppState`.
+pub struct PermissionService {
+    repos: std::sync::Arc<Repositories>,
+}
+
+impl PermissionService {
+    pub fn new(repos: std::sync::Arc<Repositories>) -> Self {
+        Self { repos }
+    }
+
+    /// Owner, explicit member, or reader of a `public` library.
+    pub async fn check_repo_read(&self, repo_id: &str, user_id: i32) -> Result<(), AppError> {
+        check_repo_read_permission(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    /// Owner or `rw` member.
+    pub async fn check_repo_write(&self, repo_id: &str, user_id: i32) -> Result<(), AppError> {
+        check_repo_write_permission(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    /// Owner only.
+    pub async fn check_owner(&self, repo_id: &str, user_id: i32) -> Result<(), AppError> {
+        check_repo_owner(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    /// Owner or explicit member, without the public fallback.
+    pub async fn check_member_read(&self, repo_id: &str, user_id: i32) -> Result<(), AppError> {
+        check_repo_member_read_permission(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    pub async fn repo_permission(
+        &self,
+        repo_id: &str,
+        user_id: i32,
+    ) -> Result<Option<&'static str>, AppError> {
+        repo_permission(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    pub async fn repo_member_permission(
+        &self,
+        repo_id: &str,
+        user_id: i32,
+    ) -> Result<Option<&'static str>, AppError> {
+        repo_member_permission(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+
+    /// Like the free function, `scope` is applied to the result; the aggregate
+    /// is needed because owned, shared and public libraries come from three
+    /// different repositories.
+    pub async fn accessible_repo_ids(
+        &self,
+        user_id: i32,
+        scope: &RepoScope,
+    ) -> Result<std::collections::HashSet<String>, AppError> {
+        accessible_repo_ids(&self.repos, user_id, scope).await
+    }
+
+    /// Write check that also returns the owner id, so quota accounting does not
+    /// read the same row again.
+    pub async fn repo_write_owner(&self, repo_id: &str, user_id: i32) -> Result<i32, AppError> {
+        repo_write_owner(self.repos.member.as_ref(), repo_id, user_id).await
+    }
+}
+
 /// Repo ids `user_id` can currently access: owned libraries, every membership
 /// grant, and every `public` library, narrowed by `scope`. Listing endpoints use
 /// it so a row referring to a library the user has since been removed from cannot

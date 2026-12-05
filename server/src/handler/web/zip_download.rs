@@ -132,12 +132,9 @@ pub async fn zip_task_handler(
 ) -> Result<JsonResponse<ZipTaskResponse>, AppError> {
     // Authorize before reading the body: parsing it first let an unauthorized
     // caller spend server memory on the request regardless of the answer.
-    crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(&repo_id, auth.user_id)
+        .await?;
     let mut payload = parse_zip_task_request(&headers, body).await?;
 
     // Bound and de-duplicate the requested names before any tree walk: each
@@ -217,13 +214,10 @@ pub async fn zip_download_handler(
     // `/files/{token}/{filename}` does: a user removed from the library
     // (or deactivated) between `POST /zip-task/` and this GET must not receive
     // the archive.
-    let permitted = crate::service::permission::check_repo_read_permission(
-        state.repos.member.as_ref(),
-        &task.repo_id,
-        task.user_id,
-    )
-    .await
-    .is_ok();
+    let permitted = crate::service::permission::PermissionService::new(state.repos.clone())
+        .check_repo_read(&task.repo_id, task.user_id)
+        .await
+        .is_ok();
     let active = super::download::token_user_active(&state, task.user_id).await?;
     if !permitted || !active {
         return Err(AppError::NotFound("Zip task not found or expired".into()));

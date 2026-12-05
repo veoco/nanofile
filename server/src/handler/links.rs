@@ -136,12 +136,9 @@ pub async fn list_share_links_v21(
         if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
-        crate::service::permission::check_repo_read_permission(
-            state.repos.member.as_ref(),
-            repo_id,
-            auth.user_id,
-        )
-        .await?;
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_read(repo_id, auth.user_id)
+            .await?;
         share::list_share_links_for_path(&state.repos, base_url, repo_id, path, auth.user_id)
             .await?
     } else {
@@ -290,12 +287,9 @@ pub async fn list_upload_links_v21(
         if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
-        crate::service::permission::check_repo_read_permission(
-            state.repos.member.as_ref(),
-            repo_id,
-            auth.user_id,
-        )
-        .await?;
+        crate::service::permission::PermissionService::new(state.repos.clone())
+            .check_repo_read(repo_id, auth.user_id)
+            .await?;
         link::list_upload_links_for_path(&state.repos, repo_id, path, auth.user_id).await?
     } else {
         let mut items = link::list_upload_links_v21(&state.repos, auth.user_id).await?;
