@@ -121,13 +121,19 @@ pub async fn list_share_links_v21(
         if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_read(repo_id, auth.user_id)
             .await?;
-        share::list_share_links_for_path(&state.repos, base_url, repo_id, path, auth.user_id)
+        state
+            .share_link_service()
+            .list_share_links_for_path(base_url, repo_id, path, auth.user_id)
             .await?
     } else {
-        let mut links = share::list_share_links(&state.repos, base_url, auth.user_id).await?;
+        let mut links = state
+            .share_link_service()
+            .list_share_links(base_url, auth.user_id)
+            .await?;
         // A share token is a capability URL, so listing one for a library
         // outside the key's scope would hand the key that library.
         links.retain(|link| scope.allows_read(&link.repo_id));
@@ -150,18 +156,19 @@ pub async fn create_share_link_v21(
     // A share link is a capability URL granting anonymous read access, so a
     // read-ceiling key must not mint one for its library.
     auth.ensure_repo_allowed(&req.repo_id, true)?;
-    let info = share::create_share_link_v21(
-        &state.repos,
-        &state.config(),
-        &req.repo_id,
-        &req.path,
-        req.password.as_deref(),
-        expire_days,
-        req.description.as_deref(),
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .share_link_service()
+        .create_share_link_v21(
+            &state.config(),
+            &req.repo_id,
+            &req.path,
+            req.password.as_deref(),
+            expire_days,
+            req.description.as_deref(),
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(share::share_link_created_json(&info)))
 }
@@ -172,14 +179,15 @@ pub async fn get_share_link_v21(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let info = share::get_share_link_v21(
-        &state.repos,
-        &state.config().server.site_url,
-        &token,
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .share_link_service()
+        .get_share_link_v21(
+            &state.config().server.site_url,
+            &token,
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(share::share_link_detail_json(&info)))
 }
@@ -198,18 +206,19 @@ pub async fn create_multi_share_link_v21(
     // Same capability URL as POST /share-links/: the caller needs write access
     // to the library, not merely its read ceiling.
     auth.ensure_repo_allowed(&req.repo_id, true)?;
-    let info = share::create_share_link_v21(
-        &state.repos,
-        &state.config(),
-        &req.repo_id,
-        &req.path,
-        req.password.as_deref(),
-        expire_days,
-        req.description.as_deref(),
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .share_link_service()
+        .create_share_link_v21(
+            &state.config(),
+            &req.repo_id,
+            &req.path,
+            req.password.as_deref(),
+            expire_days,
+            req.description.as_deref(),
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(share::share_link_created_json(&info)))
 }
@@ -222,7 +231,9 @@ pub async fn delete_share_link_v21(
 ) -> Result<Json<serde_json::Value>, AppError> {
     // The service applies the caller's per-library write ceiling (the token
     // names its library only in the database) before revoking the link.
-    let _ = share::delete_share_link_v21(&state.repos, &token, auth.user_id, &auth.repo_scope())
+    let _ = state
+        .share_link_service()
+        .delete_share_link_v21(&token, auth.user_id, &auth.repo_scope())
         .await?;
     // seahub's delete is idempotent: a token that no longer resolves still
     // answers success, so a stale page or a double submit is not an error.
@@ -236,17 +247,18 @@ pub async fn update_share_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let info = share::update_share_link_v21(
-        &state.config(),
-        &state.repos,
-        &token,
-        auth.user_id,
-        req.password,
-        req.expire_days,
-        req.description,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .share_link_service()
+        .update_share_link_v21(
+            &state.config(),
+            &token,
+            auth.user_id,
+            req.password,
+            req.expire_days,
+            req.description,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(share::share_link_json(&info)))
 }
@@ -266,12 +278,19 @@ pub async fn list_upload_links_v21(
         if !scope.allows_read(repo_id) {
             return Err(AppError::Forbidden);
         }
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_read(repo_id, auth.user_id)
             .await?;
-        link::list_upload_links_for_path(&state.repos, repo_id, path, auth.user_id).await?
+        state
+            .upload_link_service()
+            .list_upload_links_for_path(repo_id, path, auth.user_id)
+            .await?
     } else {
-        let mut items = link::list_upload_links_v21(&state.repos, auth.user_id).await?;
+        let mut items = state
+            .upload_link_service()
+            .list_upload_links_v21(auth.user_id)
+            .await?;
         items.retain(|item| {
             item.get("repo_id")
                 .and_then(|value| value.as_str())
@@ -296,18 +315,19 @@ pub async fn create_upload_link_v21(
     // mint one even though it is bound to the library.
     auth.ensure_repo_allowed(&req.repo_id, true)?;
 
-    let info = link::create_upload_link_v21(
-        &state.repos,
-        &state.config(),
-        &req.repo_id,
-        &req.path,
-        req.password,
-        expire_days,
-        req.description,
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .upload_link_service()
+        .create_upload_link_v21(
+            &state.config(),
+            &req.repo_id,
+            &req.path,
+            req.password,
+            expire_days,
+            req.description,
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(link::upload_link_created_json(&info, has_password)))
 }
@@ -320,7 +340,10 @@ pub async fn clean_invalid_upload_links_v21(
     let scope = auth.repo_scope();
     // Cleaning is a write on the links' libraries, so the service applies the
     // scope's write ceiling and skips read-only bindings.
-    let count = link::clean_invalid_upload_links_v21(&state.repos, auth.user_id, &scope).await?;
+    let count = state
+        .upload_link_service()
+        .clean_invalid_upload_links_v21(auth.user_id, &scope)
+        .await?;
     Ok(Json(serde_json::json!({"success": true, "deleted": count})))
 }
 
@@ -330,14 +353,15 @@ pub async fn get_upload_link_v21(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let info = link::get_upload_link_v21(
-        &state.repos,
-        &state.config().server.site_url,
-        &token,
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .upload_link_service()
+        .get_upload_link_v21(
+            &state.config().server.site_url,
+            &token,
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
     Ok(Json(info))
 }
 
@@ -351,17 +375,18 @@ pub async fn update_upload_link_v21(
     // The service applies the caller's per-library write ceiling before writing
     // the row and returns the old id so the tokens minted from the link can be
     // revoked below.
-    let (updated, old_link_id) = link::update_upload_link_v21(
-        &state.repos,
-        &state.config(),
-        &token,
-        auth.user_id,
-        req.expire_days,
-        req.password,
-        req.description,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let (updated, old_link_id) = state
+        .upload_link_service()
+        .update_upload_link_v21(
+            &state.config(),
+            &token,
+            auth.user_id,
+            req.expire_days,
+            req.password,
+            req.description,
+            &auth.repo_scope(),
+        )
+        .await?;
 
     if !updated {
         return Err(AppError::NotFound("upload link not found".into()));
@@ -390,14 +415,15 @@ pub async fn delete_upload_link_v21(
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Revoking an anonymous write capability is a write on its library; the
     // service applies that ceiling and also revokes the minted upload tokens.
-    let _ = link::delete_upload_link_v21_by_token(
-        &state.repos,
-        &token,
-        auth.user_id,
-        Some(&state.token_manager),
-        &auth.repo_scope(),
-    )
-    .await?;
+    let _ = state
+        .upload_link_service()
+        .delete_upload_link_v21_by_token(
+            &token,
+            auth.user_id,
+            Some(&state.token_manager),
+            &auth.repo_scope(),
+        )
+        .await?;
     // seahub's delete is idempotent (see the share-link variant).
     Ok(Json(serde_json::Value::Bool(true)))
 }
@@ -440,8 +466,10 @@ pub async fn get_upload_link_upload_url_v21(
     // official clients never offer this action for encrypted libraries. Minting
     // also requires that the link's creator still has write access (the token
     // endpoint re-checks this too).
-    let identity =
-        link::upload_link_token_identity(&state.repos, &link.repo_id, link.creator_id).await?;
+    let identity = state
+        .upload_link_service()
+        .upload_link_token_identity(&link.repo_id, link.creator_id)
+        .await?;
 
     let upload_token = state.token_manager.generate(
         &link.repo_id,
@@ -469,12 +497,13 @@ pub async fn list_repo_upload_links_v21(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let repo_id = path.repo_id;
-    let items = link::list_upload_links_for_repo_v21(
-        &state.repos,
-        &state.config().server.site_url,
-        &repo_id,
-        path.user.user_id,
-    )
-    .await?;
+    let items = state
+        .upload_link_service()
+        .list_upload_links_for_repo_v21(
+            &state.config().server.site_url,
+            &repo_id,
+            path.user.user_id,
+        )
+        .await?;
     Ok(Json(serde_json::Value::Array(items)))
 }

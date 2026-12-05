@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::repo_extractor::RepoPathRead;
-use crate::service::repo::history::HistoryService;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -25,8 +24,10 @@ pub async fn repo_history_changes(
     Query(query): Query<HistoryQuery>,
 ) -> Result<Json<crate::service::repo::history::HistoryChangesResponse>, AppError> {
     let repo_id = path.repo_id;
-    let response =
-        HistoryService::get_history_changes(&state.repos, &repo_id, &query.commit_id).await?;
+    let response = state
+        .history_service()
+        .get_history_changes(&repo_id, &query.commit_id)
+        .await?;
 
     Ok(Json(response))
 }
@@ -63,7 +64,10 @@ pub async fn get_file_history_v21(
         .ok_or_else(|| AppError::BadRequest("path required".into()))?;
     let limit = query.limit.unwrap_or(25).clamp(1, 100) as u64;
 
-    let items = HistoryService::get_file_history(&state.repos, &repo_id, &p, limit).await?;
+    let items = state
+        .history_service()
+        .get_file_history(&repo_id, &p, limit)
+        .await?;
     Ok(Json(serde_json::json!({
         "data": items,
         "page": 1,
@@ -93,8 +97,10 @@ pub async fn get_file_revision(
         .commit_id
         .ok_or_else(|| AppError::BadRequest("commit_id required".into()))?;
 
-    let (_fs_id, file_data) =
-        HistoryService::get_file_revision(&state.repos, &repo_id, &commit_id, &p).await?;
+    let (_fs_id, file_data) = state
+        .history_service()
+        .get_file_revision(&repo_id, &commit_id, &p)
+        .await?;
 
     let dec_key = crate::handler::web::download::get_decryption_key_for_repo(
         &state,

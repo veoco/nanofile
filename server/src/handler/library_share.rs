@@ -124,7 +124,7 @@ pub fn repo_nested_routes() -> Router<Arc<AppState>> {
 }
 
 fn service(state: &AppState) -> LibraryShareService {
-    LibraryShareService::new(state.repos.clone(), state.config().server.site_url_origin())
+    state.library_share_service(&state.config().server.site_url_origin())
 }
 
 async fn list_shared_items(

@@ -14,8 +14,6 @@ use crate::AppState;
 use crate::domain::capability::Capability;
 use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::auth::AuthUser;
-use crate::service::repo::password::PasswordService;
-use crate::service::repo::service::RepoService;
 use base::error::AppError;
 
 use super::repos::{parse_body_field, rename_repo, update_repo};
@@ -104,7 +102,8 @@ async fn set_repo_password_with_body(
     repo_id: &str,
     bytes: &[u8],
 ) -> Result<Json<serde_json::Value>, AppError> {
-    crate::service::permission::PermissionService::new(state.repos.clone())
+    state
+        .permission_service()
         .check_repo_read(repo_id, user_id)
         .await?;
 
@@ -117,14 +116,10 @@ async fn set_repo_password_with_body(
 
     let password = parse_body_field(bytes, "password", "password required")?;
 
-    if let Err(e) = PasswordService::set_password(
-        &state.password_manager,
-        &state.repos,
-        repo_id,
-        user_id,
-        &password,
-    )
-    .await
+    if let Err(e) = state
+        .password_service()
+        .set_password(&state.password_manager, repo_id, user_id, &password)
+        .await
     {
         // The attempt was reserved before the KDF ran, so a wrong password needs no
         // second record here. Non-guess failures (unknown repo, not encrypted) spend
@@ -164,7 +159,8 @@ pub async fn check_repo_password_v2(
     auth.require_capability(Capability::LibraryPassword)?;
 
     // Check user has access to this repo (matching seahub's check_folder_permission).
-    crate::service::permission::PermissionService::new(state.repos.clone())
+    state
+        .permission_service()
         .check_repo_read(&repo_id, auth.user_id)
         .await?;
 
@@ -173,7 +169,9 @@ pub async fn check_repo_password_v2(
 
     let magic = parse_body_field(&bytes, "magic", "magic required")?;
 
-    let material = RepoService::password_material(&state.repos, &repo_id)
+    let material = state
+        .repo_service()
+        .password_material(&repo_id)
         .await?
         .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
 

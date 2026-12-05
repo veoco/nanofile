@@ -26,15 +26,16 @@ pub async fn write_client_block(
     // Charge the block before writing it, so a client that only uploads blocks
     // (never a commit) cannot fill the disk while committed usage stays at zero.
     // 443 is what the Qt client and seaf-daemon map to "out of quota".
-    crate::service::fs::quota::reserve_block_bytes_for_owner(
-        &state.repos,
-        owner,
-        repo_id,
-        block_id,
-        data.len() as i64,
-        state.config().storage.default_user_quota_bytes,
-    )
-    .await?;
+    state
+        .quota_service()
+        .reserve_block_bytes_for_owner(
+            owner,
+            repo_id,
+            block_id,
+            data.len() as i64,
+            state.config().storage.default_user_quota_bytes,
+        )
+        .await?;
 
     match state
         .block_store
@@ -43,11 +44,17 @@ pub async fn write_client_block(
     {
         Ok((_, true)) => Ok(true),
         Ok((_, false)) => {
-            crate::service::fs::quota::release_block_bytes(&state.repos, repo_id, block_id).await;
+            state
+                .quota_service()
+                .release_block_bytes(repo_id, block_id)
+                .await;
             Ok(false)
         }
         Err(e) => {
-            crate::service::fs::quota::release_block_bytes(&state.repos, repo_id, block_id).await;
+            state
+                .quota_service()
+                .release_block_bytes(repo_id, block_id)
+                .await;
             Err(AppError::internal(e.to_string()))
         }
     }

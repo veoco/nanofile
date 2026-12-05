@@ -62,7 +62,10 @@ pub async fn list_trash2(
     let per_page = query.per_page.unwrap_or(50);
 
     let result = serde_json::to_value(
-        trash_service::list_trash2(&state.repos, repo_id, page, per_page).await?,
+        state
+            .trash_service()
+            .list_trash2(repo_id, page, per_page)
+            .await?,
     )?;
 
     Ok(Json(result))
@@ -104,16 +107,17 @@ pub async fn revert_trash(
     let repo_id = &access.repo_id;
 
     let result = serde_json::to_value(
-        trash_service::restore_trash_items(
-            state.db.as_ref(),
-            &state.repos,
-            repo_id,
-            &access.user.email,
-            access.user.user_id,
-            body,
-            state.config().storage.default_user_quota_bytes,
-        )
-        .await?,
+        state
+            .trash_service()
+            .restore_trash_items(
+                state.db.as_ref(),
+                repo_id,
+                &access.user.email,
+                access.user.user_id,
+                body,
+                state.config().storage.default_user_quota_bytes,
+            )
+            .await?,
     )?;
 
     Ok(Json(result))
@@ -147,17 +151,18 @@ pub async fn revert_dirents(
     };
 
     let result = serde_json::to_value(
-        trash_service::restore_dirents(
-            state.db.as_ref(),
-            &state.repos,
-            repo_id,
-            &access.user.email,
-            access.user.user_id,
-            commit_id,
-            paths,
-            state.config().storage.default_user_quota_bytes,
-        )
-        .await?,
+        state
+            .trash_service()
+            .restore_dirents(
+                state.db.as_ref(),
+                repo_id,
+                &access.user.email,
+                access.user.user_id,
+                commit_id,
+                paths,
+                state.config().storage.default_user_quota_bytes,
+            )
+            .await?,
     )?;
 
     Ok(Json(result))
@@ -172,14 +177,10 @@ pub async fn clean_trash(
 
     let keep_days = parse_clean_trash_body(req).await?;
 
-    trash_service::clean_trash(
-        state.db.as_ref(),
-        &state.repos,
-        repo_id,
-        access.user.user_id,
-        keep_days,
-    )
-    .await?;
+    state
+        .trash_service()
+        .clean_trash(state.db.as_ref(), repo_id, access.user.user_id, keep_days)
+        .await?;
 
     Ok(ok_json())
 }
@@ -202,7 +203,10 @@ pub async fn list_trash(
     let limit = query.limit.unwrap_or(50);
 
     let result = serde_json::to_value(
-        trash_service::list_trash_cursor(&state.repos, repo_id, query.cursor, limit).await?,
+        state
+            .trash_service()
+            .list_trash_cursor(repo_id, query.cursor, limit)
+            .await?,
     )?;
 
     Ok(Json(result))
@@ -215,8 +219,10 @@ pub async fn list_deleted_repos(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let repos =
-        trash_service::list_deleted_repos(&state.repos, auth.user_id, &auth.repo_scope()).await?;
+    let repos = state
+        .trash_service()
+        .list_deleted_repos(auth.user_id, &auth.repo_scope())
+        .await?;
 
     let owner_name = auth.display_name.clone();
 
@@ -257,14 +263,15 @@ pub async fn restore_deleted_repo(
     // checks that the caller is its owner, so only the key ceiling belongs here.
     auth.ensure_repo_allowed(&repo_id, true)?;
 
-    trash_service::restore_deleted_repo(
-        state.db.as_ref(),
-        &state.repos,
-        &repo_id,
-        auth.user_id,
-        state.config().storage.default_user_quota_bytes,
-    )
-    .await?;
+    state
+        .trash_service()
+        .restore_deleted_repo(
+            state.db.as_ref(),
+            &repo_id,
+            auth.user_id,
+            state.config().storage.default_user_quota_bytes,
+        )
+        .await?;
 
     Ok(ok_json())
 }
@@ -276,14 +283,15 @@ pub async fn purge_deleted_repo(
     State(state): State<Arc<AppState>>,
     Path(repo_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    trash_service::purge_deleted_repo(
-        state.db.as_ref(),
-        &state.repos,
-        &state.block_store,
-        &repo_id,
-        auth.user_id,
-    )
-    .await?;
+    state
+        .trash_service()
+        .purge_deleted_repo(
+            state.db.as_ref(),
+            &state.block_store,
+            &repo_id,
+            auth.user_id,
+        )
+        .await?;
     if let Some(indexer) = state.indexer.as_ref()
         && let Err(e) = indexer.delete_repo_async(&repo_id).await
     {
@@ -300,14 +308,15 @@ pub async fn purge_deleted_repos(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let purged = trash_service::purge_deleted_repos_of_owner(
-        state.db.as_ref(),
-        &state.repos,
-        &state.block_store,
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let purged = state
+        .trash_service()
+        .purge_deleted_repos_of_owner(
+            state.db.as_ref(),
+            &state.block_store,
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
     tracing::info!(
         user_id = auth.user_id,
         purged = purged.len(),

@@ -17,12 +17,7 @@ use crate::handler::exif::get_exif;
 use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::auth::AuthUser;
 use crate::middleware::repo_extractor::{RepoPathRead, RepoPathWrite};
-use crate::service::fs::file as file_svc;
-use crate::service::repo::history::HistoryService;
-use crate::service::repo::service::RepoService;
 use base::error::AppError;
-
-pub(crate) use file_svc::rename_entry;
 
 #[derive(Deserialize)]
 pub struct FileQuery {
@@ -151,7 +146,9 @@ pub async fn download_file(
             let (encrypted, enc_version) = if block_ids.is_empty() {
                 (false, 0)
             } else {
-                let crypto = RepoService::encryption(&state.repos, repo_id)
+                let crypto = state
+                    .repo_service()
+                    .encryption(repo_id)
                     .await?
                     .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
                 (crypto.encrypted, crypto.enc_version)
@@ -245,19 +242,20 @@ pub async fn file_post_handler(
                 state.indexer.is_some(),
                 state.config().face_tags.enabled,
             );
-            rename_entry(
-                state.db.as_ref(),
-                &state.repos,
-                repo_id,
-                &path,
-                &newname,
-                &access.user.email,
-                access.user.user_id,
-                false,
-                state.indexer.as_ref(),
-                &scheduler,
-            )
-            .await?;
+            state
+                .file_mutation_service()
+                .rename_entry(
+                    state.db.as_ref(),
+                    repo_id,
+                    &path,
+                    &newname,
+                    &access.user.email,
+                    access.user.user_id,
+                    false,
+                    state.indexer.as_ref(),
+                    &scheduler,
+                )
+                .await?;
             if reload_requested(query.reloaddir.as_deref()) {
                 return reload_dir_response(
                     &state,
@@ -388,17 +386,18 @@ pub async fn file_post_handler(
                 let commit_id = form
                     .get("commit_id")
                     .ok_or_else(|| AppError::BadRequest("commit_id invalid.".to_string()))?;
-                HistoryService::restore_file_revision(
-                    state.db.as_ref(),
-                    &state.repos,
-                    repo_id,
-                    commit_id,
-                    &path,
-                    &access.user.email,
-                    access.user.user_id,
-                    state.config().storage.default_user_quota_bytes,
-                )
-                .await?;
+                state
+                    .history_service()
+                    .restore_file_revision(
+                        state.db.as_ref(),
+                        repo_id,
+                        commit_id,
+                        &path,
+                        &access.user.email,
+                        access.user.user_id,
+                        state.config().storage.default_user_quota_bytes,
+                    )
+                    .await?;
                 Ok(ok_json().into_response())
             }
             _ => Err(AppError::BadRequest("unknown operation".into())),
@@ -494,15 +493,8 @@ pub async fn reindex_file_handler(
     )
     .map_err(|e| AppError::BadRequest(format!("Invalid path: {e}")))?;
 
-    let indexer = state.text_indexer()?;
-
     // One explicit file, one synchronous answer: the UI needs a boolean, not a task id.
-    let svc = crate::service::index::IndexService::new(
-        state.repos.clone(),
-        state.block_store.clone(),
-        indexer.clone(),
-        state.config.clone(),
-    );
+    let svc = state.index_service()?;
     let outcome = svc.index_path(repo_id, &path).await?;
     let indexed = outcome == crate::service::index::OneOutcome::Indexed;
 
@@ -589,19 +581,20 @@ pub async fn create_file_v21(
             state.indexer.is_some(),
             state.config().face_tags.enabled,
         );
-        self::rename_entry(
-            state.db.as_ref(),
-            &state.repos,
-            repo_id,
-            &path,
-            &newname,
-            &access.user.email,
-            access.user.user_id,
-            false,
-            state.indexer.as_ref(),
-            &scheduler,
-        )
-        .await?;
+        state
+            .file_mutation_service()
+            .rename_entry(
+                state.db.as_ref(),
+                repo_id,
+                &path,
+                &newname,
+                &access.user.email,
+                access.user.user_id,
+                false,
+                state.indexer.as_ref(),
+                &scheduler,
+            )
+            .await?;
         return Ok(ok_json());
     }
 
@@ -689,7 +682,8 @@ pub async fn get_block_download_link(
     crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
 
     let parent_dir = query.get("p").map(|s| s.as_str()).unwrap_or("/");
-    crate::service::permission::PermissionService::new(state.repos.clone())
+    state
+        .permission_service()
         .check_repo_read(&repo_id, auth.user_id)
         .await?;
 

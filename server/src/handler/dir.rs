@@ -13,7 +13,6 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::handler::{MAX_SMALL_BODY_BYTES, ok_json, read_body_limited};
 use crate::middleware::repo_extractor::{RepoPathRead, RepoPathWrite};
-use crate::service::fs::dir::fill_lock_fields;
 use base::error::AppError;
 use base::sanitize::safe_normalize_path;
 use infra::common::{DirEntry, EMPTY_SHA1};
@@ -93,7 +92,10 @@ async fn present_api_entries(
         .iter()
         .any(|e| e.entry_type == "file" && e.modifier_name.is_none() && !e.modifier.is_empty());
     if needs_names {
-        crate::service::fs::dir::fill_modifier_names(&state.repos, &mut entries).await?;
+        state
+            .dir_meta_service()
+            .fill_modifier_names(&mut entries)
+            .await?;
     }
     Ok(entries)
 }
@@ -128,7 +130,10 @@ pub(crate) async fn reload_dir_response(
 ) -> Result<Response, AppError> {
     let (dir_id, entries) = state.dir_service().list_dir(repo_id, path).await?;
     let mut entries = present_api_entries(state, entries, permission).await?;
-    fill_lock_fields(&state.repos, repo_id, user_id, path, &mut entries).await?;
+    state
+        .dir_meta_service()
+        .fill_lock_fields(repo_id, user_id, path, &mut entries)
+        .await?;
     sort_api_entries(&mut entries);
     Ok((dir_headers(&dir_id, permission), Json(entries)).into_response())
 }
@@ -182,28 +187,20 @@ pub async fn list_dir(
         // seahub's recursive listing is a depth-first walk, so its order is a traversal
         // artifact; only the permission is a contract.
         let mut entries = present_api_entries(&state, filtered, access.permission).await?;
-        fill_lock_fields(
-            &state.repos,
-            repo_id,
-            access.user.user_id,
-            &path,
-            &mut entries,
-        )
-        .await?;
+        state
+            .dir_meta_service()
+            .fill_lock_fields(repo_id, access.user.user_id, &path, &mut entries)
+            .await?;
         return Ok((dir_headers(&dir_id, access.permission), Json(entries)));
     }
 
     let (dir_id, entries) = svc.list_dir(repo_id, &path).await?;
     let entries = filter_by_type(entries, query.t.as_deref());
     let mut entries = present_api_entries(&state, entries, access.permission).await?;
-    fill_lock_fields(
-        &state.repos,
-        repo_id,
-        access.user.user_id,
-        &path,
-        &mut entries,
-    )
-    .await?;
+    state
+        .dir_meta_service()
+        .fill_lock_fields(repo_id, access.user.user_id, &path, &mut entries)
+        .await?;
     sort_api_entries(&mut entries);
     Ok((dir_headers(&dir_id, access.permission), Json(entries)))
 }
@@ -402,14 +399,10 @@ pub async fn list_dir_v21(
         // seahub's recursive listing is a depth-first walk, so its order is a traversal
         // artifact; iOS and Android sort locally, and the permission is the contract.
         let mut dirent_list = present_api_entries(&state, dirent_list, access.permission).await?;
-        fill_lock_fields(
-            &state.repos,
-            repo_id,
-            access.user.user_id,
-            &normalized,
-            &mut dirent_list,
-        )
-        .await?;
+        state
+            .dir_meta_service()
+            .fill_lock_fields(repo_id, access.user.user_id, &normalized, &mut dirent_list)
+            .await?;
 
         let body = serde_json::json!({
             "user_perm": access.permission,

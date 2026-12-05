@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::user::{AccountInfo, AccountService};
+use crate::service::user::AccountInfo;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -23,7 +23,7 @@ pub async fn get_account_info(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<AccountInfo>, AppError> {
-    let svc = AccountService::new(state.repos.clone());
+    let svc = state.account_service();
     let info = svc
         .get_account_info(
             auth.user_id,
@@ -41,7 +41,7 @@ pub async fn update_account_info(
     State(state): State<Arc<AppState>>,
     Json(body): Json<UpdateAccountInfo>,
 ) -> Result<Json<AccountInfo>, AppError> {
-    let svc = AccountService::new(state.repos.clone());
+    let svc = state.account_service();
     let info = svc
         .update_account_info(
             auth.user_id,

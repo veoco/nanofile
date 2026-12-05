@@ -26,9 +26,10 @@ pub async fn list_share_links(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<share::ShareLinkInfo>>, AppError> {
-    let mut infos =
-        share::list_share_links(&state.repos, &state.config().server.site_url, auth.user_id)
-            .await?;
+    let mut infos = state
+        .share_link_service()
+        .list_share_links(&state.config().server.site_url, auth.user_id)
+        .await?;
     // A share token is a capability URL: never hand one out for a library
     // outside the key's scope.
     let scope = auth.repo_scope();
@@ -45,16 +46,17 @@ pub async fn create_share_link(
     // The library arrives in the body, so the route-table ceiling never sees it;
     // a read-ceiling key must not mint an anonymous read capability here.
     auth.ensure_repo_allowed(&req.repo_id, true)?;
-    let info = share::create_share_link(
-        &state.repos,
-        &state.config(),
-        &req.repo_id,
-        &req.path,
-        req.password.as_deref(),
-        req.expires_at,
-        auth.user_id,
-        &auth.repo_scope(),
-    )
-    .await?;
+    let info = state
+        .share_link_service()
+        .create_share_link(
+            &state.config(),
+            &req.repo_id,
+            &req.path,
+            req.password.as_deref(),
+            req.expires_at,
+            auth.user_id,
+            &auth.repo_scope(),
+        )
+        .await?;
     Ok(Json(info))
 }

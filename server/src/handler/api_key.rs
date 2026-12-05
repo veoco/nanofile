@@ -13,9 +13,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::api_key::{
-    ApiKeyService, ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog,
-};
+use crate::service::api_key::{ApiKeyUpdate, ApiKeyView, KeyExpiry, NewApiKey, catalog};
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -101,7 +99,7 @@ pub async fn list_api_keys(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let keys = ApiKeyService::list(&state.repos, auth.user_id).await?;
+    let keys = state.api_key_service().list(auth.user_id).await?;
     let items: Vec<serde_json::Value> = keys.iter().map(view_json).collect();
     Ok(Json(json!({ "keys": items })))
 }
@@ -114,19 +112,20 @@ pub async fn create_api_key(
     Json(body): Json<CreateApiKeyRequest>,
 ) -> Result<(axum::http::HeaderMap, Json<serde_json::Value>), AppError> {
     let expires = expiry_of(body.never, body.expires_in_days, body.expires_at)?;
-    let created = ApiKeyService::create(
-        &state.repos,
-        &state.config().auth,
-        auth.user_id,
-        NewApiKey {
-            name: body.name,
-            capabilities: body.capabilities,
-            all_repos: body.all_repos,
-            repo_permissions: repo_permissions(body.repo_permissions),
-            expires,
-        },
-    )
-    .await?;
+    let created = state
+        .api_key_service()
+        .create(
+            &state.config().auth,
+            auth.user_id,
+            NewApiKey {
+                name: body.name,
+                capabilities: body.capabilities,
+                all_repos: body.all_repos,
+                repo_permissions: repo_permissions(body.repo_permissions),
+                expires,
+            },
+        )
+        .await?;
 
     // The owner is told about every way a key can appear, not only the Web UI: an
     // API-created key is exactly the case they would otherwise not see. Best effort.
@@ -156,7 +155,7 @@ pub async fn get_api_key(
     State(state): State<Arc<AppState>>,
     Path(key_id): Path<i32>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let view = ApiKeyService::get(&state.repos, auth.user_id, key_id).await?;
+    let view = state.api_key_service().get(auth.user_id, key_id).await?;
     Ok(Json(view_json(&view)))
 }
 
@@ -177,20 +176,21 @@ pub async fn update_api_key(
                 body.expires_at,
             )?)
         };
-    let view = ApiKeyService::update(
-        &state.repos,
-        &state.config().auth,
-        auth.user_id,
-        key_id,
-        ApiKeyUpdate {
-            name: body.name,
-            capabilities: body.capabilities,
-            all_repos: body.all_repos,
-            repo_permissions: body.repo_permissions.map(repo_permissions),
-            expires,
-        },
-    )
-    .await?;
+    let view = state
+        .api_key_service()
+        .update(
+            &state.config().auth,
+            auth.user_id,
+            key_id,
+            ApiKeyUpdate {
+                name: body.name,
+                capabilities: body.capabilities,
+                all_repos: body.all_repos,
+                repo_permissions: body.repo_permissions.map(repo_permissions),
+                expires,
+            },
+        )
+        .await?;
     Ok(Json(view_json(&view)))
 }
 
@@ -199,7 +199,7 @@ pub async fn delete_api_key(
     State(state): State<Arc<AppState>>,
     Path(key_id): Path<i32>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    ApiKeyService::revoke(&state.repos, auth.user_id, key_id).await?;
+    state.api_key_service().revoke(auth.user_id, key_id).await?;
     Ok(Json(json!({ "success": true })))
 }
 

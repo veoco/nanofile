@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::repo_extractor::RepoPathWrite;
-use crate::service::repo::service::RepoService;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -160,7 +159,9 @@ pub async fn update_blks_link(
 /// the blocks to `sha1(ciphertext)` without breaking that commit. Refusing here
 /// fails close to the cause instead of at the first block write.
 async fn ensure_not_encrypted(state: &AppState, repo_id: &str) -> Result<(), AppError> {
-    if RepoService::encryption(&state.repos, repo_id)
+    if state
+        .repo_service()
+        .encryption(repo_id)
         .await?
         .is_some_and(|crypto| crypto.encrypted)
     {

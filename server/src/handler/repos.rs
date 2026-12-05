@@ -99,8 +99,10 @@ pub async fn list_repos(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<RepoInfo>>, AppError> {
-    let mut repos =
-        service::RepoService::list_repos(&state.repos, auth.user_id, &auth.email).await?;
+    let mut repos = state
+        .repo_service()
+        .list_repos(auth.user_id, &auth.email)
+        .await?;
     // A key bound to specific libraries must not enumerate the others.
     let scope = auth.repo_scope();
     repos.retain(|repo| scope.allows_read(&repo.id));
@@ -150,30 +152,31 @@ pub async fn create_repo(
     };
 
     let peer = auth.device.as_ref().map(|device| device.peer());
-    let repo_info = service::RepoService::create_repo(
-        state.db.as_ref(),
-        &state.repos,
-        auth.user_id,
-        &auth.email,
-        &repo_req.name,
-        &repo_req.desc.clone().unwrap_or_default(),
-        repo_req.repo_id.clone(),
-        repo_req.encrypted.unwrap_or(0),
-        repo_req.enc_version.unwrap_or(0),
-        repo_req.magic.clone(),
-        repo_req.random_key.clone(),
-        repo_req.salt.clone(),
-        service::PwdHash::from_request(
-            repo_req.pwd_hash.clone(),
-            repo_req.pwd_hash_algo.clone(),
-            repo_req.pwd_hash_params.clone(),
-        ),
-        repo_req.passwd.as_deref(),
-        &service::EncryptedLibraryPolicy::from_config(&state.config().server),
-        peer.as_ref(),
-        state.config().auth.sync_token_ttl_days,
-    )
-    .await?;
+    let repo_info = state
+        .repo_service()
+        .create_repo(
+            state.db.as_ref(),
+            auth.user_id,
+            &auth.email,
+            &repo_req.name,
+            &repo_req.desc.clone().unwrap_or_default(),
+            repo_req.repo_id.clone(),
+            repo_req.encrypted.unwrap_or(0),
+            repo_req.enc_version.unwrap_or(0),
+            repo_req.magic.clone(),
+            repo_req.random_key.clone(),
+            repo_req.salt.clone(),
+            service::PwdHash::from_request(
+                repo_req.pwd_hash.clone(),
+                repo_req.pwd_hash_algo.clone(),
+                repo_req.pwd_hash_params.clone(),
+            ),
+            repo_req.passwd.as_deref(),
+            &service::EncryptedLibraryPolicy::from_config(&state.config().server),
+            peer.as_ref(),
+            state.config().auth.sync_token_ttl_days,
+        )
+        .await?;
 
     state.left_panel_cache.clear_all();
 
@@ -188,8 +191,10 @@ pub async fn get_repo(
     State(state): State<Arc<AppState>>,
     Path(repo_id): Path<String>,
 ) -> Result<Json<RepoInfo>, AppError> {
-    let repo_info =
-        service::RepoService::get_repo(&state.repos, &repo_id, auth.user_id, &auth.email).await?;
+    let repo_info = state
+        .repo_service()
+        .get_repo(&repo_id, auth.user_id, &auth.email)
+        .await?;
     Ok(Json(repo_info))
 }
 
@@ -213,14 +218,10 @@ pub async fn rename_repo(
 
     let repo_name = parse_body_field(&bytes, "repo_name", "repo_name required")?;
 
-    service::RepoService::rename_repo(
-        state.db.as_ref(),
-        &state.repos,
-        &repo_id,
-        auth.user_id,
-        &repo_name,
-    )
-    .await?;
+    state
+        .repo_service()
+        .rename_repo(state.db.as_ref(), &repo_id, auth.user_id, &repo_name)
+        .await?;
 
     state.left_panel_cache.clear_all();
 
@@ -248,17 +249,18 @@ pub async fn update_repo(
     let update: UpdateRepoRequest = serde_json::from_slice(&bytes)
         .map_err(|e| AppError::BadRequest(format!("invalid JSON: {e}")))?;
 
-    service::RepoService::update_repo(
-        state.db.as_ref(),
-        &state.repos,
-        &repo_id,
-        auth.user_id,
-        update.repo_name,
-        update.description,
-        update.history_limit,
-        update.history_ttl_days,
-    )
-    .await?;
+    state
+        .repo_service()
+        .update_repo(
+            state.db.as_ref(),
+            &repo_id,
+            auth.user_id,
+            update.repo_name,
+            update.description,
+            update.history_limit,
+            update.history_ttl_days,
+        )
+        .await?;
 
     state.left_panel_cache.clear_all();
 
@@ -280,7 +282,9 @@ pub async fn delete_repo(
     State(state): State<Arc<AppState>>,
     Path(repo_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    service::RepoService::delete_repo(state.db.as_ref(), &state.repos, &repo_id, auth.user_id)
+    state
+        .repo_service()
+        .delete_repo(state.db.as_ref(), &repo_id, auth.user_id)
         .await?;
 
     state.left_panel_cache.clear_all();
@@ -298,14 +302,15 @@ pub async fn download_info(
     crate::middleware::require_csrf_for_cookie_session(&headers, &state.csrf_secret)?;
 
     let peer = auth.device.as_ref().map(|device| device.peer());
-    let info = service::RepoService::download_info(
-        &state.repos,
-        &repo_id,
-        auth.user_id,
-        peer.as_ref(),
-        state.config().auth.sync_token_ttl_days,
-    )
-    .await?;
+    let info = state
+        .repo_service()
+        .download_info(
+            &repo_id,
+            auth.user_id,
+            peer.as_ref(),
+            state.config().auth.sync_token_ttl_days,
+        )
+        .await?;
     Ok(Json(info))
 }
 
@@ -333,18 +338,19 @@ pub async fn get_upload_link(
     // address must be told to upload to *that* address, not to 127.0.0.1.
     let base_url = state.download_base(&headers);
 
-    let url = service::RepoService::get_upload_link(
-        &state.repos,
-        &state.token_manager,
-        &base_url,
-        &repo_id,
-        auth.user_id,
-        &auth.email,
-        parent_dir,
-        query.from.as_deref(),
-        query.replace.as_deref(),
-    )
-    .await?;
+    let url = state
+        .repo_service()
+        .get_upload_link(
+            &state.token_manager,
+            &base_url,
+            &repo_id,
+            auth.user_id,
+            &auth.email,
+            parent_dir,
+            query.from.as_deref(),
+            query.replace.as_deref(),
+        )
+        .await?;
 
     Ok(Json(url))
 }
@@ -363,17 +369,18 @@ pub async fn get_update_link(
 
     let base_url = state.download_base(&headers);
 
-    let url = service::RepoService::get_update_link(
-        &state.repos,
-        &state.token_manager,
-        &base_url,
-        &repo_id,
-        auth.user_id,
-        &auth.email,
-        parent_dir,
-        query.from.as_deref(),
-    )
-    .await?;
+    let url = state
+        .repo_service()
+        .get_update_link(
+            &state.token_manager,
+            &base_url,
+            &repo_id,
+            auth.user_id,
+            &auth.email,
+            parent_dir,
+            query.from.as_deref(),
+        )
+        .await?;
 
     Ok(Json(url))
 }
@@ -405,14 +412,15 @@ pub async fn repo_tokens(
         .collect();
 
     let peer = auth.device.as_ref().map(|device| device.peer());
-    let result = service::RepoService::repo_tokens(
-        &state.repos,
-        &repo_ids,
-        auth.user_id,
-        peer.as_ref(),
-        state.config().auth.sync_token_ttl_days,
-    )
-    .await?;
+    let result = state
+        .repo_service()
+        .repo_tokens(
+            &repo_ids,
+            auth.user_id,
+            peer.as_ref(),
+            state.config().auth.sync_token_ttl_days,
+        )
+        .await?;
 
     Ok(Json(result))
 }
@@ -422,8 +430,10 @@ pub async fn list_repos_v21(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<V21RepoListResponse>, AppError> {
-    let mut response =
-        service::RepoService::list_repos_v21(&state.repos, auth.user_id, &auth.email).await?;
+    let mut response = state
+        .repo_service()
+        .list_repos_v21(auth.user_id, &auth.email)
+        .await?;
     let scope = auth.repo_scope();
     response
         .repos
@@ -437,9 +447,10 @@ pub async fn get_repo_v21(
     State(state): State<Arc<AppState>>,
     Path(repo_id): Path<String>,
 ) -> Result<Json<V21RepoInfo>, AppError> {
-    let repo_info =
-        service::RepoService::get_repo_v21(&state.repos, &repo_id, auth.user_id, &auth.email)
-            .await?;
+    let repo_info = state
+        .repo_service()
+        .get_repo_v21(&repo_id, auth.user_id, &auth.email)
+        .await?;
     Ok(Json(repo_info))
 }
 
@@ -448,7 +459,9 @@ pub async fn delete_repo_v21(
     State(state): State<Arc<AppState>>,
     Path(repo_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    service::RepoService::delete_repo(state.db.as_ref(), &state.repos, &repo_id, auth.user_id)
+    state
+        .repo_service()
+        .delete_repo(state.db.as_ref(), &repo_id, auth.user_id)
         .await?;
 
     state.left_panel_cache.clear_all();
@@ -462,7 +475,7 @@ pub async fn get_default_repo(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let default_id = service::RepoService::default_repo_id(&state.repos, auth.user_id).await?;
+    let default_id = state.repo_service().default_repo_id(auth.user_id).await?;
     let scope = auth.repo_scope();
     match default_id.filter(|id| scope.allows_read(id)) {
         Some(id) => Ok(Json(serde_json::json!({"exists": true, "repo_id": id}))),
@@ -476,7 +489,7 @@ pub async fn create_default_repo(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let default_id = service::RepoService::default_repo_id(&state.repos, auth.user_id).await?;
+    let default_id = state.repo_service().default_repo_id(auth.user_id).await?;
     let id = match default_id {
         Some(id) if auth.ensure_repo_allowed(&id, false).is_ok() => id,
         // A bound key must not be handed a library id outside its scope. The GET
@@ -484,26 +497,27 @@ pub async fn create_default_repo(
         Some(_) => return Err(AppError::Forbidden),
         None => {
             let peer = auth.device.as_ref().map(|device| device.peer());
-            let repo_info = service::RepoService::create_repo(
-                state.db.as_ref(),
-                &state.repos,
-                auth.user_id,
-                &auth.email,
-                "My Library",
-                "My Library",
-                None,
-                0,
-                0,
-                None,
-                None,
-                None,
-                service::PwdHash::default(),
-                None,
-                &service::EncryptedLibraryPolicy::from_config(&state.config().server),
-                peer.as_ref(),
-                state.config().auth.sync_token_ttl_days,
-            )
-            .await?;
+            let repo_info = state
+                .repo_service()
+                .create_repo(
+                    state.db.as_ref(),
+                    auth.user_id,
+                    &auth.email,
+                    "My Library",
+                    "My Library",
+                    None,
+                    0,
+                    0,
+                    None,
+                    None,
+                    None,
+                    service::PwdHash::default(),
+                    None,
+                    &service::EncryptedLibraryPolicy::from_config(&state.config().server),
+                    peer.as_ref(),
+                    state.config().auth.sync_token_ttl_days,
+                )
+                .await?;
             repo_info.id
         }
     };

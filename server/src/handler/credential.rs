@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::credential::{CredentialKind, CredentialService};
+use crate::service::credential::CredentialKind;
 use base::error::AppError;
 
 /// Everything long-lived the account holds. Requires `device.read`.
@@ -24,7 +24,7 @@ pub async fn list_credentials(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     // No "current session" marker: this surface has no browser, and an API key is not a
     // session.
     let inventory = service
@@ -97,7 +97,7 @@ pub async fn revoke_credential(
 ) -> Result<impl IntoResponse, AppError> {
     let kind = CredentialKind::from_id(&kind)
         .ok_or_else(|| AppError::BadRequest("unknown credential kind".into()))?;
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     service
         .revoke(auth.user_id, kind, id, &auth.repo_scope())
         .await?;

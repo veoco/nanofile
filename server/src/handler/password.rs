@@ -10,7 +10,6 @@ use crate::AppState;
 use crate::handler::ok_json;
 use crate::middleware::auth::AuthUser;
 use crate::middleware::repo_extractor::RepoPathRead;
-use crate::service::repo::password::PasswordService;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -52,14 +51,10 @@ pub async fn set_password_v21(
         .password
         .ok_or_else(|| AppError::BadRequest("password required".into()))?;
 
-    PasswordService::set_password(
-        &state.password_manager,
-        &state.repos,
-        repo_id,
-        user_id,
-        &password,
-    )
-    .await?;
+    state
+        .password_service()
+        .set_password(&state.password_manager, repo_id, user_id, &password)
+        .await?;
 
     state
         .auth_limiters
@@ -84,7 +79,8 @@ pub async fn change_password_v21(
             // Rotating the password rewrites the repo-wide `magic` and `random_key`,
             // locking out every other member who only knew the old password. That is
             // a library-wide cryptographic operation, hence owner-only.
-            crate::service::permission::PermissionService::new(state.repos.clone())
+            state
+                .permission_service()
                 .check_owner(&repo_id, auth.user_id)
                 .await?;
 
@@ -105,15 +101,16 @@ pub async fn change_password_v21(
                 return Err(AppError::TooManyRequests);
             }
 
-            match PasswordService::change_password(
-                &state.password_manager,
-                &state.repos,
-                &repo_id,
-                auth.user_id,
-                &old_password,
-                &new_password,
-            )
-            .await
+            match state
+                .password_service()
+                .change_password(
+                    &state.password_manager,
+                    &repo_id,
+                    auth.user_id,
+                    &old_password,
+                    &new_password,
+                )
+                .await
             {
                 Ok(()) => {
                     state

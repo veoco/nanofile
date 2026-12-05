@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::activity::ActivityService;
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -36,17 +35,18 @@ pub async fn get_activities(
         .per_page
         .unwrap_or(25)
         .clamp(1, crate::service::activity::MAX_ACTIVITY_PER_PAGE);
-    let result = ActivityService::get_activities(
-        &state.repos,
-        &state.config().server.site_url_origin(),
-        auth.user_id,
-        page,
-        per_page,
-        query.repo_id.as_deref(),
-        query.op_user.as_deref(),
-        &auth.repo_scope(),
-    )
-    .await?;
+    let result = state
+        .activity_service()
+        .get_activities(
+            &state.config().server.site_url_origin(),
+            auth.user_id,
+            page,
+            per_page,
+            query.repo_id.as_deref(),
+            query.op_user.as_deref(),
+            &auth.repo_scope(),
+        )
+        .await?;
 
     Ok(Json(result))
 }

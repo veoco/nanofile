@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
-use crate::service::credential::{CredentialKind, CredentialService};
-use crate::service::user::DeviceService;
+use crate::service::credential::CredentialKind;
 use base::error::AppError;
 
 /// Formats a Unix timestamp as `YYYY-MM-DD HH:MM` (UTC); bad values become the epoch.
@@ -49,7 +48,7 @@ pub async fn list_devices(
     auth: AuthUser,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let service = CredentialService::new(state.repos.clone());
+    let service = state.credential_service();
     let inventory = service
         .inventory(auth.user_id, None, &auth.repo_scope())
         .await?;
@@ -132,7 +131,7 @@ pub async fn unlink_device(
         let id = form
             .id
             .ok_or_else(|| AppError::BadRequest("id is required with kind".into()))?;
-        let service = CredentialService::new(state.repos.clone());
+        let service = state.credential_service();
         service
             .revoke(auth.user_id, kind, id, &auth.repo_scope())
             .await?;
@@ -151,7 +150,7 @@ pub async fn unlink_device(
         }
     };
 
-    let svc = DeviceService::new(state.repos.clone());
+    let svc = state.device_service();
     let result = svc
         .unlink_device(auth.user_id, platform, device_id, &auth.repo_scope())
         .await?;
