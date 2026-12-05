@@ -92,9 +92,11 @@ direction and file, and a file outside it fails, so the debt cannot grow.
 `--report` also names entries that no longer match; those are safe to delete as
 their migration lands. Current type-path debt: `ui → fs` (the file and trash
 pages), `ui → repository` (the admin and page handlers that read the rows they
-render), `ui → tasks` (`ui/admintasks.rs`), `ui → sandbox` (the settings probe)
-and `webdav → repository` (the tree helpers). Current handle debt is concentrated
-in `handler`, `ui` and `webdav`; the per-file list is the baseline itself.
+render), `ui → tasks` (`ui/admintasks.rs`) and `ui → sandbox` (the settings
+probe). WebDAV now reads trees through the `service::fs::tree` reader, so that
+direction is clean. Current handle debt is concentrated in `handler` and `ui`
+(the queue/link/user rows their pages and protocol adapters query); the per-file
+list is the baseline itself.
 
 ## Request flow
 

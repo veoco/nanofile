@@ -84,13 +84,7 @@ const DEBT = [
   {
     from: "ui",
     to: "repository",
-    files: [
-      "ui/admintasks.rs",
-      "ui/auth.rs",
-      "ui/client_login.rs",
-      "ui/files.rs",
-      "ui/left_panel_cache.rs",
-    ],
+    files: ["ui/admintasks.rs", "ui/files.rs"],
     reason: "pages read the rows they render; drain them behind services page by page",
   },
   {
@@ -102,8 +96,8 @@ const DEBT = [
   {
     from: "ui",
     to: "fs",
-    files: ["ui/files.rs", "ui/trash.rs"],
-    reason: "the file page and the trash page read the tree through the filesystem engine",
+    files: ["ui/files.rs"],
+    reason: "the file page reads the tree through the filesystem engine",
   },
   {
     from: "ui",
@@ -111,14 +105,12 @@ const DEBT = [
     files: ["ui/system_settings.rs"],
     reason: "the settings page runs the sandbox probe",
   },
-  {
-    from: "webdav",
-    to: "repository",
-    files: ["webdav/handlers.rs", "webdav/util.rs"],
-    reason: "the WebDAV tree helpers read repository rows",
-  },
 ];
 
+// Known debt of the second kind: adapters in a module that may not reference
+// `repository` read repository rows through `state.repos.<facade>.` instead of
+// going through a service. Same ratchet as `DEBT`: only the files listed here
+// may keep the edge; everything else fails the gate.
 // Known debt of the second kind: adapters in a module that may not reference
 // `repository` read repository rows through `state.repos.<facade>.` instead of
 // going through a service. Same ratchet as `DEBT`: only the files listed here
@@ -132,14 +124,11 @@ const DEBT_HANDLE = [
       "handler/device_wipe.rs",
       "handler/file.rs",
       "handler/links.rs",
-      "handler/password.rs",
       "handler/reindex.rs",
       "handler/repo_password.rs",
       "handler/sync/block.rs",
-      "handler/sync/commit.rs",
       "handler/sync/fs.rs",
       "handler/sync/jwt_token.rs",
-      "handler/sync/permission.rs",
       "handler/sync/quota.rs",
       "handler/trash.rs",
       "handler/users.rs",
@@ -159,7 +148,6 @@ const DEBT_HANDLE = [
       "ui/api_keys.rs",
       "ui/auth.rs",
       "ui/auth_extractor.rs",
-      "ui/client_login.rs",
       "ui/email.rs",
       "ui/files.rs",
       "ui/repos.rs",
@@ -174,9 +162,8 @@ const DEBT_HANDLE = [
     from: "webdav",
     files: [
       "webdav/auth.rs",
-      "webdav/propfind.rs",
     ],
-    reason: "the WebDAV auth and tree helpers read repository rows directly",
+    reason: "the WebDAV auth helper reads repository rows directly",
   },
 ];
 
