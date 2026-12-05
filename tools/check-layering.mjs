@@ -80,33 +80,15 @@ const ALLOWED = [
 // names one direction and the files that may keep it; any file not listed fails,
 // so the debt cannot grow. Entries whose files stop hitting the edge are printed
 // as stale by `--report` and are safe to delete.
-const DEBT = [
-  {
-    from: "ui",
-    to: "repository",
-    files: ["ui/admintasks.rs", "ui/files.rs"],
-    reason: "pages read the rows they render; drain them behind services page by page",
-  },
-  {
-    from: "ui",
-    to: "tasks",
-    files: ["ui/admintasks.rs"],
-    reason: "the sysadmin task pages read the job registry and run history directly",
-  },
-  {
-    from: "ui",
-    to: "fs",
-    files: ["ui/files.rs"],
-    reason: "the file page reads the tree through the filesystem engine",
-  },
-  {
-    from: "ui",
-    to: "sandbox",
-    files: ["ui/system_settings.rs"],
-    reason: "the settings page runs the sandbox probe",
-  },
-];
+// Known type-path debt. Empty: the migrations drained the last edge, so any
+// `crate::<forbidden module>` reference now fails the gate immediately. The
+// mechanism stays so a future regression can be recorded explicitly.
+const DEBT = [];
 
+// Known debt of the second kind: adapters in a module that may not reference
+// `repository` read repository rows through `state.repos.<facade>.` instead of
+// going through a service. Same ratchet as `DEBT`: only the files listed here
+// may keep the edge; everything else fails the gate.
 // Known debt of the second kind: adapters in a module that may not reference
 // `repository` read repository rows through `state.repos.<facade>.` instead of
 // going through a service. Same ratchet as `DEBT`: only the files listed here
@@ -123,7 +105,6 @@ const DEBT_HANDLE = [
       "handler/chunked_upload.rs",
       "handler/device_wipe.rs",
       "handler/file.rs",
-      "handler/links.rs",
       "handler/reindex.rs",
       "handler/repo_password.rs",
       "handler/sync/block.rs",
@@ -133,37 +114,31 @@ const DEBT_HANDLE = [
       "handler/trash.rs",
       "handler/users.rs",
       "handler/web/download.rs",
-      "handler/web/link_gate.rs",
-      "handler/web/share_view.rs",
       "handler/web/upload.rs",
       "handler/web/zip_download.rs",
     ],
-    reason: "protocol/page adapters read repository rows directly; move each query into the service that owns it",
+    reason: "protocol/page adapters still query repository rows directly; move each query into the service that owns it",
   },
   {
     from: "ui",
     files: [
       "ui/activities.rs",
-      "ui/admintasks.rs",
       "ui/api_keys.rs",
       "ui/auth.rs",
       "ui/auth_extractor.rs",
       "ui/email.rs",
-      "ui/files.rs",
       "ui/repos.rs",
       "ui/settings.rs",
-      "ui/shares_data.rs",
       "ui/starred.rs",
-      "ui/two_factor.rs",
     ],
-    reason: "pages read the rows they render; drain them behind services page by page",
+    reason: "pages still query the rows they render directly; drain them behind services",
   },
   {
     from: "webdav",
     files: [
       "webdav/auth.rs",
     ],
-    reason: "the WebDAV auth helper reads repository rows directly",
+    reason: "the WebDAV auth helper still reads repository rows directly",
   },
 ];
 

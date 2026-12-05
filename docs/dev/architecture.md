@@ -90,13 +90,17 @@ paths, `DEBT_HANDLE` for handle access); a new violation fails the gate even
 while old ones are being cleaned up. A baseline entry is registered per
 direction and file, and a file outside it fails, so the debt cannot grow.
 `--report` also names entries that no longer match; those are safe to delete as
-their migration lands. Current type-path debt: `ui → fs` (the file and trash
-pages), `ui → repository` (the admin and page handlers that read the rows they
-render), `ui → tasks` (`ui/admintasks.rs`) and `ui → sandbox` (the settings
-probe). WebDAV now reads trees through the `service::fs::tree` reader, so that
-direction is clean. Current handle debt is concentrated in `handler` and `ui`
-(the queue/link/user rows their pages and protocol adapters query); the per-file
-list is the baseline itself.
+their migration lands.
+
+The type-path baseline is empty: the file browser, the admin task console, the
+sandbox settings probe, the shared/upload link pages, the trash page, the auth
+pages and WebDAV all read through services now (`service::fs::browse`,
+`service::admin::tasks`, `service::admin::sandbox_page`, `service::sharing::page`,
+`service::fs::tree`, `service::auth::{session,client_login,two_factor}`), so any
+`crate::` reference in a forbidden direction fails immediately. The handle
+baseline still lists the `handler` and `ui` files that query repository rows
+directly (mainly the user, token and remaining link reads); that per-file list is
+the remaining debt and cannot grow.
 
 ## Request flow
 
