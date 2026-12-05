@@ -532,8 +532,14 @@ pub async fn lock_file_via_api_handler(
         .map_err(|e| AppError::BadRequest(format!("Invalid path: {e}")))?;
 
     let svc = state.file_service();
-    svc.lock_file(repo_id, &path, operation, &access.user.email)
-        .await?;
+    svc.lock_file(
+        repo_id,
+        &path,
+        operation,
+        access.user.user_id,
+        &access.user.email,
+    )
+    .await?;
 
     Ok(ok_json())
 }

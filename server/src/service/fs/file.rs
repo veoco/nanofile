@@ -1014,13 +1014,9 @@ impl FileService {
         }
         let file_fs_id = entry.id.clone();
 
-        let modifier_email = self
-            .repos
-            .user
-            .find_by_email(&entry.modifier)
-            .await?
-            .map(|u| u.email)
-            .unwrap_or_else(|| entry.modifier.clone());
+        // The dirent stores the modifier as written by the writer (AuthUser.email), so the
+        // value is already the canonical address; a user lookup cannot improve it.
+        let modifier_email = entry.modifier.clone();
 
         // Read access is guaranteed by the handler; `permission` distinguishes write from read-only
         // (matching seahub's FileDetailView).
@@ -1132,23 +1128,21 @@ impl FileService {
     /// second user cannot re-lock (403 `Locked`, the same body the sync client
     /// parses) or unlock (403) a file someone else holds, and the owner's own
     /// repeated lock/unlock is idempotent.
+    ///
+    /// The handler has already resolved the caller through `RepoPathWrite`, so
+    /// it passes the identity in rather than making the service look it up by
+    /// email again.
     pub async fn lock_file(
         &self,
         repo_id: &str,
         path: &str,
         operation: &str,
+        user_id: i32,
         email: &str,
     ) -> Result<(), AppError> {
         // The REST surface takes an absolute repo path (`/dir/file`); the lock
         // table, the sync tree walk and the clients' indexes use `dir/file`.
         let path = crate::fs::core::canonical_lock_path(path)?;
-
-        let user_record = self
-            .repos
-            .user
-            .find_by_email(email)
-            .await?
-            .ok_or_else(|| AppError::NotFound("user not found".into()))?;
 
         match operation {
             "lock" => {
@@ -1163,13 +1157,13 @@ impl FileService {
                             .create(
                                 repo_id,
                                 &path,
-                                user_record.id,
+                                user_id,
                                 chrono::Utc::now().timestamp(),
                                 email,
                             )
                             .await?;
                     }
-                    Some(record) if record.user_id != user_record.id => {
+                    Some(record) if record.user_id != user_id => {
                         // Never hand another user's lock to the caller.
                         return Err(AppError::Locked(path));
                     }
@@ -1209,7 +1203,7 @@ impl FileService {
                 // Only the owner may release a lock; a missing row means the
                 // file is already unlocked, which is the caller's goal too.
                 match self.find_lock(repo_id, &path).await? {
-                    Some(record) if record.user_id != user_record.id => {
+                    Some(record) if record.user_id != user_id => {
                         return Err(AppError::Forbidden);
                     }
                     Some(_) => self.delete_lock(repo_id, &path).await?,
