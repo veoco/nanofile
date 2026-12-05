@@ -71,7 +71,8 @@ impl AuthUser {
     /// missing line was invisible to the route table and to review.
     pub async fn require_repo_read(&self, state: &AppState, repo_id: &str) -> Result<(), AppError> {
         self.ensure_repo_allowed(repo_id, false)?;
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_read(repo_id, self.user_id)
             .await
     }
@@ -95,7 +96,8 @@ impl AuthUser {
         repo_id: &str,
     ) -> Result<(), AppError> {
         self.ensure_repo_allowed(repo_id, true)?;
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_write(repo_id, self.user_id)
             .await
     }
@@ -129,7 +131,7 @@ async fn sync_auth_with_permission(
     write: bool,
 ) -> Result<SyncAuth, AppError> {
     let auth = SyncAuth::from_request_parts(parts, state).await?;
-    let permission = crate::service::permission::PermissionService::new(state.repos.clone());
+    let permission = state.permission_service();
     if write {
         permission
             .check_repo_write(&auth.repo_id, auth.user_id)
@@ -222,18 +224,19 @@ impl FromRequestParts<std::sync::Arc<AppState>> for SyncAuth {
                 )
             });
 
-        let identity = crate::service::auth::request::resolve_sync_identity(
-            &state.repos,
-            &token,
-            url_repo_id.as_deref(),
-            parts.method.as_str(),
-            parts.uri.path(),
-            crate::service::auth::request::SyncRequestHints {
-                device: hint.as_ref(),
-                peer_ip: peer_ip.as_deref(),
-            },
-        )
-        .await?;
+        let identity = state
+            .request_auth_service()
+            .resolve_sync_identity(
+                &token,
+                url_repo_id.as_deref(),
+                parts.method.as_str(),
+                parts.uri.path(),
+                crate::service::auth::request::SyncRequestHints {
+                    device: hint.as_ref(),
+                    peer_ip: peer_ip.as_deref(),
+                },
+            )
+            .await?;
 
         Ok(SyncAuth {
             user_id: identity.user_id,
@@ -360,11 +363,10 @@ impl FromRequestParts<std::sync::Arc<AppState>> for AuthUser {
         // accepted only by [`SyncAuth`], mirroring seahub's `TokenAuthentication`;
         // treating one as an account session would let a leaked library
         // credential read the whole account.
-        let resolved = match crate::service::auth::request::resolve_account_credential(
-            &state.repos,
-            &token_str,
-        )
-        .await
+        let resolved = match state
+            .request_auth_service()
+            .resolve_account_credential(&token_str)
+            .await
         {
             Ok(resolved) => resolved,
             Err(crate::service::auth::request::AccountCredentialError::Internal) => {
@@ -374,12 +376,11 @@ impl FromRequestParts<std::sync::Arc<AppState>> for AuthUser {
         };
         enforce_route_access(&resolved.credential, parts)?;
 
-        let user_record = match crate::service::auth::account_state::load_account_state(
-            &state.repos,
-            resolved.user_id,
-        )
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        let user_record = match state
+            .account_state_service()
+            .load_account_state(resolved.user_id)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         {
             crate::service::auth::account_state::AccountState::Active(user) => user,
             crate::service::auth::account_state::AccountState::Missing => {

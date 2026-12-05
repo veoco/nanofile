@@ -65,8 +65,8 @@ async fn route_request(
 
     // Resolve the repo + head commit once per request so no handler re-queries
     // them for each path it probes. The tree reader carries the repository
-    // aggregate, so the handlers below never touch `state.repos` for tree reads.
-    let tree = RepoTree::new(state.repos.clone());
+    // aggregate once per request, so the handlers below never query it per path.
+    let tree = state.repo_tree_service();
     let head = match tree.head(&auth.repo_id).await {
         Ok(h) => h,
         Err(_) => return StatusCode::NOT_FOUND.into_response(),
@@ -228,22 +228,17 @@ async fn put_handler(
             // Blocks that landed before the body failed are not referenced by
             // anything: drop them now instead of leaving them to the
             // pending-block TTL.
-            crate::service::upload::cleanup::cleanup_block_ids(
-                &state.repos,
-                &state.file_service(),
-                &auth.repo_id,
-                &written,
-                false,
-            )
-            .await;
+            state
+                .upload_cleanup_service()
+                .cleanup_block_ids(&state.file_service(), &auth.repo_id, &written, false)
+                .await;
             tracing::warn!("WebDAV PUT block write failed for {path}: {e}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
     // A failed commit leaves the streamed blocks unreferenced; the guard removes
     // them when this function returns (it is disarmed only on success).
-    let mut guard = crate::service::upload::cleanup::UncommittedBlocks::new(
-        state.repos.clone(),
+    let mut guard = state.upload_cleanup_service().uncommitted_blocks(
         state.file_service(),
         auth.repo_id.clone(),
         written,

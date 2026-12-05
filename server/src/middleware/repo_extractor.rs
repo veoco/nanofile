@@ -56,7 +56,8 @@ impl FromRequestParts<Arc<AppState>> for RepoPathRead {
             .await
             .map_err(|_| AppError::BadRequest("missing repo_id in path".into()))?;
 
-        let permission = crate::service::permission::PermissionService::new(state.repos.clone())
+        let permission = state
+            .permission_service()
             .repo_permission(&repo_id, user.user_id)
             .await?
             .ok_or(AppError::Forbidden)?;
@@ -99,7 +100,8 @@ impl FromRequestParts<Arc<AppState>> for RepoPathWrite {
             .await
             .map_err(|_| AppError::BadRequest("missing repo_id in path".into()))?;
 
-        crate::service::permission::PermissionService::new(state.repos.clone())
+        state
+            .permission_service()
             .check_repo_write(&repo_id, user.user_id)
             .await?;
 

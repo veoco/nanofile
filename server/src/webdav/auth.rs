@@ -125,12 +125,11 @@ impl WebDavAuth {
         key: &str,
         method: &axum::http::Method,
     ) -> Result<Self, WebDavAuthError> {
-        let user = match crate::service::auth::account_state::load_account_state_by_email(
-            &state.repos,
-            email,
-        )
-        .await
-        .map_err(|_| WebDavAuthError::Unauthorized)?
+        let user = match state
+            .account_state_service()
+            .load_account_state_by_email(email)
+            .await
+            .map_err(|_| WebDavAuthError::Unauthorized)?
         {
             crate::service::auth::account_state::AccountState::Active(user) => user,
             // Missing and deactivated accounts answer the same 401: neither may
@@ -143,19 +142,21 @@ impl WebDavAuth {
 
         // Repo must exist and be unencrypted (WebDAV has no way to supply the
         // library encryption password).
-        let encrypted =
-            crate::service::repo::service::RepoService::encryption(&state.repos, repo_id)
-                .await
-                .map_err(|_| WebDavAuthError::NotFound)?
-                .ok_or(WebDavAuthError::NotFound)?
-                .encrypted;
+        let encrypted = state
+            .repo_service()
+            .encryption(repo_id)
+            .await
+            .map_err(|_| WebDavAuthError::NotFound)?
+            .ok_or(WebDavAuthError::NotFound)?
+            .encrypted;
         if encrypted {
             return Err(WebDavAuthError::Forbidden);
         }
 
         // Same permission strings the JSON listings report (`"rw"`/`"r"`), from the
         // one helper that owns the owner-vs-member rule.
-        let permission = crate::service::permission::PermissionService::new(state.repos.clone())
+        let permission = state
+            .permission_service()
             .repo_permission(repo_id, user.id)
             .await
             .map_err(|_| WebDavAuthError::Unauthorized)?
@@ -195,7 +196,7 @@ impl WebDavAuth {
             return Err(WebDavAuthError::Forbidden);
         }
 
-        crate::service::auth::api_key::note_key_usage(&state.repos, session.key_id).await;
+        state.api_key_service().note_key_usage(session.key_id).await;
 
         Ok(WebDavAuth {
             user_id: user.id,
