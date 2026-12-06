@@ -48,13 +48,21 @@ pub fn parse_depth(headers: &HeaderMap) -> Result<Depth, StatusCode> {
 }
 
 /// Parse the `Overwrite` header. Defaults to `true` (RFC 4918).
-pub fn parse_overwrite(headers: &HeaderMap) -> bool {
-    // RFC 4918's ABNF literals are case-insensitive: `Overwrite: f` means "do not
-    // overwrite", and treating it as the default true would delete the target.
-    !headers
-        .get("overwrite")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("f"))
+/// Parse the `Overwrite` header (RFC 4918 §10.6).
+///
+/// The ABNF admits only `T` / `F`, case-insensitively; the absent header means
+/// `T`. Any other value is a malformed request, not silently `T`: guessing true
+/// would delete the target on a header the client meant as a guard.
+pub fn parse_overwrite(headers: &HeaderMap) -> Result<bool, StatusCode> {
+    let Some(value) = headers.get("overwrite") else {
+        return Ok(true);
+    };
+    let value = value.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
+    match value.trim() {
+        value if value.eq_ignore_ascii_case("t") => Ok(true),
+        value if value.eq_ignore_ascii_case("f") => Ok(false),
+        _ => Err(StatusCode::BAD_REQUEST),
+    }
 }
 
 pub fn normalize_webdav_path(raw: &str) -> Result<String, StatusCode> {
@@ -133,9 +141,17 @@ mod tests {
             parse_depth(&headers(("depth", "infinity"))),
             Ok(Depth::Infinity)
         );
-        assert!(!parse_overwrite(&headers(("overwrite", "f"))));
-        assert!(!parse_overwrite(&headers(("overwrite", "F"))));
-        assert!(parse_overwrite(&headers(("overwrite", "t"))));
-        assert!(parse_overwrite(&HeaderMap::new()));
+        assert_eq!(parse_overwrite(&headers(("overwrite", "f"))), Ok(false));
+        assert_eq!(parse_overwrite(&headers(("overwrite", "F"))), Ok(false));
+        assert_eq!(parse_overwrite(&headers(("overwrite", "t"))), Ok(true));
+        assert_eq!(parse_overwrite(&HeaderMap::new()), Ok(true));
+        assert_eq!(
+            parse_overwrite(&headers(("overwrite", "yes"))),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            parse_overwrite(&headers(("overwrite", "T;F"))),
+            Err(StatusCode::BAD_REQUEST)
+        );
     }
 }

@@ -421,7 +421,10 @@ async fn move_copy_handler(
         }
     }
 
-    let overwrite = parse_overwrite(headers);
+    let overwrite = match parse_overwrite(headers) {
+        Ok(overwrite) => overwrite,
+        Err(status) => return status.into_response(),
+    };
 
     // Destination parent must exist.
     let dst_parent = parent_path_from(&dst_path);
