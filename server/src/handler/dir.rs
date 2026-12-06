@@ -185,10 +185,10 @@ pub async fn list_dir(
         // Same cap as the WebDAV walk: a recursive listing is assembled in memory,
         // so an unbounded one is an unauthenticated memory amplifier (the tree is
         // bounded only by what was uploaded). Refuse rather than truncate: callers
-        // expect the complete list.
+        // expect the complete list. `0` disables the cap, as it does for PROPFIND.
         let cap = state.config().server.max_propfind_entries;
         let (dir_id, all_entries, truncated) = svc
-            .list_dir_recursive_bounded(repo_id, &path, Some(cap))
+            .list_dir_recursive_bounded(repo_id, &path, (cap > 0).then_some(cap))
             .await?;
         if truncated {
             return Err(AppError::BadRequest(format!(
@@ -408,7 +408,7 @@ pub async fn list_dir_v21(
     if query.recursive.as_deref() == Some("1") {
         let cap = state.config().server.max_propfind_entries;
         let (dir_id, all_entries, truncated) = svc
-            .list_dir_recursive_bounded(repo_id, &normalized, Some(cap))
+            .list_dir_recursive_bounded(repo_id, &normalized, (cap > 0).then_some(cap))
             .await?;
         if truncated {
             return Err(AppError::BadRequest(format!(

@@ -323,3 +323,33 @@ async fn test_recursive_listing_over_the_cap_is_refused() {
         .await;
     assert_eq!(resp.status(), 200);
 }
+
+/// `server.max_propfind_entries = 0` disables the listing cap; the recursive API
+/// must not read that as "zero entries allowed" and refuse every request.
+#[tokio::test]
+async fn test_recursive_listing_is_unlimited_when_the_cap_is_disabled() {
+    let f = TestFixture::new_with_propfind_limit(0).await;
+    for name in ["a.txt", "b.txt"] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, "/", name, name.as_bytes())
+            .await;
+        assert_eq!(resp.status(), 200, "upload of {name} failed");
+    }
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repos/{}/dir/?p=/&recursive=1", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "a disabled cap must not refuse the listing: {}",
+        resp.text().await.unwrap_or_default()
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body.as_array().map(|a| a.len()), Some(2));
+}
