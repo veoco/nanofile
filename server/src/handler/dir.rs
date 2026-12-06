@@ -182,7 +182,19 @@ pub async fn list_dir(
     let svc = state.dir_service();
 
     if query.recursive.as_deref() == Some("1") {
-        let (dir_id, all_entries) = svc.list_dir_recursive(repo_id, &path).await?;
+        // Same cap as the WebDAV walk: a recursive listing is assembled in memory,
+        // so an unbounded one is an unauthenticated memory amplifier (the tree is
+        // bounded only by what was uploaded). Refuse rather than truncate: callers
+        // expect the complete list.
+        let cap = state.config().server.max_propfind_entries;
+        let (dir_id, all_entries, truncated) = svc
+            .list_dir_recursive_bounded(repo_id, &path, Some(cap))
+            .await?;
+        if truncated {
+            return Err(AppError::BadRequest(format!(
+                "recursive listing exceeds the server's {cap} entry cap; list sub-directories instead"
+            )));
+        }
         let filtered = filter_by_type(all_entries, query.t.as_deref());
         // seahub's recursive listing is a depth-first walk, so its order is a traversal
         // artifact; only the permission is a contract.
@@ -394,7 +406,15 @@ pub async fn list_dir_v21(
     let svc = state.dir_service();
 
     if query.recursive.as_deref() == Some("1") {
-        let (dir_id, all_entries) = svc.list_dir_recursive(repo_id, &normalized).await?;
+        let cap = state.config().server.max_propfind_entries;
+        let (dir_id, all_entries, truncated) = svc
+            .list_dir_recursive_bounded(repo_id, &normalized, Some(cap))
+            .await?;
+        if truncated {
+            return Err(AppError::BadRequest(format!(
+                "recursive listing exceeds the server's {cap} entry cap; list sub-directories instead"
+            )));
+        }
         let dirent_list = filter_by_type(all_entries, query.t.as_deref());
         // seahub's recursive listing is a depth-first walk, so its order is a traversal
         // artifact; iOS and Android sort locally, and the permission is the contract.

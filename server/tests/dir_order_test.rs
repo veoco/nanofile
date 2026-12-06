@@ -284,3 +284,42 @@ async fn structural_findings_are_reported_without_repairing() {
         .unwrap();
     assert_eq!(after.dirents.len(), 3);
 }
+
+/// `dir/?recursive=1` must refuse a tree over the server's listing cap instead of
+/// materialising it in memory; the cap is the same setting WebDAV's PROPFIND uses.
+#[tokio::test]
+async fn test_recursive_listing_over_the_cap_is_refused() {
+    let f = TestFixture::new_with_propfind_limit(1).await;
+    for name in ["a.txt", "b.txt"] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, "/", name, name.as_bytes())
+            .await;
+        assert_eq!(resp.status(), 200, "upload of {name} failed");
+    }
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repos/{}/dir/?p=/&recursive=1", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "an over-cap recursive listing must be refused"
+    );
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("recursive listing"), "got {body}");
+
+    // A shallow listing still works: the cap is not a blanket refusal.
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repos/{}/dir/?p=/", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+}

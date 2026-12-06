@@ -233,23 +233,7 @@ pub(crate) async fn list_dir_from_root(
     ))
 }
 
-/// Recursively list all directory entries from the FS object tree.
-pub(crate) async fn list_dir_recursive_from_fs_tree(
-    repos: &Repositories,
-    repo_id: &str,
-    path: &str,
-) -> Result<(String, Vec<DirEntry>), AppError> {
-    let head = crate::fs::core::repo_head(repos, repo_id).await?;
-    if head.head_commit_id.is_none() {
-        return Ok((String::new(), vec![]));
-    }
-
-    let (dir_id, entries, _truncated) =
-        list_dir_recursive_from_root(repos, repo_id, &head.root_id, path, true, None).await?;
-    Ok((dir_id, entries))
-}
-
-/// Like [`list_dir_recursive_from_fs_tree`], but reuses an already-resolved root fs_id.
+/// Recursively list all directory entries from an already-resolved root fs_id.
 ///
 /// `include_modifier_names` controls whether nicknames are batch-fetched for file entries; WebDAV
 /// PROPFIND does not use those fields and passes `false` to skip the `find_by_emails` query.
@@ -504,12 +488,31 @@ impl DirService {
         list_dir_from_fs_tree(&self.repos, repo_id, path).await
     }
 
+    /// Recursive listing bounded by `max_entries`; the flag reports truncation.
+    ///
+    /// The API handlers pass the server's listing cap: assembling the whole tree
+    /// in memory before checking its size is the work the cap exists to refuse.
+    pub async fn list_dir_recursive_bounded(
+        &self,
+        repo_id: &str,
+        path: &str,
+        max_entries: Option<usize>,
+    ) -> Result<(String, Vec<DirEntry>, bool), AppError> {
+        let head = crate::fs::core::repo_head(&self.repos, repo_id).await?;
+        if head.head_commit_id.is_none() {
+            return Ok((String::new(), vec![], false));
+        }
+        list_dir_recursive_from_root(&self.repos, repo_id, &head.root_id, path, true, max_entries)
+            .await
+    }
+
     pub async fn list_dir_recursive(
         &self,
         repo_id: &str,
         path: &str,
     ) -> Result<(String, Vec<DirEntry>), AppError> {
-        list_dir_recursive_from_fs_tree(&self.repos, repo_id, path).await
+        let (dir_id, entries, _) = self.list_dir_recursive_bounded(repo_id, path, None).await?;
+        Ok((dir_id, entries))
     }
 
     pub async fn create_dir(
