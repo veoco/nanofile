@@ -180,6 +180,15 @@ that dies in its loader with no diagnosis, or as an ACL that cannot be written.
 A launch therefore attempts the container first and falls back to the job
 object, reporting the missing item.
 
+If even the restricted token cannot be created — some CI runners and Windows
+Server SKUs refuse both — the worker drops to the last rung: this process's own
+token, still inside the job object. The job keeps the resource bound in place,
+but the child reports `rung=unrestricted` with the files, network and process
+items open, so the status page shows what the host gave rather than a bare
+"sandbox on", and the media profile stays disabled there because it is the one
+profile that starts an external program. Nothing is assumed about the rung: the
+child reports which creation started it, and that report is the measurement.
+
 ### The less privileged container
 
 Windows 11 lets a container opt out of `ALL APPLICATION PACKAGES` with

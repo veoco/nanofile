@@ -73,6 +73,8 @@ restricting SID 是本进程自身身份：登录会话、用户，以及 Window
 
 创建容器需要注册表 profile 以及 worker 自身镜像上的包 SID 访问权限，而一个约束自身所有命令的主机沙箱（开发或 agent 环境）恰好拒绝这些。失败表现为子进程死在加载器中且没有诊断，或 ACL 无法写入。因此启动先尝试容器，失败则退回 Job Object，并报告缺失的项。
 
+如果连受限令牌都建不出来——部分 CI runner 与 Windows Server SKU 两者都拒绝——worker 会退到最后一档：本进程自己的令牌，仍在 Job Object 内。Job 保住了资源边界，但子进程会报告 `rung=unrestricted`，files、network 与 process 三项均为 open；状态页因此显示主机实际给出的东西，而不是一个笼统的「沙盒已开」，媒体 profile 在该主机上保持关闭，因为它是唯一会启动外部程序的 profile。这一档没有任何假设：由子进程报告自己是在哪一档启动的，那份报告就是测量结果。
+
 ### 受限能力容器（LPAC）
 
 Windows 11 允许容器用 `PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY` 的 `..._OPT_OUT` 选择退出 `ALL APPLICATION PACKAGES`，`lpac=` 表示是否生效。Windows 10 会返回错误，因此该属性被丢弃、保留普通容器。该属性在创建时被接受，所以加载器无法在其中启动的容器会在 `CreateProcess` 返回成功之后才失败；父进程随即停止尝试，改用普通容器重来。
