@@ -37,6 +37,10 @@ pub trait FileTrashRepository: Send + Sync {
         repo_id: &str,
         commit_id: &str,
     ) -> Result<Vec<file_trash::Model>, AppError>;
+    /// Every object id the library's trash still holds, oldest first not needed:
+    /// garbage collection uses this as a root set, so deleted-but-recoverable
+    /// files stay alive even after the commit that contained them is pruned.
+    async fn find_obj_ids_by_repo(&self, repo_id: &str) -> Result<Vec<String>, AppError>;
     async fn delete_by_ids(&self, ids: &[i32]) -> Result<(), AppError>;
     async fn delete_by_repo(&self, repo_id: &str) -> Result<(), AppError>;
     async fn delete_by_repo_before(&self, repo_id: &str, cutoff: i64) -> Result<(), AppError>;
@@ -134,6 +138,21 @@ impl FileTrashRepository for DbFileTrashRepository {
             .filter(file_trash::Column::CommitId.eq(commit_id))
             .all(self.db.as_ref())
             .await?)
+    }
+
+    async fn find_obj_ids_by_repo(&self, repo_id: &str) -> Result<Vec<String>, AppError> {
+        use sea_orm::QuerySelect;
+        // `DISTINCT` keeps the walk small when many deleted entries share one
+        // object (an unchanged file deleted and restored repeatedly).
+        let rows = file_trash::Entity::find()
+            .select_only()
+            .column(file_trash::Column::ObjId)
+            .filter(file_trash::Column::RepoId.eq(repo_id))
+            .distinct()
+            .into_tuple::<String>()
+            .all(self.db.as_ref())
+            .await?;
+        Ok(rows)
     }
 
     async fn delete_by_ids(&self, ids: &[i32]) -> Result<(), AppError> {

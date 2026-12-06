@@ -2,7 +2,7 @@ use crate::fs::core::upload_activity;
 use crate::repository::Repositories;
 use crate::tasks::run::JobFailure;
 use base::common::{
-    FsDirData, FsFileData, S_IFDIR, SEAF_METADATA_TYPE_DIR, SEAF_METADATA_TYPE_FILE,
+    EMPTY_SHA1, FsDirData, FsFileData, S_IFDIR, SEAF_METADATA_TYPE_DIR, SEAF_METADATA_TYPE_FILE,
 };
 use base::error::AppError;
 use infra::entity::{commit, repo};
@@ -656,6 +656,16 @@ impl GcManager {
         // repository because there is no cross-repository sharing. `reachable` is
         // the set of fs ids those commits can see, and `complete` says whether all of
         // them are stored.
+        // Trash entries are roots of their own: history pruning can drop the
+        // commit that last contained a deleted file, and restoring it must still
+        // find its objects. Reading them before the snapshot keeps the root set
+        // and the row candidates consistent (a restore during the pass is an
+        // upload-activity guard's job, not this read's).
+        let trash_roots = repos
+            .file_trash
+            .find_obj_ids_by_repo(&repo_model.id)
+            .await?;
+
         let mut alive_blocks: std::collections::HashSet<[u8; 20]> =
             std::collections::HashSet::new();
         let (reachable, complete) = Self::collect_repo_alive_blocks(
@@ -663,6 +673,7 @@ impl GcManager {
             &repo_model.id,
             &commits,
             &keep,
+            &trash_roots,
             &mut alive_blocks,
         )
         .await?;
@@ -1054,11 +1065,17 @@ impl GcManager {
     /// The live set is then an under-approximation, and deleting blocks against it
     /// would take data the upload is about to reference. The caller skips the whole
     /// library in that case.
+    ///
+    /// `trash_roots` are the objects the library's trash still holds. They are
+    /// roots of their own: once history pruning removes the commit that still
+    /// contained a deleted file, no retained commit reaches it and the trash entry
+    /// is the only thing keeping restore possible.
     async fn collect_repo_alive_blocks(
         repos: &Repositories,
         repo_id: &str,
         commits: &[commit::Model],
         keep: &std::collections::HashSet<i64>,
+        trash_roots: &[String],
         alive_blocks: &mut std::collections::HashSet<[u8; 20]>,
     ) -> Result<(std::collections::HashSet<[u8; 20]>, bool), AppError> {
         if commits.is_empty() {
@@ -1071,6 +1088,11 @@ impl GcManager {
         for c in commits {
             if keep.contains(&c.id) {
                 Self::collect_fs_ids(repos, repo_id, &c.root_id, &mut reachable).await?;
+            }
+        }
+        for root in trash_roots {
+            if root != EMPTY_SHA1 {
+                Self::collect_fs_ids(repos, repo_id, root, &mut reachable).await?;
             }
         }
 
@@ -1289,6 +1311,19 @@ mod tests {
                 del_time BIGINT NOT NULL
             );
 
+            CREATE TABLE file_trash (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user VARCHAR(255) NOT NULL DEFAULT '',
+                obj_type VARCHAR(128) NOT NULL DEFAULT 'file',
+                obj_id VARCHAR(40) NOT NULL,
+                obj_name VARCHAR(255) NOT NULL DEFAULT '',
+                delete_time BIGINT NOT NULL DEFAULT 0,
+                repo_id VARCHAR(36) NOT NULL,
+                commit_id VARCHAR(40) NOT NULL DEFAULT '',
+                path VARCHAR(255) NOT NULL DEFAULT '',
+                size BIGINT NOT NULL DEFAULT 0
+            );
+
             CREATE TABLE pending_blocks (
                 repo_id VARCHAR(36) NOT NULL,
                 block_id VARCHAR(40) NOT NULL,
@@ -1353,6 +1388,20 @@ mod tests {
             format!(
                 "INSERT INTO commits (repo_id, commit_id, root_id, creator_name, ctime, version) \
                  VALUES ('{repo_id}', '{commit_id}', '{root_id}', 'u1', {ctime}, 1)"
+            ),
+        ))
+        .await
+        .unwrap();
+    }
+
+    /// Insert one trashed entry, so garbage collection can see it as a root.
+    async fn insert_trash(db: &sea_orm::DatabaseConnection, obj_id: &str, obj_type: &str) {
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!(
+                "INSERT INTO file_trash (user, obj_type, obj_id, obj_name, delete_time, repo_id, \
+                 commit_id, path, size) \
+                 VALUES ('u1', '{obj_type}', '{obj_id}', 'gone.txt', 900, '{REPO}', 'c1', '/', 10)"
             ),
         ))
         .await
@@ -1439,6 +1488,55 @@ mod tests {
         assert_eq!(count_rows(&db, "commits").await, 1);
         // a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 + b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1 remain; a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3 + b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 deleted.
         assert_eq!(count_rows(&db, "fs_objects").await, 2);
+    }
+
+    /// The trash is a live root: pruning the commit that still contained a
+    /// deleted file must not delete that file's object or blocks, or restoring
+    /// it from the trash would fail forever.
+    #[tokio::test]
+    async fn test_gc_keeps_objects_referenced_by_the_trash() {
+        let db = setup_gc_test_db(1, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+
+        let block = store.write_block(REPO, b"trashed content").await.unwrap();
+        let old_root = "a1".repeat(20);
+        let head_root = "a2".repeat(20);
+        let trashed_file = "b1".repeat(20);
+
+        insert_commit(&db, "c1", &old_root, 1000).await;
+        insert_commit(&db, "c2", &head_root, 2000).await;
+        insert_fs_object(
+            &db,
+            &old_root,
+            3,
+            &format!(
+                r#"{{"dirents":[{{"id":"{trashed_file}","mode":33188,"modifier":"u1","mtime":1000,"name":"gone.txt","size":10}}],"type":3,"version":1}}"#
+            ),
+        )
+        .await;
+        insert_fs_object(
+            &db,
+            &trashed_file,
+            1,
+            &format!(r#"{{"block_ids":["{block}"],"size":10,"type":1,"version":1}}"#),
+        )
+        .await;
+        insert_fs_object(&db, &head_root, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+        insert_trash(&db, &trashed_file, "file").await;
+
+        GcManager::garbage_collect(&repos, &store, GcPolicy::immediate())
+            .await
+            .expect("gc succeeds");
+
+        // The pruned commit and the directory only it reached are gone; the
+        // trashed file object and its block survive.
+        assert_eq!(count_rows(&db, "commits").await, 1);
+        assert_eq!(count_rows(&db, "fs_objects").await, 2);
+        assert!(
+            store.has_block(REPO, &block).await,
+            "a trashed file's block must survive a pass that prunes its commit"
+        );
     }
 
     /// A recent upload lease makes a pass skip the repository entirely; once the
