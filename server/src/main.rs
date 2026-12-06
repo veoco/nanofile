@@ -1339,6 +1339,12 @@ async fn run_server(
     };
     let admin_restart = state.restart.wait();
 
+    // The serving task is watched here, not only at shutdown: a listener that
+    // fails (a non-transient accept error, a panic in the accept loop) ends it
+    // while the process keeps running and waiting for a signal — a silently dead
+    // server. Exiting non-zero lets the service manager restart it instead.
+    let mut server_handle = server_handle;
+
     let reason = tokio::select! {
         _ = ctrl_c => {
             tracing::info!("Received SIGINT (Ctrl+C)");
@@ -1356,16 +1362,41 @@ async fn run_server(
             tracing::info!("Restart requested from the admin UI");
             server::restart::StopReason::Restart
         }
+        result = &mut server_handle => {
+            match result {
+                Ok(Ok(())) => {
+                    tracing::error!("HTTP server stopped without a shutdown request");
+                    return Err(anyhow::anyhow!(
+                        "HTTP server stopped accepting connections without a shutdown request"
+                    ));
+                }
+                Ok(Err(e)) => {
+                    tracing::error!("HTTP server failed: {e}");
+                    return Err(anyhow::anyhow!("HTTP server failed: {e}"));
+                }
+                Err(e) => {
+                    tracing::error!("HTTP server task panicked: {e}");
+                    return Err(anyhow::anyhow!("HTTP server task panicked: {e}"));
+                }
+            }
+        }
     };
 
     tracing::info!("Shutdown signal received, starting graceful shutdown...");
 
     let _ = shutdown_tx.send(());
-    match tokio::time::timeout(std::time::Duration::from_secs(25), server_handle).await {
+    match tokio::time::timeout(std::time::Duration::from_secs(25), &mut server_handle).await {
         Ok(Ok(Ok(()))) => tracing::info!("Server finished normally"),
         Ok(Ok(Err(e))) => tracing::error!("Server error: {e}"),
         Ok(Err(e)) => tracing::error!("Server task panicked: {e}"),
-        Err(_) => tracing::warn!("Drain timed out after 25s, proceeding with cleanup"),
+        Err(_) => {
+            // Proceeding without stopping the task would leave this generation's
+            // connections and `AppState` alive in the background while a restart
+            // builds the next generation beside them.
+            tracing::warn!("Drain timed out after 25s, aborting the serving task");
+            server_handle.abort();
+            let _ = server_handle.await;
+        }
     }
 
     tracing::info!("Stopping background tasks...");
