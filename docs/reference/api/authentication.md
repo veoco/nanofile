@@ -20,7 +20,8 @@ An account token is minted by
 [`POST /api2/auth-token/`](/reference/api/operations/post-api2-auth-token) with the
 account's username and password, and sent as `Authorization: Bearer <token>` (the
 legacy `Authorization: Token <token>` works too) on every API surface. A token
-lives until it is revoked; it does not expire on its own.
+lives until it is revoked, or for `auth.api_token_ttl_days` after it is issued (180
+days by default; `0` means no expiry); an expired token answers `401`.
 
 The login endpoint accepts a `multipart/form-data` body and device metadata
 (`platform`, `device_id`, `device_name`, `client_version`), which the sessions
@@ -32,17 +33,19 @@ token to revoke.
 
 ### Two-factor authentication
 
-The OTP is not part of the body; it travels in headers, matching seahub:
+The one-time password (OTP) is not part of the body; it travels in headers, matching
+seahub:
 
 | Header | Meaning |
 | --- | --- |
-| `X-SEAFILE-OTP` | The 6-digit TOTP code. |
-| `X-SEAFILE-S2FA` | A session token returned by a previous successful login, when the account has 2FA enabled. |
+| `X-SEAFILE-OTP` | The 6-digit time-based one-time password (TOTP) code. |
+| `X-SEAFILE-S2FA` | A two-factor device-trust token issued by a previous login that asked to remember this device; send it back instead of the TOTP code. |
 | `X-SEAFILE-2FA-TRUST-DEVICE` | `1` to trust this device for 90 days. |
 
 A login that asks to trust the device and sends a valid code also receives an
-`X-Seafile-S2FA` response header. Store that value and send it as
-`X-SEAFILE-S2FA` on the next login from the same device to skip the code.
+`X-Seafile-S2FA` response header carrying that device-trust token. Store that value
+and send it as `X-SEAFILE-S2FA` on the next login from the same device to skip the
+code.
 
 A refused login answers `400` with DRF's serializer shape
 (`{"non_field_errors": ["…"]}`). The messages cover a disabled account, an
@@ -64,9 +67,10 @@ The official clients have two browser flows on top of the token API:
   returns a link on the configured `server.site_url` (never the request's `Host`)
   and is rate limited per client address (`auth.sso_link_max_per_hour`).
   `GET /api2/client-sso-link/{token}/` polls it: `waiting`, then `success` with
-  the account name and an `apiToken`, or `error`. Once the browser completes the
-  flow, every poll during the following 300 seconds returns the same `apiToken`;
-  the client stores it as its account token.
+  the account name and an `apiToken`, or `error`. The link can be completed, and a
+  completed flow keeps returning the same `apiToken`, only within 300 seconds of
+  the browser first opening the link; after that, polls answer
+  `{"status":"error"}`. The client stores the token as its account token.
 
 A client that was wiped remotely reports itself to
 [`POST /api2/device-wiped/`](/reference/api/operations/post-api2-device-wiped),
@@ -162,12 +166,13 @@ bearer token, and the Playground cannot call them.
 
 ### Credential inventory and devices
 
-Two read surfaces complete the picture. `GET /api/credentials/` lists every
-long-lived credential the account holds — sessions, browser logins, keys and
-sync tokens — with the metadata needed to revoke one;
-`DELETE /api/credentials/{kind}/{id}/` revokes it. `GET /api2/devices/` is the
-Seafile-compatible device list and `DELETE /api2/devices/` unlinks a device
-(either by its id or by its token), revoking the credentials behind it.
+Two read surfaces complete the picture. `GET /api/credentials/` lists the account's
+client sessions, browser sessions, sync tokens and 2FA device trusts — plus an
+`api_key_count`, since the keys themselves are managed under `/api/keys/` — with the
+metadata needed to revoke one; `DELETE /api/credentials/{kind}/{id}/` revokes it.
+`GET /api2/devices/` is the Seafile-compatible device list and
+`DELETE /api2/devices/` unlinks a device, addressed by `platform` + `device_id` or
+by the inventory row's `kind` + `id`, revoking the credentials behind it.
 
 ## Sync tokens
 

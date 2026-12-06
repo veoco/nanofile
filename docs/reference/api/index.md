@@ -4,13 +4,14 @@ description: Every HTTP surface Nanofile serves, the conventions it follows, and
 
 # API reference
 
-Nanofile speaks Seafile's wire format. This section covers every HTTP surface the
-server serves:
+Nanofile speaks Seafile's wire format — the request and response shapes, status
+codes and protocol messages that Seafile's clients understand. This section covers
+every HTTP surface the server serves:
 
 - the **REST API** on `/api2/` and `/api/v2.1/`, which the official desktop,
   mobile and sync clients call;
 - Nanofile's own **`/api/` namespace**, which Seafile does not have: API keys, the
-  credential inventory, thumbnails, EXIF metadata and the search index controls;
+  credential inventory, EXIF metadata and the search index controls;
 - the **sync protocol**, **WebDAV**, the **notification WebSocket** and the
   **transfer URLs**, each on its own page, because they are protocols rather than
   REST resources.
@@ -72,8 +73,8 @@ signed event JWT (see [Notification WebSocket](/reference/api/notification)).
 | Credential | How it is sent | Where it is accepted |
 | --- | --- | --- |
 | Account token | `Authorization: Bearer <token>`; the legacy `Authorization: Token <token>` is accepted too | Every `/api2/`, `/api/v2.1/` and `/api/` endpoint |
-| Session cookie | `seahub-session` cookie, set by signing in at `/accounts/login/`; state-changing requests also need `X-CSRFToken` matching the `sfcsrftoken` cookie | The same API surfaces; the key-management routes accept only an account session (this cookie, or the account token from `POST /api2/auth-token/`), never an API key or sync token |
-| API key | `Authorization: Bearer <key>` | The API surfaces, including Nanofile's `/api/`, limited to the key's capabilities and library scope; with `sync.read`/`sync.write` it also serves `/seafhttp/`, within the same library scope |
+| Session cookie | `seahub-session` cookie, set by signing in at `/accounts/login/`; state-changing requests also need `X-CSRFToken` matching the `sfcsrftoken` cookie | The same API surfaces; the key-management routes accept only an account session — the `seahub-session` cookie or an account token from `POST /api2/auth-token/` — never an API key or a sync token |
+| API key | `Authorization: Bearer <key>` for the REST surfaces; on `/seafhttp/`, `Seafile-Repo-Token: <key>` (or `Authorization: Token <key>`) instead | The API surfaces, including Nanofile's `/api/`, limited to the key's capabilities and library scope; with `sync.read`/`sync.write` it also serves `/seafhttp/`, within the same library scope |
 | Sync token | `Seafile-Repo-Token: <token>` (or `Authorization: Token <token>`) | `/seafhttp/` only, bound to one library |
 
 `/seafhttp/` accepts a library sync token (what the official clients use), an API
@@ -140,8 +141,9 @@ under **Sharing** in the sidebar.
 - File and directory paths are absolute (`/a/b.txt`) and are passed as `p` (or
   `path`) query parameters, not as URL segments.
 - Seafile overloads `POST` on a resource path: `POST /api2/repos/{repo_id}/file/`
-  creates, renames, moves, copies or reverts depending on the form's
-  `operation` field. The operation descriptions list the accepted operations.
+  creates, renames, moves or reverts depending on the form's `operation` field;
+  copying goes through `/fileops/copy/` and the async-batch endpoints. The operation
+  descriptions list the accepted operations.
 - Seafile-style boolean query parameters (`reloaddir` and the like) accept
   `true`/`false` case-insensitively, matching seahub's comparison. Typed boolean
   parameters parsed by serde accept only lowercase `true`/`false`.
@@ -173,12 +175,12 @@ Two shapes are special:
 | --- | --- |
 | `200` | Success. |
 | `201` | Created (directory creation). |
-| `204` | Success with no body (several `DELETE`s). |
+| `204` | Success with no body (WebDAV); REST deletions answer `200` with `{"success": true}`. |
 | `400` | Malformed request, missing parameter, or invalid value. |
 | `401` | Missing or invalid credential. |
 | `403` | Authenticated but not allowed: read-only library, missing capability, disabled account. |
 | `404` | The object does not exist or is not visible to the caller. |
-| `409` | Conflict, such as creating a directory that already exists. |
+| `409` | Conflict, e.g. the library HEAD moved while a change was being committed, replacing a directory with a file, or creating a user that already exists. |
 | `413` | The request body exceeds the configured limit. |
 | `429` | Rate limited. |
 | `440` | Seafile: the library password is required. |

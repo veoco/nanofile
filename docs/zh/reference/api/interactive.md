@@ -29,7 +29,7 @@ WebSocket 与传输 URL 是协议而不是 REST 资源，它们在 **协议** �
 
 少数接口无法在本页的 Playground 里运行：
 
-- 二进制下载：文件内容、文件版本、数据块与头像；
+- 二进制下载：文件内容、文件版本与缩略图；
 - multipart 上传：`POST /api2/repos/{repo_id}/file/` 与头像上传；
 - `/api/keys/` 下的会话专用密钥管理接口：浏览器会话还需要 CSRF 令牌，而 API
   密钥按设计不能管理密钥。

@@ -1,6 +1,6 @@
 # 同步协议
 
-桌面端与移动端守护进程使用的 `/seafhttp/` API。官方客户端使用**资料库同步令牌**；服务端同时接受带 `sync.read`/`sync.write` 能力的 API 密钥与会话/账号令牌，二者都受 URL 中的资料库与密钥的库范围约束。
+桌面端与移动端守护进程使用的 `/seafhttp/` API。官方客户端使用**资料库同步令牌**；服务端也接受带 `sync.read`/`sync.write` 的 API 密钥（密钥另受自己的资料库范围限制）与会话/账号令牌。任何凭据都只能访问 URL 指定的资料库——不带库段的端点除外，例如 `accessible-repos` 返回令牌用户可同步的全部资料库。
 
 协议规则——提交 id、FS 对象 id、目录顺序、空头哨兵——见 [Seafile 兼容性](/zh/dev/protocol)；本页记录协议端点。
 
@@ -77,13 +77,13 @@
 
 客户端需要下载的 FS 对象 id。给了 `client-head` 时只返回两棵树的差异；否则返回整棵树。`dir-only` 按是否出现判断：带任意非空值（包括 `0`）都只返回目录对象；省略才返回全部对象。
 
-**响应 `200`** —— 40 位十六进制 id 的 JSON 数组。缺少 `server-head` 或 id 非法返回 `400`；空头返回 `[]`。
+**响应 `200`** —— 40 位十六进制 id 的 JSON 数组。缺少 `server-head` 或 id 非法返回 `400`；空头返回 `[]`。整树遍历本身也有上限：树深超过 `sync.max_tree_depth`（默认 512 层）或节点数超过 `sync.max_tree_visits`（默认 1,000,000）时返回 `400`，而不是不完整的列表；这么大的资料库需要调高这两个设置。
 
 ## 打包 FS 对象 {#post-seafhttp-repo-repo-id-pack-fs}
 
 `POST /seafhttp/repo/{repo_id}/pack-fs/`
 
-请求体：FS 对象 id 的 JSON 数组（较老客户端发 URL 编码的 `fs_ids` 表单）。**响应 `200`** —— `application/octet-stream`，zlib 打包的对象包。
+请求体：FS 对象 id 的 JSON 数组（较老客户端发 URL 编码的 `fs_ids` 表单），一次最多 32,768 个；超过返回 `400`，重复 id 只处理一次。**响应 `200`** —— `application/octet-stream`，zlib 打包的对象包。
 
 请求的 id 读不到时返回 `500`，而不是返回不完整的包：守护进程会立刻无上限重试短包，静默少给会变成死循环。
 
@@ -91,7 +91,7 @@
 
 `POST /seafhttp/repo/{repo_id}/check-fs/`
 
-请求体：FS 对象 id 的 JSON 数组。**响应 `200`** —— 服务端缺少的 id，JSON 数组（与 `check-blocks` 同形；同步客户端解析的是数组而不是对象）。
+请求体：FS 对象 id 的 JSON 数组，一次最多 32,768 个；超过返回 `400`，重复 id 只处理一次。**响应 `200`** —— 服务端缺少的 id，JSON 数组（与 `check-blocks` 同形；同步客户端解析的是数组而不是对象）。
 
 ## 接收 FS 对象 {#post-seafhttp-repo-repo-id-recv-fs}
 
@@ -105,7 +105,7 @@
 
 `POST /seafhttp/repo/{repo_id}/check-blocks/`
 
-请求体：块 id 的 JSON 数组（或 URL 编码的 `block_ids` 表单）。**响应 `200`** —— 服务器没有的 id 数组。需要读权限：seafile-server 把它归为下载类端点（`sync_api.go`），客户端只用它跳过本地已有的块。
+请求体：块 id 的 JSON 数组（或 URL 编码的 `block_ids` 表单），一次最多 32,768 个；超过返回 `400`，重复 id 只处理一次。**响应 `200`** —— 服务器没有的 id 数组。需要读权限：seafile-server 把它归为下载类端点（`sync_api.go`），客户端只用它跳过本地已有的块。
 
 ## 获取块 {#get-seafhttp-repo-repo-id-block-block-id}
 
@@ -125,7 +125,7 @@
 
 `GET /seafhttp/repo/{repo_id}/block-map/{file_id}`
 
-一个文件对象的块偏移。**响应 `200`** —— 整数 JSON 数组。
+一个文件对象各块的字节长度，按块顺序。**响应 `200`** —— 整数 JSON 数组，每个块一项；客户端累加长度得到块偏移。文件对象带 `size` 时，各块长度之和必须等于它，不符返回 `500`。
 
 ## 权限检查 {#get-seafhttp-repo-repo-id-permission-check}
 
@@ -178,6 +178,8 @@
 `GET /seafhttp/accessible-repos`
 
 这个路径和带尾斜杠的形式（`/seafhttp/accessible-repos/?repo_id=…`，SeaDrive 请求的就是它）都可用。
+
+该端点是本页开头「凭据只限 URL 资料库」规则的例外：它按令牌用户作答，而不是按 URL 里的资料库。
 
 令牌用户可同步的全部资料库，形状是 fileserver 的 `SharedRepo`。SeaDrive 守护进程用与 `/api2/repos/` 相同的那段代码解析这个响应，所以字段必须是它要求的：`version`、`id`、`head_commit_id`、`name`、`mtime`、`permission`、`type`、`owner`。尚无提交的资料库返回全零的 `head_commit_id` 哨兵。
 

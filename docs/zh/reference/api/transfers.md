@@ -14,7 +14,7 @@ description: 搬运字节的能力 URL——下载、上传、块传输与 ZIP �
 2. 客户端向该 URL POST `multipart/form-data`。链接接口接受相同表单：可选的 `parent_dir`（上传）或 `target_file`（更新）、`relative_path`、`replace`，以及每个文件一个 `file` 段。
 3. 下载时，[`GET /api2/repos/{repo_id}/file/`](/zh/reference/api/operations/get-api2-repos-repo-id-file) 返回 `/files/<token>/<filename>` URL；取它会流式返回字节，支持 `Range` 与 `If-None-Match`。
 
-令牌在内存里、寿命很短，使用时重新核对当前成员关系，因此吊销权限会让未使用的链接失效。
+令牌保存在内存里、寿命很短，每次使用时重新核对当前成员关系，因此吊销权限会让已签发但尚未过期的链接失效。
 
 ## 通过链接下载 {#get-files-token-filename}
 
@@ -43,7 +43,7 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 | `file` | 是 | 文件内容；段里的 filename 是条目名。多文件时重复该段。 |
 | `parent_dir` | 否 | 目标目录；默认是令牌的目录。不存在时在资料库根下创建。 |
 | `relative_path` | 否 | 目标目录下的子路径；不能以 `/` 开头。`parent_dir` 中出现 `//` 会被拒绝。 |
-| `replace` | 否 | `1`/`true` 替换已有文件；该路径是目录时返回 `409`。 |
+| `replace` | 否 | `1`/`true` 替换已有文件；该路径是目录时返回 `409`。分享上传链接换来的令牌是只增的，该字段被忽略（见[从浏览器上传](#post-upload-aj-token)）。 |
 | `last_modify` | 否 | 单文件的 RFC 3339 mtime。 |
 | `last_modify_list` | 否 | 逗号分隔的 RFC 3339 mtime，每个文件一个。 |
 
@@ -53,7 +53,7 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 [{ "id": "…", "name": "notes.txt", "size": 1204 }]
 ```
 
-**断点续传** —— 发送 `Content-Range: bytes <start>-<end>/<total>` 与 `Content-Length`；每个分块暂存到临时文件，最后一个分块提交。分块请求只能带一个文件。`/upload-aj/{token}`、`/upload-api/{token}`、`/update-aj/{token}`、`/update-api/{token}` 都实现了它；`/api2/repos/{repo_id}/file/` 收到 `Content-Range` 仍返回 `400`。见[已上传字节](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes)。
+**断点续传** —— 发送 `Content-Range: bytes <start>-<end>/<total>` 与 `Content-Length`；每个分块暂存到临时文件，最后一个分块提交。提交最后一个分块前，服务器要求已收到的区间从偏移 0 起覆盖声明的总字节数：有缺口（例如重启后临时文件丢失、直接从最后一块续传）或中途改变声明的总大小时返回 `400`。分块请求只能带一个文件。`/upload-aj/{token}`、`/upload-api/{token}`、`/update-aj/{token}`、`/update-api/{token}` 都实现了它；`/api2/repos/{repo_id}/file/` 收到 `Content-Range` 仍返回 `400`。见[已上传字节](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes)。
 
 需要写令牌。加密资料库要先缓存库密钥：通过 `?op=setpassword`（或 v2.1 `set-password/`）提供库密码；签发仓库上传链接本身不会做这件事。可分享的上传链接（`/api/v2.1/upload-links/`）对加密库直接拒绝。
 
@@ -62,6 +62,8 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 `POST /upload-aj/{token}`
 
 浏览器表单目标，multipart 字段与响应同 [`POST /upload-api/{token}`](#post-upload-api-token)。网页界面通过 `from=web` 的上传链接到达这里。
+
+从分享上传链接（`/api/v2.1/upload-links/`）换来的令牌是**只增**的：`replace=1` 会被静默忽略，同名文件改存为唯一名称（`name (1).ext`），不会覆盖已有文件。公开上传页从不发送 `replace`，这条规则保证匿名持有者无法替换链接创建者目录里已有的文件。
 
 ## 更新文件 {#post-update-api-token}
 
@@ -123,7 +125,7 @@ URL 保持 fileserver 的两段形状；令牌由 [`GET /api2/repos/{repo_id}/fi
 
 [`GET /api2/avatars/user/{email}/resized/{size}/`](/zh/reference/api/operations/get-api2-avatars-user-email-resized-size) 返回的头像 URL 背后的图片字节。不要求认证，因为头像 URL 会被嵌进页面与客户端；未知用户或没有头像的账号得到默认头像 SVG。缩略图首次访问时生成并缓存（`Cache-Control: private, max-age=86400`）。
 
-路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签把 `<img>` 指向那个视图。seahub 用跳转到 `/media/avatars/…` 的方式应答；本服务器没有 `/media` 前缀，直接返回字节，浏览器两种方式都能拿到图。
+路径是 seahub 公开的 `avatar_render_primary` 视图——它的 `primary_avatar` 模板标签把 `<img>` 指向那个视图。seahub 会重定向到 `/media/avatars/…`；本服务器没有 `/media` 前缀，直接返回字节，浏览器两种方式都能拿到图。
 
 ## Seafile 差异 {#seafile-differences}
 

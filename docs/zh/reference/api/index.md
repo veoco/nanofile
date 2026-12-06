@@ -4,10 +4,10 @@ description: Nanofile 提供的全部 HTTP 接口面、它遵循的约定，以�
 
 # API 参考
 
-Nanofile 讲 Seafile 的线上协议。本节覆盖服务器提供的全部 HTTP 接口面：
+Nanofile 讲 Seafile 的线上格式——Seafile 客户端所理解的请求与响应形状、状态码与协议消息。本节覆盖服务器提供的全部 HTTP 接口面：
 
 - `/api2/` 与 `/api/v2.1/` 上的 **REST API**，官方桌面端、移动端与同步客户端在用；
-- Nanofile 自有的 **`/api/` 命名空间**，Seafile 没有这部分：API 密钥、凭据清单、缩略图、EXIF 元数据与搜索索引控制；
+- Nanofile 自有的 **`/api/` 命名空间**，Seafile 没有这部分：API 密钥、凭据清单、EXIF 元数据与搜索索引控制；
 - **同步协议**、**WebDAV**、**通知 WebSocket** 与**传输 URL**，它们各自单独成页，因为它们是协议而不是 REST 资源。
 
 REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参考](/zh/reference/api/interactive) 渲染这份文档：按主题分组，每个接口都带一个向自选服务器发真实请求的 Playground。每个接口还各自有一页——侧边栏里的 **API 接口** 分组——承载同样的描述、所需能力、参数、响应与 Playground。文档本身可以从 [`openapi.json`](/nanofile/openapi.json)（英文）与 [`openapi.zh.json`](/nanofile/openapi.zh.json)（中文）下载。
@@ -27,7 +27,7 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 | `/files/`、`/blks/`、`/upload-api/`、`/upload-aj/`、`/upload-blks-api/`、`/upload-raw-blks-api/`、`/update-api/`、`/update-aj/`、`/update-blks-api/`、`/zip/`、`/repos/{repo_id}/files/` | 字节传输。API 返回这些 URL，网页界面也直接调用；见 [传输 URL](/zh/reference/api/transfers)。 |
 | `/health` | 运行状态探针，返回 `200` 与进程代号头。不属于 API，也不在 OpenAPI 文档里。 |
 
-`GET /api2/server-info/` 返回本服务器对外声明的 Seafile 版本（`server.version`，默认 `8.0.0`）。客户端据此裁剪功能；本参考描述实际存在的路由，而不只是该版本号隐含的能力。
+`GET /api2/server-info/` 返回本服务器对外声明的 Seafile 版本（`server.version`，默认 `8.0.0`）。客户端据此裁剪功能；本参考描述服务器实际提供的路由，而不只是该版本号所暗示的那些路由。
 
 ### 公开页面
 
@@ -49,8 +49,8 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 | 凭据 | 发送方式 | 适用范围 |
 | --- | --- | --- |
 | 账号令牌 | `Authorization: Bearer <token>`；也接受旧式 `Authorization: Token <token>` | 全部 `/api2/`、`/api/v2.1/` 与 `/api/` 接口 |
-| 会话 Cookie | 在 `/accounts/login/` 登录后设置的 `seahub-session`；改变状态的请求还需 `X-CSRFToken`，值来自 `sfcsrftoken` Cookie | 同样的 API 接口；密钥管理路由只接受账号会话（该 Cookie 或 `POST /api2/auth-token/` 换来的账号令牌），API 密钥与同步令牌都会被拒 |
-| API 密钥 | `Authorization: Bearer <key>` | API 接口，包括 Nanofile 的 `/api/`，受密钥的能力与资料库范围限制；带 `sync.read`/`sync.write` 时也用于 `/seafhttp/`，同样受库范围限制 |
+| 会话 Cookie | 在 `/accounts/login/` 登录后设置的 `seahub-session`；改变状态的请求还需 `X-CSRFToken`，值来自 `sfcsrftoken` Cookie | 同样的 API 接口；密钥管理路由只接受账号会话——`seahub-session` Cookie 或 `POST /api2/auth-token/` 换来的账号令牌——API 密钥与同步令牌都会被拒 |
+| API 密钥 | REST 接口面用 `Authorization: Bearer <key>`；在 `/seafhttp/` 上改用 `Seafile-Repo-Token: <key>`（或 `Authorization: Token <key>`） | API 接口，包括 Nanofile 的 `/api/`，受密钥的能力与资料库范围限制；带 `sync.read`/`sync.write` 时也用于 `/seafhttp/`，同样受库范围限制 |
 | 同步令牌 | `Seafile-Repo-Token: <token>`（或 `Authorization: Token <token>`） | 仅 `/seafhttp/`，构造上绑定一个资料库 |
 
 `/seafhttp/` 接受库同步令牌（官方客户端用这种）、带 `sync.read`/`sync.write` 的 API 密钥，或账号令牌；URL 中的资料库必须在凭据的范围内。
@@ -86,7 +86,7 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 - 请求体是 JSON（`application/json`）、URL 编码表单，或接口注明的 `multipart/form-data`；同时接受多种编码的接口按 `Content-Type` 分支解析。
 - 路径参数写作 `{repo_id}`；查询参数单独列出。路径值必须 URL 编码。
 - 文件与目录路径是绝对路径（`/a/b.txt`），通过 `p`（或 `path`）查询参数传递，不作为 URL 段。
-- Seafile 在同一路径上重载 `POST`：`POST /api2/repos/{repo_id}/file/` 按表单里的 `operation` 创建、重命名、移动、复制或回退。接口描述里列出支持的操作。
+- Seafile 在同一路径上重载 `POST`：`POST /api2/repos/{repo_id}/file/` 按表单里的 `operation` 创建、重命名、移动或回退；复制走 `/fileops/copy/` 与 async-batch 端点。接口描述里列出支持的操作。
 - Seafile 风格的布尔查询参数（`reloaddir` 等）按 seahub 的规则大小写不敏感地接受 `true`/`false`；serde 解析的带类型布尔参数只接受小写 `true`/`false`。
 
 ## 响应
@@ -108,12 +108,12 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 | --- | --- |
 | `200` | 成功。 |
 | `201` | 已创建（建目录）。 |
-| `204` | 成功但无正文（部分 `DELETE`）。 |
+| `204` | 成功但无正文（WebDAV）；REST 删除返回 `200` 与 `{"success": true}`。 |
 | `400` | 请求格式错误、缺少参数或取值非法。 |
 | `401` | 缺少或无效凭据。 |
 | `403` | 已认证但无权：只读资料库、缺少能力、账号被禁用。 |
 | `404` | 对象不存在或对调用者不可见。 |
-| `409` | 冲突，例如目录已存在。 |
+| `409` | 冲突，例如提交期间资料库 HEAD 已前移、用文件替换目录，或创建同名用户。 |
 | `413` | 请求体超过配置上限。 |
 | `429` | 被限流。 |
 | `440` | Seafile：需要资料库密码。 |

@@ -74,7 +74,7 @@ defaults to the directory bound into the token when omitted. The body is
 | `file` | yes | File contents; the part's filename is the entry name. Repeat the part for multiple files. |
 | `parent_dir` | no | Target directory; defaults to the token's directory. It must exist or be created below the library root. |
 | `relative_path` | no | Sub-path below the target; must not start with `/`. `//` in `parent_dir` is rejected. |
-| `replace` | no | `1`/`true` replaces an existing file; a directory at that path answers `409`. |
+| `replace` | no | `1`/`true` replaces an existing file; a directory at that path answers `409`. Ignored for a token from a share upload link, which is add-only (see [Upload a file from the browser](#post-upload-aj-token)). |
 | `last_modify` | no | RFC 3339 mtime for a single file. |
 | `last_modify_list` | no | Comma-separated RFC 3339 mtimes, one per file. |
 
@@ -88,7 +88,10 @@ multi-file request; `ret-json` switches it to the same JSON array.
 
 **Resumable uploads** — send `Content-Range: bytes <start>-<end>/<total>` and
 `Content-Length`; each chunk is staged in a temp file and the final chunk
-commits. A chunked request carries exactly one file.
+commits. The final chunk only commits when the ranges received so far cover every
+byte of the declared total from offset 0: a gap (for example, a restart that lost
+the temp file and resumed at the final chunk) or changing the declared size
+mid-upload is a `400`. A chunked request carries exactly one file.
 `/upload-aj/{token}`, `/upload-api/{token}`, `/update-aj/{token}` and
 `/update-api/{token}` implement this; `/api2/repos/{repo_id}/file/` rejects a
 request carrying `Content-Range` with `400`. See
@@ -107,6 +110,12 @@ library.
 The browser form target, same multipart fields and response as
 [`POST /upload-api/{token}`](#post-upload-api-token). The web interface reaches
 it through the `from=web` upload link.
+
+The token handed out by a share upload link (`/api/v2.1/upload-links/`) is
+**add-only**: `replace=1` is ignored, and a file whose name already exists is
+stored under a unique name (`name (1).ext`) instead of overwriting it. The public
+upload page never sends `replace`, and this keeps an anonymous link holder from
+replacing files the link creator already had in the directory.
 
 ## Update a file {#post-update-api-token}
 

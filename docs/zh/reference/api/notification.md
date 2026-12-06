@@ -29,6 +29,8 @@
 
 JWT 来自 [`GET /seafhttp/repo/{repo_id}/jwt-token`](/zh/reference/api/sync#get-seafhttp-repo-repo-id-jwt-token)，HS256、有效期 3 天，声明是 `repo_id`、`username`、`exp`。无效、过期或库不符的令牌不会关闭连接：服务器为该资料库发送 `jwt-expired`，客户端可换新令牌重新订阅。
 
+一个 `subscribe` 帧最多包含 256 个资料库。超过上限的帧会被整帧忽略——连接保持打开，也不回报任何错误——一次批量订阅太多资料库的客户端会一直等不到结果。同一帧里重复的 id 只订阅一次。
+
 ### 服务端 → 客户端
 
 | `type` | `content` |

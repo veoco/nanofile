@@ -2,8 +2,11 @@
 
 The `/seafhttp/` API the desktop and mobile clients' daemons speak. The official
 clients use a **repository sync token**; the server also accepts an API key
-carrying `sync.read`/`sync.write` and a session or account token. Either way the
-credential is limited to the library in the URL and to the key's library scope.
+carrying `sync.read`/`sync.write` (a key is additionally limited to its own
+library scope) and a session or account token. Either way the credential is
+limited to the library in the URL — except on endpoints that carry no library
+segment, such as `accessible-repos`, which answers for every library the token's
+user can sync.
 
 The protocol rules — commit ids, FS object ids, directory order, the empty-head
 sentinel — are on [Seafile compatibility](/dev/protocol); this page documents the
@@ -109,15 +112,19 @@ presence-based: passing it with any non-empty value, including `0`, limits the
 answer to directory objects; omit it to get all objects.
 
 **Response `200`** — a JSON array of 40-hex ids. A missing `server-head` or an
-invalid id is a `400`; an empty head returns `[]`.
+invalid id is a `400`; an empty head returns `[]`. The tree walk itself is
+bounded: a tree deeper than `sync.max_tree_depth` (default 512 levels) or larger
+than `sync.max_tree_visits` (default 1,000,000 nodes) answers `400` rather than a
+partial list, so a library that size needs the setting raised.
 
 ## Pack FS objects {#post-seafhttp-repo-repo-id-pack-fs}
 
 `POST /seafhttp/repo/{repo_id}/pack-fs/`
 
 Body: a JSON array of FS object ids (older clients send a URL-encoded
-`fs_ids` form). **Response `200`** — `application/octet-stream`, a zlib-packed
-bundle of the requested objects.
+`fs_ids` form), at most 32,768 per request; a longer list is a `400` and a
+repeated id is processed once. **Response `200`** — `application/octet-stream`,
+a zlib-packed bundle of the requested objects.
 
 A requested id the server cannot read fails the request with `500` rather than
 returning a partial pack: the daemon retries a short pack immediately and
@@ -127,8 +134,9 @@ without a bound, so a silent subset would loop forever.
 
 `POST /seafhttp/repo/{repo_id}/check-fs/`
 
-Body: a JSON array of FS object ids. **Response `200`** — the ids the server
-does not have, as a JSON array (the same shape as `check-blocks`; the sync
+Body: a JSON array of FS object ids, at most 32,768 per request; a longer list
+is a `400` and a repeated id is processed once. **Response `200`** — the ids the
+server does not have, as a JSON array (the same shape as `check-blocks`; the sync
 clients parse an array, not an object).
 
 ## Receive FS objects {#post-seafhttp-repo-repo-id-recv-fs}
@@ -146,7 +154,8 @@ match its content is rejected with `400`.
 
 `POST /seafhttp/repo/{repo_id}/check-blocks/`
 
-Body: a JSON array of block ids (or a URL-encoded `block_ids` form).
+Body: a JSON array of block ids (or a URL-encoded `block_ids` form), at most
+32,768 per request; a longer list is a `400` and a repeated id is processed once.
 **Response `200`** — the ids the server does not have, as a JSON array.
 Requires read permission: seafile-server classifies this as a download
 endpoint (`sync_api.go`), and the client only uses it to skip blocks it
@@ -174,8 +183,10 @@ otherwise). The upload is charged to the user's quota as an uncommitted write
 
 `GET /seafhttp/repo/{repo_id}/block-map/{file_id}`
 
-The block offsets of one file object. **Response `200`** — a JSON array of
-integers.
+The byte length of each block of one file object, in block order. **Response
+`200`** — a JSON array of integers, one per block; a client adds them up to get
+the block offsets. When the file object carries a `size`, the lengths must sum to
+it, and a mismatch is a `500`.
 
 ## Permission check {#get-seafhttp-repo-repo-id-permission-check}
 
@@ -244,6 +255,9 @@ rather than an error.
 
 Both this path and its trailing-slash form
 (`/seafhttp/accessible-repos/?repo_id=…`, which SeaDrive requests) are served.
+
+This endpoint is the exception to the per-library rule at the top of the page: it
+answers for the token's user, not for the library in the URL.
 
 Every library the token's user can sync, in the fileserver's `SharedRepo` shape.
 SeaDrive's daemon parses this response with the same routine it uses for

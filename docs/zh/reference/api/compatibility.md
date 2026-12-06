@@ -36,7 +36,7 @@
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repo-tokens) | 旧版 `/api2/repo-tokens/` 签发同步令牌，没有 HTTP repo-token 接口。需要受限访问请用 `/api/keys/`。 |
+| [Generate repo api token](https://seafile-api.readme.io/reference/post_api-v2-1-repos-repo-id-repo-api-tokens)<br>`POST /api/v2.1/repos/{repo_id}/repo-api-tokens/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-repo-tokens) | 资料库同步令牌由旧版 `GET /api2/repo-tokens/` 批量签发；repo api token 的增删改查没有 HTTP 接口。需要受限访问请用 `/api/keys/`。 |
 
 ## Via Repo-Token
 
@@ -169,7 +169,7 @@
 | [Get directory detail](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-dir-detail)<br>`GET /api/v2.1/repos/{repo_id}/dir/detail/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-dir-detail) | `mtime` 是 JSON 数字；seahub 返回 ISO 8601 字符串。 |
 | [Revert directory to a history status](https://seafile-api.readme.io/reference/put_api2-repos-repo-id-dir-revert)<br>`PUT /api2/repos/{repo_id}/dir/revert/` | 未实现 | — | 请改用回收站或文件版本恢复。 |
 | [Get task directory token](https://seafile-api.readme.io/reference/get_api-v2-1-repos-repo-id-zip-task)<br>`GET /api/v2.1/repos/{repo_id}/zip-task/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-zip-task) | Nanofile 用 `POST` 生成压缩包令牌（网页界面的形状）。 |
-| [Query task progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-zip-progress)<br>`GET /api/v2.1/query-zip-progress/` | 未实现 | — | `zip-task` 是同步的；网页界面通过任务列表查看进度。 |
+| [Query task progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-zip-progress)<br>`GET /api/v2.1/query-zip-progress/` | 未实现 | — | `zip-task` 同步返回 `zip_token`，没有可轮询的任务：网页界面直接跳到 `/zip/{token}`。需要进度的客户端只能等 `zip-task` 请求返回。 |
 | [Move directory with items merged](https://seafile-api.readme.io/reference/post_api-v2-1-move-folder-merge)<br>`POST /api/v2.1/move-folder-merge/` | 未实现 | — | 请用 `fileops/move/`；目录整体移动，不做合并。 |
 
 ### File comments
@@ -241,7 +241,7 @@ Nanofile 没有评论功能。
 | [Batch delete items](https://seafile-api.readme.io/reference/delete_api-v2-1-repos-batch-delete-item)<br>`DELETE /api/v2.1/repos/batch-delete-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-batch-delete-item) | 只返回 `{success}`，没有 `commit_id`。 |
 | [Batch copy items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-copy-item)<br>`POST /api/v2.1/repos/async-batch-copy-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-async-batch-copy-item) | 跨库操作返回 `400`。 |
 | [Batch move items asynchronously](https://seafile-api.readme.io/reference/post_api-v2-1-repos-async-batch-move-item)<br>`POST /api/v2.1/repos/async-batch-move-item/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-repos-async-batch-move-item) | 跨库操作返回 `400`。 |
-| [Query async operation progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-copy-move-progress)<br>`GET /api/v2.1/query-copy-move-progress/` | 有差异 | — | 进度字段是 `state`/`done_count`/`total`/`cancelable`；没有 `canceled`，`done` 是布尔值。 |
+| [Query async operation progress](https://seafile-api.readme.io/reference/get_api-v2-1-query-copy-move-progress)<br>`GET /api/v2.1/query-copy-move-progress/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-query-copy-move-progress) | 进度字段是 `state`/`done_count`/`total`/`cancelable`；没有 `canceled`，`done` 是布尔值。 |
 | [Cancel async operation](https://seafile-api.readme.io/reference/delete_api-v2-1-copy-move-task)<br>`DELETE /api/v2.1/copy-move-task/` | 未实现 | — | 任务不能取消：进度里 `cancelable: false`。 |
 
 ### Groups
@@ -648,7 +648,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 
 ## 这里有、官方参考没有的接口 {#undocumented}
 
-这些路由已经提供，但不在官方参考的操作里。多数是 seahub 有、参考没写的接口（v2.1 变体、旧版传输辅助接口、trash2、related-users）。Nanofile 自有接口（`/api/` 命名空间）单独成页；本表现在只列 Seafile 服务端同样注册的路径。`/seafhttp/`、`/dav/`、`/notification`，以及根路径传输接口（`/upload-aj/`、`/zip/` 等）各有一页，不在这里重复。
+这些路由已经提供，但不在官方参考的操作里。多数是 seahub 有、参考没写的接口（v2.1 变体、旧版传输辅助接口、trash2、related-users）。Nanofile 自有接口（`/api/` 命名空间）单独成页；本表现在只列 Seafile 服务端同样注册的路径。`/seafhttp/`、`/dav/`、`/notification` 各有一页，不在这里重复。下面还列出 Seafile 同样注册的三条根路径传输接口；传输接口面的其余部分见[传输 URL](/zh/reference/api/transfers)。
 
 | 接口 | 文档位置 |
 | --- | --- |
@@ -674,7 +674,9 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 | `POST /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/operations/post-api-v2-1-repos-repo-id-dir) |
 | `DELETE /api/v2.1/repos/{repo_id}/dir/` | [docs](/zh/reference/api/operations/delete-api-v2-1-repos-repo-id-dir) |
 | `POST /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/operations/post-api2-repos-repo-id-file) |
+| `PUT /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/operations/put-api2-repos-repo-id-file) |
 | `DELETE /api2/repos/{repo_id}/file/` | [docs](/zh/reference/api/operations/delete-api2-repos-repo-id-file) |
+| `GET /api2/repo-tokens/` | [docs](/zh/reference/api/operations/get-api2-repo-tokens) |
 | `GET /api2/repos/{repo_id}/thumbnail/` | [docs](/zh/reference/api/operations/get-api2-repos-repo-id-thumbnail) |
 | `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/` | [docs](/zh/reference/api/operations/get-api-v2-1-repos-repo-id-file-uploaded-bytes) |
 | `GET /repos/{repo_id}/files/{*path}` | [docs](/zh/reference/api/operations/get-repos-repo-id-files-path) |
@@ -712,13 +714,13 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 路由级的表格无法覆盖全部差异。以下差异适用于整个接口面；协议层细节见各接口页与 [Seafile 兼容性](/zh/dev/protocol#刻意保留的偏差)。
 
 - **破坏性变更。** 0.1.26：0.1.25 加的过渡垫片已删除。`/avatars/…` 返回 `404`；`GET /api/transfers/blks/{token}/{file_id}/{block_id}` 不再路由；`/settings/{devices,display-name,language,avatar}/` 别名已删除——改用 `/settings/credentials/` 与 `/settings/profile/`。
-- **破坏性变更。** 0.1.25：Nanofile 自有接口都位于 `/api/` 下；0.1.24 及更早版本混在 `/api2/`、`/api/v2.1/` 或根传输面上的旧拼写一律返回 404。重命名与移动改用 Seafile 文件/目录路由上的 `operation=`；版本下载在 `/api2/repos/{repo_id}/file/revision/`，恢复用文件端点的 `operation=revert`；下载 URL 改为签发 `/files/{token}/{filename}`；会话上传/更新表单、进度桩与旧版链接集合已删除（改用 `/api/v2.1/`）；块 URL 保持 Seafile 的两段形状 `/blks/{token}/{block_id}`，旧拼写在 `/api/transfers/blks/{token}/{file_id}/{block_id}`。头像的 `/avatars/…` 拼写永久重定向。Nanofile 的管理接口改为 `/api/v2.1/admin/users/`，路径段是账号邮箱。Seafile 兼容路由本身不变。
+- **破坏性变更。** 0.1.25：Nanofile 自有接口都位于 `/api/` 下；0.1.24 及更早版本混在 `/api2/`、`/api/v2.1/` 或根传输面上的旧拼写一律返回 404。重命名与移动改用 Seafile 文件/目录路由上的 `operation=`；版本下载在 `/api2/repos/{repo_id}/file/revision/`，恢复用文件端点的 `operation=revert`；下载 URL 改为签发 `/files/{token}/{filename}`；会话上传/更新表单、进度桩与旧版链接集合已删除（改用 `/api/v2.1/`）；块 URL 保持 Seafile 的两段形状 `/blks/{token}/{block_id}`，自包含拼写在 0.1.25 移到 `/api/transfers/blks/{token}/{file_id}/{block_id}`，自 0.1.26 起不再路由。头像的 `/avatars/user/{email}/resized/{size}/` 拼写曾永久重定向到 `/avatar/render_primary/{email}/{size}/`，自 0.1.26 起返回 `404`。Nanofile 的管理接口改为 `/api/v2.1/admin/users/`，路径段是账号邮箱。Seafile 兼容路由本身不变。
 - **凭据。** 除了账号令牌，Nanofile 还接受 API 密钥（按能力与资料库受限），`/seafhttp/` 上使用资料库同步令牌。Repo-Token 调用方请用绑定资料库的 API 密钥；不路由 `/via-repo-token/` 镜像。
 - **Authorization 头。** 所有 API 路由同时接受 `Bearer` 与旧式 `Token` 前缀，兼容 11 前后两个时代的客户端。
-- **错误。** 认证失败同时带 `detail` 与 `error_msg`；其他错误带 `error_msg`。登录失败用 DRF 的 `non_field_errors`。锁冲突在同步提交、加锁接口与版本恢复上是 `403` 纯文本 `File <path> is locked`；REST/WebDAV 删除他人锁定的文件返回 `423` 与 JSON `error_msg`。协议需要的地方使用 Seafile 的 440–446 与 520 状态码。
+- **错误。** 认证失败同时带 `detail` 与 `error_msg`；其他错误带 `error_msg`。登录失败用 DRF 的 `non_field_errors`。锁冲突在同步提交、加锁接口与版本恢复上是 `403` 纯文本 `File <path> is locked`；REST/WebDAV 删除他人锁定的文件返回 `423` 与 JSON `error_msg`。协议需要的地方使用 Seafile 的 440–446 与 520 状态码。超过接口上限的请求体返回 `413`（例如 32 MiB 的 `recv-fs` 包或 10 MiB 的 `pack-fs`/`check-fs`/`check-blocks` id 列表）；上游 fileserver 对其中一些返回 `500` 或 `400`。
 - **版本字符串。** `/api2/server-info/` 返回 `server.version`（默认 `8.0.0`），客户端据此裁剪功能；本页描述实际存在的路由，与该字符串无关。
 - **时间。** 多数是 Unix 秒。`search-file` 的 `mtime` 与 `file/detail/` 的 `last_modified` 用 RFC 3339，而 `file/detail/` 的 `mtime` 仍是 Unix 秒；`dir/detail/` 返回数字，而 seahub 返回字符串。
-- **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。
+- **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。递归形式（`?recursive=1`）及其 v2.1 对应接口最多返回 `server.max_propfind_entries` 项（默认 100,000；`0` 关闭上限），超过返回 `400`。`fileops/{delete,copy,move}` 与批量接口每个请求最多 1000 个名称，重复名称只执行一次。
 - **搜索。** `/api/v2.1/search-file/` 最多 200 条；`/api2/search/` 忽略 Pro 专属过滤参数。
 - **传输。** 上传/更新链接指向 `/upload-api/` 与 `/update-api/`（没有 `/seafhttp/` 前缀），客户端原样使用返回的 URL。下载 URL 是根路径的 fileserver 形状 `/files/{token}/{filename}`。`zip-task` 用 `POST`。
 - **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。自包含拼写 `/blks/{token}/{file_id}/{block_id}` 自 0.1.26 起返回 `404`。
@@ -726,7 +728,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **分享与上传页面。** 链接打开的页面是 `/f/{token}`、`/d/{token}`、`/d/{token}/files/{path}` 与 `/u/{token}`；seahub 用的是 `/u/d/{token}/` 与 `/d/{token}/files/?p=`。本服务签发的链接用前一组形状；从 Seafile 部署复制过来的链接不会自动转换。
 - **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性也不强制执行锁。
 - **通知。** `/notification` 使用 Seafile 通知协议与按订阅签发的 JWT；它不属于 Web API 参考。
-- **管理员共享。** 资料库可以是私有、共享给指定用户或公开给所有账号；群组共享、目录级权限、评论、Wiki、邀请、快照标签、OCR 与人脸识别均未实现，这些官方分组在上表中为 `未实现`。
+- **管理员共享。** 资料库可以是私有、共享给指定用户或公开给所有账号；群组共享、目录级权限、评论、Wiki、邀请、快照标签、Seafile 的按库 OCR metadata API 与人脸识别均未实现。这些官方分组在上表中为 `未实现`；Nanofile 自有的可选 OCR 功能（[图片与 PDF 文字识别](/zh/guide/use/ocr)）是另一套功能，不实现那套 metadata API。
 
 ## WebDAV {#webdav}
 

@@ -103,7 +103,9 @@ another account answers `423`.
 accepted). The destination must be inside the same library (`403` otherwise) and
 its parent must exist (`409`). `Overwrite: F` on an existing destination answers
 `412`; the default `T` replaces it. Moving a directory into its own subtree is a
-`403`. Same-library moves are one commit.
+`403`. A same-directory rename, or a cross-directory move that keeps the entry's
+name, is one commit; a move that also renames the entry takes two, and
+overwriting an existing destination deletes it first (one more commit).
 
 A same-library `COPY` is a reference copy: the new dirent points at the source's
 `fs_id`, so blocks are shared, not duplicated.

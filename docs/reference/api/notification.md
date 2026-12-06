@@ -43,6 +43,11 @@ It is HS256, lives three days, and its claims are `repo_id`, `username` and
 the server sends `jwt-expired` for that library so the client can fetch a new
 token and resubscribe.
 
+A `subscribe` frame names at most 256 libraries. A frame with more entries is
+ignored as a whole — the connection stays open and nothing is reported — so a
+client that batches too many libraries never hears back. Repeated ids inside one
+frame are subscribed once.
+
 ### Server → client
 
 | `type` | `content` |

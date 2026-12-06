@@ -12,21 +12,21 @@ Nanofile 接受四种凭据。[概述](/zh/reference/api/#authentication) 列出
 
 ## 账号令牌
 
-账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号的用户名与密码换取，之后以 `Authorization: Bearer <token>`（旧式 `Authorization: Token <token>` 也可以）发送到所有 API 接口。令牌一直有效，直到被吊销；它不会自己过期。
+账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号的用户名与密码换取，之后以 `Authorization: Bearer <token>`（旧式 `Authorization: Token <token>` 也可以）发送到所有 API 接口。令牌一直有效，直到被吊销，或到 `auth.api_token_ttl_days`（默认 180 天）为止；设为 `0` 才永不过期；过期后请求返回 `401`。
 
 登录接口接受 `multipart/form-data` 请求体与设备信息（`platform`、`device_id`、`device_name`、`client_version`），会话列表会显示这些字段。`GET /api2/auth/ping/` 对任何有效凭据返回 `"pong"`，是检查凭据最省事的方式。[`POST /api2/logout-device/`](/zh/reference/api/operations/post-api2-logout-device) 吊销本次请求使用的令牌；只有会话 Cookie 时无法指明要吊销哪个令牌。
 
 ### 两步验证
 
-OTP 不在请求体里，而是走请求头，与 seahub 一致：
+一次性密码（OTP）不在请求体里，而是走请求头，与 seahub 一致：
 
 | 请求头 | 含义 |
 | --- | --- |
-| `X-SEAFILE-OTP` | 6 位 TOTP 验证码。 |
-| `X-SEAFILE-S2FA` | 上一次成功登录返回的会话令牌，账号开启两步验证时使用。 |
+| `X-SEAFILE-OTP` | 6 位基于时间的一次性密码（TOTP）验证码。 |
+| `X-SEAFILE-S2FA` | 之前登录并要求记住本设备时签发的两步验证设备信任令牌；再次登录时用它代替 TOTP 验证码。 |
 | `X-SEAFILE-2FA-TRUST-DEVICE` | 设为 `1` 表示信任该设备 90 天。 |
 
-要求信任设备且验证码正确的登录，响应还会带 `X-Seafile-S2FA` 头。保存该值，下次从同一设备登录时作为 `X-SEAFILE-S2FA` 发送即可跳过验证码。
+要求信任设备且验证码正确的登录，响应还会带 `X-Seafile-S2FA` 头，携带的就是这个设备信任令牌。保存该值，下次从同一设备登录时作为 `X-SEAFILE-S2FA` 发送即可跳过验证码。
 
 被拒绝的登录返回 `400`，形状是 DRF 的序列化错误（`{"non_field_errors": ["…"]}`）。消息覆盖账号禁用、邮箱未验证、尝试过多、缺少 OTP（同时设置 `X-Seafile-OTP: required` 头）与 OTP 无效。连续失败会让客户端地址在 `auth.lockout_duration_secs` 内被锁定。
 
@@ -35,7 +35,7 @@ OTP 不在请求体里，而是走请求头，与 seahub 一致：
 官方客户端在令牌接口之上还有两条浏览器流程：
 
 - **在浏览器中打开** —— `POST /api2/client-login/` 签发一次性令牌；客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单。读者提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌 30 秒后过期，且要求账号凭据，不接受 API 密钥。
-- **单点登录** —— `POST /api2/client-sso-link/` 启动移动端与桌面端使用的流程。创建调用按协议匿名；返回的链接始终使用配置的 `server.site_url`（从不使用请求的 `Host`），并按客户端地址限流（`auth.sso_link_max_per_hour`）。`GET /api2/client-sso-link/{token}/` 轮询它：先是 `waiting`，然后 `success` 带账号名与 `apiToken`，或 `error`。浏览器完成流程后的 300 秒窗口内，每次轮询都返回同一个 `apiToken`；客户端把它存为账号令牌。
+- **单点登录** —— `POST /api2/client-sso-link/` 启动移动端与桌面端使用的流程。创建调用按协议匿名；返回的链接始终使用配置的 `server.site_url`（从不使用请求的 `Host`），并按客户端地址限流（`auth.sso_link_max_per_hour`）。`GET /api2/client-sso-link/{token}/` 轮询它：先是 `waiting`，然后 `success` 带账号名与 `apiToken`，或 `error`。链接只能在浏览器首次打开后的 300 秒内完成；已完成流程也只在同一窗口内持续返回同一个 `apiToken`，之后轮询返回 `{"status":"error"}`。客户端把它存为账号令牌。
 
 被远程擦除的客户端向 [`POST /api2/device-wiped/`](/zh/reference/api/operations/post-api2-device-wiped) 上报自己，该调用吊销这台设备的会话以及该账号所有未使用的传输能力 URL。调用按协议公开——用被吊销的令牌自身认证，放在 `Authorization` 头或表单字段里——并拒绝没有设备信息的令牌（`400`、`token has no device`）或仍处于两步验证等待状态的令牌。
 
@@ -94,7 +94,7 @@ API 密钥是 Nanofile 自己的凭据，供脚本与第三方工具使用：一
 
 ### 凭据清单与设备
 
-还有两组读取接口。`GET /api/credentials/` 列出账号持有的全部长期凭据——会话、浏览器登录、密钥与同步令牌——并带吊销所需的元信息；`DELETE /api/credentials/{kind}/{id}/` 吊销其中一条。`GET /api2/devices/` 是 Seafile 兼容的设备列表，`DELETE /api2/devices/` 解绑设备（按 id 或按令牌），同时吊销它背后的凭据。
+还有两组读取接口。`GET /api/credentials/` 列出账号的客户端会话、浏览器会话、同步令牌与两步验证设备信任——外加只读的 `api_key_count`，因为 API 密钥本身在 `/api/keys/` 下管理——并带吊销所需的元信息；`DELETE /api/credentials/{kind}/{id}/` 吊销其中一条。`GET /api2/devices/` 是 Seafile 兼容的设备列表，`DELETE /api2/devices/` 解绑设备，用 `platform` + `device_id` 或清单行的 `kind` + `id` 寻址，同时吊销它背后的凭据。
 
 ## 同步令牌
 

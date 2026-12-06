@@ -34,7 +34,7 @@ than REST resources; they have their own pages under **Protocols**.
 
 A few operations cannot be used from this page:
 
-- binary downloads: file content, file revisions, blocks and avatars;
+- binary downloads: file content, file revisions and thumbnails;
 - multipart uploads: `POST /api2/repos/{repo_id}/file/` and the avatar upload;
 - the session-only key management routes under `/api/keys/`: a browser session
   would also need a CSRF token, and API keys are deliberately unable to manage
