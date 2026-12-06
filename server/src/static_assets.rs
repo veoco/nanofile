@@ -389,6 +389,16 @@ pub async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -> Respo
         None => return (StatusCode::NOT_FOUND, "404 Not Found").into_response(),
     };
 
+    // Only a content-hashed URL may be cached forever: the URL changes with the
+    // content. A stable URL (the favicon, a hand-written asset) must revalidate
+    // through its ETag, or a new build's file would never reach a browser that
+    // already cached the old one.
+    let cache_control = if is_fingerprinted(path) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+
     if headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -396,14 +406,14 @@ pub async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -> Respo
     {
         return (
             StatusCode::NOT_MODIFIED,
-            [(header::CACHE_CONTROL, "public, max-age=31536000, immutable")],
+            [(header::CACHE_CONTROL, cache_control)],
         )
             .into_response();
     }
 
     let mut resp = Response::builder()
         .header(header::CONTENT_TYPE, mime_for(original_path))
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(header::CACHE_CONTROL, cache_control)
         .header(header::ETAG, etag);
 
     if !last_modified.is_empty() {
@@ -414,9 +424,29 @@ pub async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -> Respo
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "500").into_response())
 }
 
+/// Whether the request path names a content-hashed asset (`app.abc123ef.css`).
+fn is_fingerprinted(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let Some((stem, _ext)) = file.rsplit_once('.') else {
+        return false;
+    };
+    stem.rsplit_once('.')
+        .is_some_and(|(_, hash)| hash.len() >= 8 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fingerprinted URL may be cached forever; a stable one must revalidate.
+    #[test]
+    fn only_content_hashed_assets_are_immutable() {
+        assert!(is_fingerprinted("css/app.0123abcd.css"));
+        assert!(is_fingerprinted("js/file-browser.deadbeef.js"));
+        assert!(!is_fingerprinted("img/favicon.svg"));
+        assert!(!is_fingerprinted("css/input.css"));
+        assert!(!is_fingerprinted("css/app.css"));
+    }
 
     /// First value of an XML attribute `name="…"` in `src`.
     fn attr<'a>(src: &'a str, name: &str) -> &'a str {
