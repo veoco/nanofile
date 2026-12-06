@@ -468,7 +468,18 @@ pub async fn file_index_text(
 
     let indexer = state.text_indexer()?;
 
-    let content = indexer.get_indexed_content(repo_id, &path).await?;
+    // Only report text for a file the library currently holds. The index is
+    // derived data and its delete path is best-effort, so a deleted or renamed
+    // file can still have a document; answering from it would hand out extracted
+    // content the tree no longer serves.
+    let content = match state
+        .fs_protocol_service()
+        .resolve_blocks(repo_id, &path)
+        .await
+    {
+        Ok(_) => indexer.get_indexed_content(repo_id, &path).await?,
+        Err(_) => None,
+    };
 
     Ok(Json(serde_json::json!({"content": content})))
 }

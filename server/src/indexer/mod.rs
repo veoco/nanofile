@@ -1300,6 +1300,104 @@ impl TextIndexer {
         Ok(())
     }
 
+    /// Every path this repository's index still holds a document for, except
+    /// documents whose text was injected by hand (`u32::MAX` extractor version):
+    /// those are not derived from a file, so a missing path is no evidence that
+    /// the document is stale.
+    ///
+    /// The backfill compares this against the paths the HEAD tree holds and drops
+    /// the difference. That is the only recovery for a delete/rename whose
+    /// best-effort index cleanup failed; without it the old document outlives the
+    /// file forever (a reindex only ever adds).
+    pub fn list_reconcilable_paths(&self, repo_id: &str) -> Result<Vec<String>, AppError> {
+        /// Documents read per batch; keeps one pass's memory flat.
+        const PAGE: usize = 4096;
+        /// Memory guard for enormous libraries: keep the walk bounded and let the
+        /// next pass continue the same order.
+        const MAX_PATHS: usize = 500_000;
+
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("list_reconcilable_paths: reload failed: {e}");
+        }
+        let searcher = self.reader.searcher();
+        let SchemaFields {
+            repo_id: repo_id_field,
+            fullpath: fullpath_field,
+            extractor_version: version_field,
+            ..
+        } = self.fields;
+
+        use tantivy::collector::{Count, TopDocs};
+        use tantivy::query::{Query, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        let query: Box<dyn Query> = Box::new(TermQuery::new(
+            tantivy::Term::from_field_text(repo_id_field, repo_id),
+            IndexRecordOption::Basic,
+        ));
+        let total = searcher
+            .search(&query, &Count)
+            .map_err(|e| AppError::internal(format!("count indexed paths: {e}")))?;
+        let take = total.min(MAX_PATHS);
+        if total > MAX_PATHS {
+            tracing::warn!(
+                repo_id,
+                total,
+                "index reconciliation reads at most {MAX_PATHS} paths per pass"
+            );
+        }
+
+        let mut out = Vec::with_capacity(take);
+        let mut offset = 0;
+        while offset < take {
+            let limit = PAGE.min(take - offset);
+            let top_docs = searcher
+                .search(
+                    &query,
+                    &TopDocs::with_limit(limit)
+                        .and_offset(offset)
+                        .order_by_score(),
+                )
+                .map_err(|e| AppError::internal(format!("list indexed paths: {e}")))?;
+            if top_docs.is_empty() {
+                break;
+            }
+            for (_score, doc_address) in top_docs {
+                let doc = searcher
+                    .doc::<TantivyDocument>(doc_address)
+                    .map_err(|e| AppError::internal(format!("retrieve indexed doc: {e}")))?;
+                let version = doc
+                    .get_first(version_field)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if version.parse::<u32>().ok() == Some(DocMeta::MANUAL_VERSION) {
+                    continue;
+                }
+                let path = doc
+                    .get_first(fullpath_field)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !path.is_empty() {
+                    out.push(path.to_string());
+                }
+            }
+            offset += limit;
+        }
+        Ok(out)
+    }
+
+    /// Run [`Self::list_reconcilable_paths`] on a blocking thread.
+    pub async fn list_reconcilable_paths_async(
+        &self,
+        repo_id: &str,
+    ) -> Result<Vec<String>, AppError> {
+        let idx = self.clone();
+        let repo_id = repo_id.to_string();
+        tokio::task::spawn_blocking(move || idx.list_reconcilable_paths(&repo_id))
+            .await
+            .map_err(|e| AppError::internal(format!("indexer path list task failed: {e}")))?
+    }
+
     /// Retrieve the stored indexed text content for a `(repo_id, fullpath)` pair, or
     /// `None` when the file is not indexed (e.g. binary, or not yet processed).
     pub async fn get_indexed_content(
@@ -2536,5 +2634,34 @@ mod document_state_tests {
             .await
             .unwrap();
         assert_eq!(missing, vec!["/absent.txt".to_string()]);
+    }
+
+    /// The backfill's reverse reconciliation lists the derived documents of one
+    /// repository, so it can drop what the HEAD tree no longer holds; manually
+    /// injected text is deliberately not listed.
+    #[tokio::test]
+    async fn list_reconcilable_paths_lists_derived_documents_only() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file("repo-1", "/a.txt", "a.txt", "alpha")?;
+        indexer.index_file("repo-1", "/b.txt", "b.txt", "beta")?;
+        indexer.index_file("repo-2", "/other.txt", "other.txt", "other")?;
+        let manual = DocMeta {
+            fs_id: "manual".to_string(),
+            extractor_version: DocMeta::MANUAL_VERSION,
+            status: DocStatus::Indexed,
+            attempted_at: 0,
+        };
+        indexer.mark_file("repo-1", "/manual.txt", "manual.txt", &manual)?;
+        indexer.commit()?;
+
+        let mut paths = indexer.list_reconcilable_paths("repo-1")?;
+        paths.sort();
+        assert_eq!(paths, vec!["/a.txt".to_string(), "/b.txt".to_string()]);
+
+        let mut other = indexer.list_reconcilable_paths("repo-2")?;
+        other.sort();
+        assert_eq!(other, vec!["/other.txt".to_string()]);
+        Ok(())
     }
 }

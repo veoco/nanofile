@@ -330,6 +330,46 @@ impl IndexService {
                 continue;
             };
             report.files_checked += entries.len() as u64;
+
+            // Reverse reconciliation: a delete/rename whose best-effort cleanup
+            // failed leaves a document that reindex and backfill otherwise only
+            // add around. Compare the index's paths with the HEAD tree and drop
+            // whatever the tree no longer holds.
+            let stale = {
+                let head_paths: std::collections::HashSet<&str> =
+                    entries.iter().map(|entry| entry.path.as_str()).collect();
+                match self.indexer.list_reconcilable_paths_async(&repo.id).await {
+                    Ok(indexed) => Some(
+                        indexed
+                            .into_iter()
+                            .filter(|path| !head_paths.contains(path.as_str()))
+                            .collect::<Vec<String>>(),
+                    ),
+                    Err(e) => {
+                        tracing::warn!(
+                            repo_id = %repo.id,
+                            "could not list indexed paths for reconciliation: {e}"
+                        );
+                        None
+                    }
+                }
+            };
+            if let Some(stale) = stale
+                && !stale.is_empty()
+            {
+                match self.indexer.delete_files(&repo.id, &stale).await {
+                    Ok(()) => tracing::info!(
+                        repo_id = %repo.id,
+                        paths = stale.len(),
+                        "removed stale full-text index documents"
+                    ),
+                    Err(e) => tracing::warn!(
+                        repo_id = %repo.id,
+                        "could not remove stale index documents: {e}"
+                    ),
+                }
+            }
+
             let targets: Vec<IndexTarget> = entries
                 .into_iter()
                 .map(|entry| IndexTarget::new(entry.path, Some(entry.fs_id)))
@@ -355,26 +395,28 @@ impl IndexService {
         let path = &target.path;
         let filename = path.rsplit_once('/').map(|(_, name)| name).unwrap_or(path);
 
-        // A caller that knows the fs_id (an upload, a sync diff, the tree walk) skips
-        // the lookup; the manual endpoint does not have one.
-        let fs_id = match target.fs_id.as_deref().filter(|id| !id.is_empty()) {
-            Some(id) => id.to_string(),
-            None => {
-                match crate::fs::core::resolve_file_entry_with_head(
-                    &self.repos,
-                    repo_id,
-                    head_root,
-                    path,
-                )
-                .await
-                {
-                    Ok(Some((id, false, _size, _mtime))) => id,
-                    Ok(_) => return Ok(OneOutcome::Gone),
-                    Err(e) => {
-                        tracing::debug!("indexing {path}: cannot resolve: {e}");
-                        return Ok(OneOutcome::Gone);
-                    }
+        // A target that carries an fs_id was produced before this batch ran, and
+        // the tree may have moved since: a queued `IndexFiles` batch can outlive
+        // the delete or rename of its path by seconds. Resolve against the current
+        // HEAD and index what is there now; a path that no longer exists is a
+        // stale document to drop, never one to write for the old content.
+        let fs_id = match crate::fs::core::resolve_file_entry_with_head(
+            &self.repos,
+            repo_id,
+            head_root,
+            path,
+        )
+        .await
+        {
+            Ok(Some((current, false, _size, _mtime))) => current,
+            // A path that is now a directory, or has disappeared: remove any
+            // document left behind. Without this a best-effort delete that raced
+            // this batch would keep the old content searchable until a reindex.
+            Ok(_) | Err(_) => {
+                if let Err(e) = self.indexer.delete_file_async(repo_id, path).await {
+                    tracing::warn!("indexing {path}: cannot drop a stale document: {e}");
                 }
+                return Ok(OneOutcome::Gone);
             }
         };
 

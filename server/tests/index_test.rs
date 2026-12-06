@@ -2041,3 +2041,46 @@ async fn test_corrupt_pdf_is_terminal_no_text_with_ocr() {
         "a terminal no-text PDF must not be re-read: {report:?}"
     );
 }
+
+/// The index-text endpoint answers only for a file the tree still holds: a
+/// document is derived data, and the delete path's cleanup is best-effort, so a
+/// deleted or renamed path can leave one behind.
+#[tokio::test]
+async fn test_index_text_does_not_answer_for_a_missing_file() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+
+    // Inject text for a path with no file behind it: the document exists, but
+    // nothing in the tree may serve its content.
+    let resp = f
+        .client
+        .post_json(
+            "/api/index-file-text/",
+            Some(token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/ghost.txt",
+                "text": "ghost content that must not be served"
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "injecting manual text failed");
+
+    let served = wait_for(INDEX_WAIT, || async {
+        let resp = f
+            .client
+            .get(
+                &format!("/api/repos/{}/file/index-text/?p=/ghost.txt", f.repo_id),
+                Some(token),
+            )
+            .await;
+        assert_eq!(resp.status(), 200);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        body["content"].is_null()
+    })
+    .await;
+    assert!(
+        served,
+        "a document whose path is not in HEAD must not be served"
+    );
+}
