@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Nanofile
   text: A wire-compatible Seafile server
-  tagline: Self-hosted file sync and sharing in a single Rust binary.
+  tagline: Self-hosted file sync and sharing in a single Rust binary. It speaks the same protocol and APIs as Seafile, so the official clients connect unchanged.
   actions:
     - theme: brand
       text: Get started

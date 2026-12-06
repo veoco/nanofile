@@ -36,6 +36,8 @@ Seafile data directory.
 
 ## Seafile compatibility
 
+Wire compatibility means Nanofile speaks the same protocol and the same HTTP APIs
+as Seafile, so the official clients and third-party tools connect without changes.
 Compatibility is a route-level and protocol-level promise, not a byte-for-byte
 promise for every feature. The authoritative list is the
 [Seafile API compatibility](/reference/api/compatibility) page; the protocol rules
@@ -44,8 +46,8 @@ are in [Seafile compatibility](/dev/protocol).
 ### What works
 
 - The official Seafile desktop and mobile clients sign in and sync.
-- The sync protocol, the legacy `/api2/` surface and the `/api/v2.1/` surface used by
-  the clients.
+- The sync protocol and the legacy `/api2/` and `/api/v2.1/` HTTP APIs that the
+  clients call.
 - WebDAV, share links, upload links, API keys, quotas and two-factor authentication.
 - The web interface and the admin console.
 
@@ -97,7 +99,7 @@ are in [Seafile compatibility](/dev/protocol).
 - A Linux, macOS or Windows release archive, or the published Docker image. See
   [Choose a deployment](/guide/start/choose-deployment).
 - A data directory the server user can read and write. Its default is `data/` next
-  to the binary.
+  to the binary; the first-run setup picks `~/.nanofile/data`.
 - A master secret. A release build refuses to start without one.
 - For HTTPS, a reverse proxy in front of the server; see
   [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy).

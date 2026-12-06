@@ -8,14 +8,15 @@ restoring them, and creating share or upload links. For the surrounding interfac
 see [Web interface](/guide/use/web-interface).
 
 **Who this is for:** anybody signed in to the web interface. **Before you start:**
-you need read/write permission on the library for uploads, moves, deletes and link
-creation; a read-only library still allows downloads.
+uploads, moves, deletes and upload-link creation need read/write permission on the
+library; creating a download share link needs read permission only; a read-only
+library still allows downloads.
 
 ## Upload and download
 
 ### Upload
 
-- Use **upload file**, **upload folder** or **new folder** in the toolbar.
+- Use **Upload**, **Upload Folder** or **New Folder** in the toolbar.
 - Or drag files or a folder from your desktop and drop them onto the file list; they
   go into the directory you are viewing.
 - A progress panel opens in the bottom-right corner. You can minimise it while the
@@ -45,10 +46,10 @@ of a fake preview, but their text is still indexed for search.
 ## Organize files
 
 - The row's **⋯** menu has **rename** and **delete**.
-- Select several entries to bulk **download**, **move**, **copy**, **re-index** or
+- Select several entries to bulk **download**, **move**, **copy**, **reindex** or
   **delete**.
 - The details drawer shows type, size, modified time, stars, tags, EXIF and the
-  extracted full-text index. It also carries the **re-index** button for one file.
+  extracted full-text index. It also carries the **Reindex** button for one file.
 - Deleting a file moves it to the trash; it does not free the block immediately. See
   [Maintenance](/guide/operate/maintenance) for garbage collection.
 
@@ -56,10 +57,10 @@ of a fake preview, but their text is still indexed for search.
 
 - **History** on a file opens its version history; earlier versions are reachable
   from there.
-- **Trash → Files** holds deleted files. They are searchable and restorable, and the
-  tab has **empty trash**.
-- **Trash → Libraries** holds whole deleted libraries. They can be restored or
-  deleted for good.
+- **Trash → Deleted Files** holds deleted files. They are searchable and restorable,
+  and the tab has **Empty Trash**.
+- **Trash → Deleted Libraries** holds whole deleted libraries. They can be restored
+  or deleted for good.
 
 Emptying the trash is final. Restore first, or download a copy before you empty it.
 
@@ -69,16 +70,18 @@ A **shared library** is different from a share link: it is visible to signed-in
 accounts (and can be synced by the official clients), not to anonymous visitors.
 Libraries an administrator shared with you appear on `/libraries/` with a status
 badge and their description; the list can also be filtered by sharing state.
-Read-only ones open and sync without an upload control. Administrators manage the
-audience from the library row's **Sharing** dialog — only them, selected users, or
-every account (read-only). See
+Read-only libraries still open, download and sync; the toolbar buttons still
+appear, but write actions such as uploads and new folders are rejected by the
+server. A library owner who is also an administrator sets the audience from the
+library row's **Sharing** dialog: **Only me**, **Selected users** or **All users
+(read-only)**. See
 [Users and sharing](/guide/admin/users-and-sharing#sharing-policy).
 
 ## Share links
 
 A share link lets somebody without an account download a file or a folder.
 
-1. Select the file or folder and choose **share link** in the row menu or the
+1. Select the file or folder and choose **Get Share Link** in the row menu or the
    details drawer.
 2. Set a password and an expiry time (or none).
 3. Copy the link and send it.
@@ -101,17 +104,18 @@ does not need a Nanofile account.
 
 ## Manage existing links
 
-**Shares** in the left rail lists the links you created, in two tabs: **share links**
-and **upload links**. For each link you can:
+**Shares** in the left rail lists the links you created, in two tabs: **Share
+Links** and **Upload Links**. For each link you can:
 
 - keep, replace or remove the password;
 - change or clear the expiry (1, 7 or 30 days, or no expiry);
 - edit the description;
 - delete the link.
 
-An administrator can see every user's links under **System Settings → Share
-Management** and delete the dead ones. The switches that turn download sharing or
-upload sharing off are on **System Settings → Security → Sharing**; see
+An administrator can see every user's links under **Share Management** (in the
+user menu, next to System Settings) and delete the dead ones. The switches that
+turn download sharing or upload sharing off are on **System Settings → Security →
+Sharing**; see
 [Users and sharing](/guide/admin/users-and-sharing#sharing-policy).
 
 ## Verify
@@ -120,7 +124,7 @@ upload sharing off are on **System Settings → Security → Sharing**; see
   download.
 - Open an upload link in a private window and upload a small file; confirm it appears
   in the target directory.
-- Delete a test file, restore it from **Trash → Files**, and download it again.
+- Delete a test file, restore it from **Trash → Deleted Files**, and download it again.
 
 ## Related
 

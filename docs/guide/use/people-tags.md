@@ -27,7 +27,7 @@ per-file scan state. Nanofile does **not** create face crops, embeddings,
 landmarks or identity templates, and it cannot answer "show me photos of this
 person". There is no people page and no cross-photo recognition. The model is
 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet),
-MIT-licensed; see `server/models/MODEL_CARD.md` in the repository.
+MIT-licensed; see `server/models/MODEL_CARD.md` in the source repository.
 
 ## Turning it on
 

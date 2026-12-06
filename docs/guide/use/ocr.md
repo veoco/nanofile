@@ -24,8 +24,10 @@ max_side = 960
 
 The same keys are on **System Settings → Maintenance → Text in images and PDFs
 (OCR)**, or in `NANOFILE_OCR_ENABLED`, `NANOFILE_OCR_MIN_SCORE` and
-`NANOFILE_OCR_MAX_SIDE`. They apply without a restart. The config file also
-accepts `[ocr]` as its startup value, but the settings page is the reference.
+`NANOFILE_OCR_MAX_SIDE`. Values saved on the settings page apply immediately,
+without a restart. Environment variables are read at startup and always win; a
+`[ocr]` value in the config file is only a startup bootstrap. The settings page is
+the reference.
 
 - `min_score` (0–1) is the recognition confidence a text line must reach to be
   indexed. Raise it to drop noisy lines; lower it to keep faint print.
@@ -33,17 +35,17 @@ accepts `[ocr]` as its startup value, but the settings page is the reference.
   nearest multiple of 32 (320–1600). Larger values read smaller print and cost
   more CPU.
 
-Before detection, a small four-class model turns a page that was scanned or
-photographed a quarter turn off upright (90°, 180° or 270°). After detection, a
-two-class model flips any individual line that is still upside down — for
-example a rotated margin note or stamp. Both are part of OCR and have no
-separate switch.
+Before detection, a small four-class model classifies the page orientation and
+turns a scanned or photographed page upright; the page may be off by 0°, 90°, 180°
+or 270°. After detection, a two-class model flips any individual line that is
+still upside down — for example a rotated margin note or stamp. Both are part of
+OCR and have no separate switch.
 
 New uploads and syncs are read in the background. Existing images, and scanned
 PDFs the index skipped earlier, are picked up by the low-load backfill pass.
 Enabling OCR later does not need a full index rebuild. A mixed PDF that was
 already indexed through its text layer is not re-read automatically; re-index
-that repository to add its scan pages. The backfill examines each file once, so
+that library to add its scan pages. The backfill examines each file once, so
 one with no text is not re-read on every pass.
 
 ## How a PDF is handled
@@ -64,9 +66,9 @@ model state is stored per file.
 
 The index directory is **not encrypted**, and the text can contain names,
 addresses or document numbers. It is searchable by anyone who can already read
-the repository; repository permissions are unchanged. Disabling `[ocr]` stops
+the library; library permissions are unchanged. Disabling `[ocr]` stops
 new OCR but leaves the text already in the index until it is rebuilt (re-index
-the repository, or use `POST /api/reindex/`).
+the library, or use `POST /api/reindex/`).
 
 ## Formats and limits
 
@@ -76,6 +78,9 @@ the repository, or use `POST /api/reindex/`).
 - One image may be at most 32 MiB, and at most 300 text lines are recognised
   per image or PDF page. The text is capped at the same 8 MiB as document
   extraction.
+- An image may decode to at most 40 megapixels; a larger one is treated as
+  having no text, not as a retryable failure. A rendered PDF page may be at most
+  64 megapixels.
 - A PDF is read whole, at most 32 MiB. Its text layer is limited by the existing
   2000-page extraction cap. There is no separate OCR page cap: the worker
   renders candidate pages until the 150-second soft deadline (below the
@@ -127,8 +132,11 @@ the Seafile OCR feature or create the Seafile metadata records.
   fewer than 32 non-whitespace characters; a text layer, even a poor one, is
   trusted. A scan page with no text layer should be read; check that the file is
   under 32 MiB and that the sandbox is on.
+- **A very large image is not searchable.** An image that decodes to more than
+  40 megapixels is treated as having no text and is not retried; resize it and
+  upload a smaller copy.
 - **A mixed PDF still lacks its scan pages.** It was indexed before OCR was
-  enabled; re-index the repository. Enabling OCR later only re-examines files
+  enabled; re-index the library. Enabling OCR later only re-examines files
   the index had skipped.
 - **HEIC/AVIF images are not read.** Configure `storage.ffmpeg_path`; the
   backfill retries those files once the helper is available.
@@ -137,4 +145,4 @@ the Seafile OCR feature or create the Seafile metadata records.
   from document parsing and thumbnails, so it does not hold their permits while
   it runs.
 - **A file still shows old text after disabling OCR.** The text is in the index
-  until the repository is re-indexed.
+  until the library is re-indexed.

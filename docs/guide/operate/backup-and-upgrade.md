@@ -9,13 +9,32 @@ description: Back up the database and blocks, restore them, and upgrade safely.
 
 | Item | Required | Notes |
 |---|---|---|
-| The configuration file (or wherever your env vars come from) | **Yes** | It holds the master secret `server.secret_key`. Lose it and sync clients stop working, and TOTP seeds, queued mail and saved setting secrets cannot be decrypted; a changed secret also signs every session out at the next start. With at-rest encryption the block key is `storage.encryption_key`: it is never written to the file and comes only from `NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE` (back that source up separately), or, when unset, is derived from `server.secret_key`. |
+| The configuration file (or wherever your env vars come from) | **Yes** | It holds the master secret `server.secret_key`; losing or changing it makes encrypted data unrecoverable. See the warning below. |
 | `nanofile.db` | **Yes** | Accounts, the library structure, share links, saved settings. |
 | `blocks/` | **Yes** | The only copy of the file blocks; without it there is no file content at all. |
 | `index/` | Optional | The full-text index; it can be rebuilt from `blocks/`. |
 | `thumbnails/` | Optional | Thumbnail cache; it rebuilds from `blocks/`. |
 | `avatars/` | **Recommended** | Uploaded avatar originals — the only copy, held nowhere else (not in `blocks/` or the database). Derived sizes rebuild from them while they exist, but once this directory is lost the originals cannot be recovered; each user has to upload again. |
 | `temp/` | No | In-flight upload scratch space. |
+
+::: danger
+**Losing or changing the master secret leaves the data it encrypted unreadable.**
+
+- Back up the configuration file, or whatever supplies `server.secret_key`, and
+  keep a copy outside the server.
+- Lose it and sync clients stop working, and TOTP seeds, queued mail, saved
+  setting secrets and encrypted blocks cannot be decrypted.
+- Change it and every session is signed out at the next start (the server records
+  a fingerprint of the key), sync clients break, and the same secrets become
+  unreadable.
+- With at-rest encryption, the block key is `storage.encryption_key` when you set
+  one — in `config.toml`, or through `NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE`,
+  which overrides the file. When no key is set it is derived from
+  `server.secret_key`. The server never writes this key into `config.toml`, so if
+  it only comes from the environment, back that source up separately.
+
+See [the master secret](/guide/admin/security#the-master-secret).
+:::
 
 Where the configuration and the data directory live is in
 [Data directory](/guide/configure/data-directory).
@@ -32,10 +51,12 @@ sudo systemctl start nanofile
 With the service stopped, a straight copy gives you a database and a block store
 from the same instant; WAL and ordering stop mattering.
 
-If at-rest encryption is on and you supplied the key through
-`NANOFILE_STORAGE_ENCRYPTION_KEY` or `NANOFILE_STORAGE_ENCRYPTION_KEY_FILE`, back
-up that source as well: the key is never written into `config.toml`, so a copy of
-the configuration alone leaves the blocks unreadable.
+If at-rest encryption is on, back up wherever the block key comes from. A key set
+as `storage.encryption_key` inside `config.toml` travels with the configuration
+file. A key supplied through `NANOFILE_STORAGE_ENCRYPTION_KEY` or
+`NANOFILE_STORAGE_ENCRYPTION_KEY_FILE` overrides the file and is never written
+back into it, so back that source up as well — a copy of the configuration alone
+leaves the blocks unreadable.
 
 ## Online backup
 
@@ -66,8 +87,11 @@ Backing up while the server runs, two things matter:
    (the server records a fingerprint of the key), breaks sync clients and makes
    TOTP seeds, queued mail, saved setting secrets and — when the block key was
    derived from it — encrypted blocks unusable.
-3. **Put the database back** (the file you backed up; the server handles its
-   journal on startup).
+3. **Put the database back into a data directory with no journal.** Restore the
+   whole backup into a fresh, empty data directory. If you overwrite the old
+   `nanofile.db` in place, stop the service first and delete `nanofile.db-wal` and
+   `nanofile.db-shm`: otherwise SQLite replays the previous instance's WAL into the
+   restored database.
 4. **Put `blocks/` back.**
 5. **Check permissions**: the user running the service has to read and write
    these files; in a container that is uid/gid `1000:1000`
@@ -82,10 +106,11 @@ store, emptying the index directory and letting it rebuild is the easy way out.
 
 **With at-rest encryption:** `blocks/` depends on the block key and on
 `storage.block_encryption_mode`; the two have to be backed up and restored
-together. The key is never written into `config.toml`: it comes from
-`NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE`, and when neither is set it is derived
-from `server.secret_key`, so restoring the master secret restores it. See
-[Security](/guide/admin/security).
+together. The key is `storage.encryption_key` from `config.toml` or
+`NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE` (the environment wins); the server never
+writes it back into `config.toml`. When no key is set it is derived from
+`server.secret_key`, so restoring the master secret restores it. See
+[Security](/guide/admin/security#at-rest-block-encryption).
 
 `blocks/` also carries the bookkeeping dotfile the encryption migration writes into
 it: `.encryption_converted`. Copy it with the directory; a restore that loses the
@@ -141,7 +166,7 @@ Worth knowing:
 |---|---|
 | `ghcr.io/veoco/nanofile:latest` | the newest release on the default branch |
 | `ghcr.io/veoco/nanofile:vX.Y.Z`, `vX.Y` | a pinned version — recommended for production |
-| `ghcr.io/veoco/nanofile:edge` | nightly, built daily at 10:00 UTC from the latest commit, with changes that are not released yet |
+| `ghcr.io/veoco/nanofile:edge` | nightly: every day at 10:00 UTC the workflow checks the latest commit and builds only when it is from that day; with no new commit the previous image stays. Contains changes that are not released yet. |
 
 Prebuilt archives exist for releases only (`vX.Y.Z`); there is no `edge`
 equivalent.

@@ -30,13 +30,19 @@ Set `server.site_url` to the HTTPS address:
 site_url = "https://files.example.com"
 ```
 
-`site_url` controls the `Secure` cookie attribute, HSTS, and the address used to
-build share links. A wrong value signs clients in and then breaks sync, because the
-client reuses that address to fetch blocks and upload.
+`site_url` controls the `Secure` cookie attribute, HSTS (HTTP Strict Transport
+Security), and the address used to build share links. Because the value is HTTPS,
+every response carries `strict-transport-security: max-age=31536000`; turn on
+`server.hsts_include_subdomains` if subdomains must be forced to HTTPS too (it is
+off by default). A wrong `site_url` signs clients in and then breaks sync, because
+the client reuses that address to fetch blocks and upload.
 
-On a first run, do not expose the one-time setup page; set `site_url` and the proxy
-first, or reach the setup page through an SSH tunnel. See
-[Installing and first run](/guide/start/getting-started).
+::: danger
+Do not expose the one-time setup page to the internet. Set `site_url` and the
+proxy first, or reach the setup page through an SSH tunnel.
+:::
+
+See [Installing and first run](/guide/start/getting-started).
 
 ## nginx
 
@@ -106,16 +112,19 @@ files.example.com {
 ```
 
 Caddy forwards `X-Forwarded-For` and `X-Forwarded-Proto`; set `server.site_url` and
-`server.trusted_proxies = ["loopback"]` as above.
+`server.trusted_proxies = ["loopback"]` as in the [nginx section](#nginx).
 
-The `keepalive` line is not optional. Caddy reuses its upstream connections, and the
-server retires one when `server.header_read_timeout_secs` (120 s by default) passes
-while it waits for the next request head. A request written into a connection the
-server has just closed reaches the client as a 502 — the sporadic kind that appears
-only on the first request after an idle period, because everything else looks
-healthy. Ten seconds is under any polling interval; raise it for throughput, but keep
-it below the server's deadline. The nginx recipe above sends `Connection: close`
-upstream, so it never reuses an idle connection and needs no equivalent.
+::: warning
+The `keepalive` line is not optional. Caddy reuses its upstream connections, and
+the server retires one when `server.header_read_timeout_secs` (120 s by default)
+passes while it waits for the next request head. A request written into a
+connection the server has just closed reaches the client as a 502 — the sporadic
+kind that appears only on the first request after an idle period, because
+everything else looks healthy. Ten seconds is under any polling interval; raise it
+for throughput, but keep it below the server's deadline. The nginx recipe above
+sends `Connection: close` upstream, so it never reuses an idle connection and
+needs no equivalent.
+:::
 
 ## Cloudflare Tunnel
 
@@ -159,22 +168,29 @@ that can reach the server from those addresses.
 ## Verify
 
 - `curl -I https://files.example.com/` returns the expected redirect or page, and
-  the response carries `strict-transport-security` when HSTS is on.
+  the response carries `strict-transport-security: max-age=31536000` (with
+  `includeSubDomains` when `server.hsts_include_subdomains` is on).
 - Sign in over HTTPS; the session cookie has the `Secure` flag.
 - Create a share link; it starts with `https://files.example.com`.
 - Open the web interface and wait for the in-app notification connection; it should
   not reconnect in a loop.
 - Upload a file larger than 1 MiB; the proxy must not answer 413.
-- Check the server log for the client address; with `trusted_proxies` correct it is the
-  visitor, not the proxy.
+- Check the effective client address through the notification connection limit:
+  set `notification.max_connections_per_ip` to `1`, open the web interface in a
+  second tab or browser, and the log shows
+  `Rejecting WebSocket connection from <ip>: connection limit reached`. With
+  `trusted_proxies` correct, `<ip>` is the visitor's address, not the proxy's.
+  Restore the setting afterwards; ordinary request logs do not carry the client
+  address.
 
 ## Troubleshoot
 
 - **502/504** — the proxy cannot reach `127.0.0.1:8082`; check `server.addr`,
   `server.port` and whether the server is running.
 - **Sporadic 502 that clears by itself** — a proxied request landed on an idle
-  upstream connection the server had just retired; see the Caddy `keepalive` note
-  above, or raise `server.header_read_timeout_secs` past the client's poll interval.
+  upstream connection the server had just retired; see the
+  [Caddy keepalive note](#caddy), or raise `server.header_read_timeout_secs` past
+  the client's poll interval.
 - **Login and form POSTs are rejected** — `site_url`'s scheme does not match the
   scheme the browser uses (for example `https` in `site_url` while users reach the
   server over plain HTTP). The Origin check fails; the server does not read
@@ -184,14 +200,14 @@ that can reach the server from those addresses.
 - **Uploads fail at a fixed size** — the proxy's body limit is lower than the file;
   set `client_max_body_size 0` in nginx or the equivalent in the proxy.
 - **Everybody has the same IP** — `trusted_proxies` is empty or does not include the
-  proxy address; see above.
+  proxy address; see [Trusted proxies](#trusted-proxies).
 - **Clients reject the certificate** — use a trusted certificate; the official
   clients do not accept a self-signed one.
 
 ## Related
 
-- [Security](/guide/admin/security) — the master secret, bind address, PoW and
-  credential rules.
+- [Security](/guide/admin/security) — the master secret, bind address, proof of work
+  (PoW) and credential rules.
 - [Configuration](/guide/configure/configuration) — where `site_url` and
   `trusted_proxies` sit in the settings.
 - [Running in the background](/guide/deploy/running-in-background) — keep the server

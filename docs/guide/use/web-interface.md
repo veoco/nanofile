@@ -33,19 +33,21 @@ size, searchable, and filterable by sharing state (**All**, **Private**, **Share
   library; an **encrypted library is created by a client** (it carries a lock badge in
   the list), and its password is entered in the client — the server cannot supply it.
 - Libraries **shared with you** and libraries an administrator made **public** also
-  appear here. Each row names its sharing state — "Shared with me" for a recipient,
-  "Shared" for the owner, "Public" for a published library — and the library icon gains
-  a small person or globe emblem; the rail's library tree uses the same emblems. The
+  appear here. You can open and sync them, but only the owner gets the edit/delete
+  menu.
+- Each row names its sharing state — "Shared with me" for a recipient, "Shared" for
+  the owner, "Public" for a published library — and the library icon gains a small
+  person or globe emblem; the rail's library tree uses the same emblems. The
   description sits under the name; the owner's name, shown to recipients, moves into
-  the badge's tooltip. You can open and sync these libraries, but only the owner gets
-  the edit/delete menu.
+  the badge's tooltip.
 - The **⋯** menu on a row opens **edit**: change the name and description, set
   **history retention** (how many versions to keep, how many days to keep them), and
-  see that library's WebDAV address. Administrators also get **Sharing**, which sets
-  the library to only them, selected users, or every account; see
+  see that library's WebDAV address. A library owner who is also an administrator
+  gets **Sharing** here; it sets the library to **Only me**, **Selected users** or
+  **All users (read-only)**; see
   [Users and sharing](/guide/admin/users-and-sharing#sharing-policy).
-- Deleting a library moves it to the "Libraries" tab of the trash; it does not vanish
-  on the spot.
+- Deleting a library moves it to the **Deleted Libraries** tab of the trash; it does
+  not vanish on the spot.
 
 ## The file browser
 
@@ -73,7 +75,7 @@ size and modified time it holds:
 - **Tags** — free-text labels of your own.
 - **EXIF** — the shooting metadata of a photo.
 - **Full-text index** — the text the indexer extracted from this file, plus a
-  "re-index" button; a file that is not indexed shows only the fixed "Not indexed"
+  **Reindex** button; a file that is not indexed shows only the fixed "Not indexed"
   note.
 - **Share links / upload links** — the links already issued for this file.
 
@@ -88,8 +90,8 @@ affect anybody else.
 
 ## Shares
 
-`/shares/` lists the links you created, in two tabs: **share links** (others
-download) and **upload links** (others upload). Change a password, an expiry or a
+`/shares/` lists the links you created, in two tabs: **Share Links** (others
+download) and **Upload Links** (others upload). Change a password, an expiry or a
 description, or delete a link. See
 [Files and sharing](/guide/use/files-and-sharing#manage-existing-links).
 
@@ -97,9 +99,9 @@ description, or delete a link. See
 
 `/trash/` has two tabs:
 
-- **Files** — deleted files, searchable, restorable, and emptiable with
-  **empty trash**.
-- **Libraries** — whole libraries, restorable or deleted for good.
+- **Deleted Files** — deleted files, searchable, restorable, and emptied with
+  **Empty Trash**.
+- **Deleted Libraries** — whole libraries, restorable or deleted for good.
 
 Emptying is final: do not press it on something you might want back. The procedure
 is in [Files and sharing](/guide/use/files-and-sharing#versions-and-trash).

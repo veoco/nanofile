@@ -21,9 +21,10 @@ The desktop and mobile clients connect to Nanofile directly; there is no separat
 seaf-server + seahub stack to install.
 
 **Server address** is the address the client can actually reach — the value of
-`server.site_url` (see [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy)). It cannot just be "whatever
-opens on the server": the client reuses that address to fetch blocks, upload and
-build links, so a wrong one signs in and then does not sync.
+`server.site_url` (see [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy)). Do not just use
+"whatever opens on the server": the server builds the download and block links
+from `server.site_url`, and the client follows those links to fetch and upload
+data. With a wrong value the client signs in, then fails to sync.
 
 ### Signing in
 
@@ -52,9 +53,10 @@ password revokes all of them.
 An encrypted library can only be created by a client. The client hands the library
 password to the server through `set-password` when it syncs, and the server derives
 and caches the library key for one hour. While that cache is warm, the same
-account's web preview and download can decrypt; with a cold cache the web interface
-answers 440. Thumbnails stay unavailable. WebDAV, share links and anonymous upload
-links are refused for an encrypted library.
+account's web preview and download can decrypt. When it is cold, the web interface
+answers `440` ("library password required"): sync the library in the client again
+to warm the key. Thumbnails stay unavailable. WebDAV, share links and anonymous
+upload links are refused for an encrypted library.
 
 ## WebDAV
 
@@ -117,9 +119,10 @@ Check in this order:
    the client really reach it?
 2. **TLS** — over HTTPS, is the certificate trusted (clients reject
    self-signed ones)?
-3. **Reverse proxy** — behind one, set `trusted_proxies`, or every client
-   collapses into the proxy's address and IP rate limits put them all in one
-   bucket. See [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy).
+3. **Reverse proxy** — behind one, set `server.trusted_proxies` (or
+   `NANOFILE_SERVER_TRUSTED_PROXIES`), or every client collapses into the proxy's
+   address and IP rate limits put them all in one bucket. See
+   [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy).
 4. **Two-factor authentication** — is the client asking for a code, and is it
    asking for a code rather than rejecting the password?
 5. **Logs** — the server log says why a login failed, see

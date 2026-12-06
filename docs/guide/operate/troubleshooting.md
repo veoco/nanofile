@@ -29,9 +29,10 @@ no `NANOFILE_*` variable, which is what “not set up yet” means. Walk through
 one-time page or supply a configuration file. See
 [Installing and first run](/guide/start/getting-started).
 
-**A release build refuses to start.** `server.secret_key` is missing. Generate one
-and put it in the configuration file or `NANOFILE_SERVER_SECRET_KEY`:
-`openssl rand -hex 32`. See [Security](/guide/admin/security).
+**A release build refuses to start.** `server.secret_key` is missing, shorter than
+32 bytes, or looks like a placeholder or a repeated character. Generate one with
+`openssl rand -hex 32` and put it in the configuration file or
+`NANOFILE_SERVER_SECRET_KEY`. See [Security](/guide/admin/security).
 
 **A named configuration file does not exist.** `--config` or `NANOFILE_CONFIG`
 pointing at a missing file is a refused start, not a silent fallback. Check the path
@@ -67,10 +68,12 @@ sign in again. A password change revokes every sync token on the account.
 **An upload seems to restart every 30 seconds.** The desktop client retries the
 whole upload task, not the one request that failed: any failure ends the task and
 the next sync attempt starts again about 30 seconds later. A `400` is not fatal to
-the client, so a deterministic rejection repeats forever. The server log shows the
-same `permission-check → quota-check → check-fs → recv-fs → check-blocks` sequence
-again and again; the request with a 4xx/5xx status is the one to fix (a revoked
-permission, a missing block answering `446`, a size limit).
+the client, so a deterministic rejection repeats forever. The retries walk through the same
+stages each time (`permission-check`, `quota-check`, `check-fs`, `recv-fs`,
+`check-blocks`); find the request that ends in a 4xx/5xx status — that is the one
+to fix. Typical causes are a revoked permission, a size limit and a missing block
+answering `446` (“the file's blocks are incomplete”); see the
+[status code table](/reference/api/#status-codes).
 
 ## Search and indexing
 
@@ -120,17 +123,31 @@ outbound mail is off, paused or incomplete, the registration page answers 404 an
 login page hides the create-account link. See
 [Users and sharing](/guide/admin/users-and-sharing).
 
-## Uploads and quotas
+## Uploads, downloads and quotas
 
-**Uploads fail.** In order: the account quota
-([Users and sharing](/guide/admin/users-and-sharing)), a request-body limit in the
-proxy or client, and the storage caps (in-flight resumable uploads and a single zip
-both have default caps; set them to `0` to remove them, see
-[Configuration](/guide/configure/configuration)).
+**Uploads fail.** In order:
+
+1. the account quota — see [Users and sharing](/guide/admin/users-and-sharing);
+2. a request-body limit in the proxy or the client;
+3. `server.max_upload_size_mb` — the single-file cap, default 4096 MiB; sync and
+   web uploads answer `442`, and a body over the server's body limit answers `413`;
+4. `server.max_chunk_size_mb` — the per-chunk cap for resumable uploads, default
+   32 MiB;
+5. `storage.max_temp_uploads` and `storage.max_temp_upload_bytes` — the number and
+   total size of in-flight resumable uploads.
+
+The zip caps are not on this list: they only limit building a zip for download.
 
 **One large upload buffers too much memory.** `server.max_chunk_size_mb` caps a
 single resumable chunk (default 32 MiB). Raise it only for a client that really sends
 larger chunks.
+
+**A download as a zip fails, or one is refused.** The zip caps are download-side:
+`storage.max_zip_entries` (files per archive), `storage.max_zip_bytes`
+(uncompressed bytes, default 8 GiB) and `storage.max_zip_task_bytes` (memory held by
+pending zip-download tokens). They never limit an upload, even when the uploaded
+file is itself a zip. Set a cap to `0` to remove it; see
+[Configuration](/guide/configure/configuration).
 
 **A restore or copy lost blocks.** Run `nanofile verify-blocks`; `--repair`
 quarantines bad blocks under `{block_dir}/.quarantine/`, and clients holding a good

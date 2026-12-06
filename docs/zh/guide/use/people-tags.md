@@ -25,7 +25,7 @@ Nanofile 可以在不识别身份的前提下，给照片打上三种标签：
 保存人脸裁剪、特征向量、关键点或身份模板，也无法回答“给我看某个人的照片”。
 没有人物页面，也没有跨照片识别。模型是
 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)，
-MIT 许可；仓库里的 `server/models/MODEL_CARD.md` 有完整说明。
+MIT 许可；源码仓库里的 `server/models/MODEL_CARD.md` 有完整说明。
 
 ## 开启
 
@@ -49,8 +49,7 @@ min_size = 32
 - `min_size` 是**原图**中的人脸短边；更小的人脸忽略。想避免缩略图里的
   小人脸也被打标签，优先调高这一项。
 
-重启后，新上传和同步的图片会在后台扫描。低负载补扫任务会以每轮 20 秒的
-预算，扫描功能开启前已经存在的图片。
+重启后，新上传和同步的图片会在后台扫描。低负载补扫任务每轮有 20 秒预算，用来扫描功能开启前就已存在的图片。
 
 HEIC、HEIF、AVIF 照片同样会扫描：`image` crate 解不了它们，所以先用
 `storage.ffmpeg_path` 解码出静帧，只把解出的图交给检测器。没有配置

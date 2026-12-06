@@ -7,23 +7,23 @@ description: 用 systemd、launchd 或容器重启策略运行 Nanofile。
 
 托盘版在桌面上手动启动就够了；放到服务器或无人值守的机器上，就要让它跟系统一起起来、崩了能自己回来。Windows 的服务与托盘见[Windows 服务与桌面托盘](/zh/guide/deploy/desktop-and-service)，本页覆盖 Linux、macOS 与容器。
 
-| 主机 | 方式 |
-|---|---|
-| Linux | systemd unit |
-| macOS | LaunchDaemon 或 LaunchAgent |
-| 容器 | Docker 重启策略 |
+| 主机 | 方式 | 小节 |
+|---|---|---|
+| Linux | systemd unit | [Linux：systemd](#linux-systemd) |
+| macOS | LaunchDaemon 或 LaunchAgent | [macOS：launchd](#macos-launchd) |
+| 容器 | Docker 重启策略 | [容器：重启策略](#容器-重启策略) |
 
 ## 共用前提
 
 不管用哪种方式，下面几条都成立：
 
 - **相对路径以二进制所在目录为基准**（不是工作目录），因此把二进制、配置与数据目录放在一起最省心；想分开就用绝对路径，见[数据目录](/zh/guide/configure/data-directory)。
-- **显式指定的配置文件不存在会拒绝启动**（`--config` 或 `NANOFILE_CONFIG`），不会悄悄用内置默认值——后台服务因此不会"起来了但连错数据库"。
+- **显式指定的配置文件不存在会拒绝启动**（`--config` 或 `NANOFILE_CONFIG`），不会悄悄用内置默认值——后台服务因此不会出现「服务起来了、却连错数据库」的情况。
 - **release 构建没有主密钥会拒绝启动**，所以要让服务进程能读到 `server.secret_key`（配置文件，或 `NANOFILE_SERVER_SECRET_KEY`）。
 - **不要用 root 跑。** 建一个专用用户，让它对配置与数据目录可读写即可。
 - **日志默认去 stdout**（无头运行），因此交给 journald 或 launchd 收集就行；想写文件用 `[logging]`。
 
-## Linux：systemd
+## Linux：systemd {#linux-systemd}
 
 ```ini
 # /etc/systemd/system/nanofile.service
@@ -57,9 +57,9 @@ journalctl -u nanofile -f        # 看日志
 
 **加固要一步一步来。** systemd 的隔离选项（`ProtectSystem=strict`、`PrivateTmp`、`ProtectHome` 等）会改变进程能看到的文件系统，而 Nanofile 的解析子进程本身就在建立自己的限制。先用上面的最小单元跑通，再逐项加固并重启验证，不要把一整套硬化选项一次加上。
 
-## macOS：launchd
+## macOS：launchd {#macos-launchd}
 
-桌面使用直接跑 `tray` 变体即可；要让它在后台随系统启动，用一个 LaunchDaemon（下面是模板，**未纳入本项目的 CI 验证**，路径与用户按实际安装替换）：
+在桌面上直接运行 `tray` 变体即可；要让它在后台随系统启动，用一个 LaunchDaemon（下面是模板，**未纳入本项目的 CI 验证**，路径与用户按实际安装替换）：
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -97,7 +97,7 @@ sudo launchctl load -w /Library/LaunchDaemons/io.github.veoco.nanofile.plist
 
 只想在登录后随用户启动，就放到 `~/Library/LaunchAgents/` 并用 `launchctl load -w` 加载（去掉 `UserName`）。
 
-## 容器：重启策略
+## 容器：重启策略 {#容器-重启策略}
 
 Docker 自己就能看住进程：
 
@@ -117,7 +117,7 @@ docker run -d --name nanofile --restart=unless-stopped \
 
 - `systemctl status nanofile` 或 `launchctl print` 显示服务在运行。
 - 重启主机后，`curl -fsS http://127.0.0.1:8082/health` 返回 200。
-- 日志里的配置文件路径与数据目录符合预期。
+- 启动日志 `starting nanofile server on <addr>:<port>` 里的监听地址与你配置的一致。普通启动不打印配置文件路径，只打印监听地址；处理相对状态路径时还会多一行解析基准目录。配置文件路径从 unit（`systemctl cat nanofile`）或 plist 的 `ProgramArguments` 里核对，数据位置见[数据目录](/zh/guide/configure/data-directory)。
 
 ## 相关
 

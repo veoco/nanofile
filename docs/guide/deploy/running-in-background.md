@@ -146,7 +146,12 @@ first-run setup has nowhere to write `~/.nanofile/config.toml` inside it.
 
 - `systemctl status nanofile` or `launchctl print` shows the service running.
 - `curl -fsS http://127.0.0.1:8082/health` returns 200 after a reboot.
-- The log names the configuration path and data directory you expected.
+- The startup line `starting nanofile server on <addr>:<port>` names the listener
+  you configured. A normal start does not print the configuration path — only the
+  listener, plus the resolution base when relative state paths are handled. Confirm
+  the path in the unit (`systemctl cat nanofile`) or in the plist's
+  `ProgramArguments`, and confirm where the state lives with
+  [Data directory](/guide/configure/data-directory).
 
 ## Related
 

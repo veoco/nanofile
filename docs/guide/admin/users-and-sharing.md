@@ -100,13 +100,16 @@ for the size difference.
 Administrators can publish a library they own to other accounts without copying
 it: on **Libraries**, the row menu's **Sharing** dialog sets one of three
 visibility modes — **Only me**, **Selected users** (read-only or read-write per
-account) or **All users** (read-only). Only an administrator who owns the library
-can change this; group sharing and folder-level sharing are not implemented. A
-public library is readable by every active account and can be synced read-only;
-the owner's quota still covers its content. An account that still owns a shared
-or public library cannot be deleted or demoted from administrator until the
-sharing is revoked. See [Library sharing](/reference/api/#library-sharing)
-for the wire contract.
+account) or **All users** (read-only).
+
+Only an administrator who owns the library can change this; group sharing and
+folder-level sharing are not implemented. A public library is readable by every
+active account and can be synced read-only; the owner's quota still covers its
+content.
+
+An account that still owns a shared or public library cannot be deleted or demoted
+from administrator until the sharing is revoked. See
+[Library sharing](/reference/api/#library-sharing) for the wire contract.
 
 `repo.size` is the logical size of the files in the library's HEAD, not the bytes on
 disk. Deleting a file or a library frees quota immediately, while its blocks stay

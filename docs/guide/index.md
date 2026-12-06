@@ -10,8 +10,10 @@ interface. This guide walks from the first run to running it for a long time:
 installing it, connecting clients, configuring it, administering accounts and keeping
 it healthy.
 
-The guide follows the latest release. The `edge` image can contain unreleased
-changes; check the release notes before relying on a new behaviour there.
+This guide documents the `main` branch, one step ahead of the latest release: a
+behaviour described here may not be in the version you downloaded yet, and the
+release notes list what changed. The `edge` image is built from `main`, so it
+matches this guide.
 
 ## Start here
 

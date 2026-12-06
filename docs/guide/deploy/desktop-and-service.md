@@ -79,7 +79,10 @@ service is registered the item is otherwise checked and disabled.
 
 ## Paths and repairs
 
-Both registrations record absolute paths, so they outlive a move.
+Both registrations record absolute paths, so they are unaffected by the directory
+the tray starts from. Moving or renaming the installation does invalidate them: the
+next tray start repoints the stale login entry, names the old service registration
+and offers to repoint it (see [Upgrading](#upgrading)).
 
 - A login entry whose recorded executable or config file is gone is repointed at
   the running copy the next time the tray starts; with the service registered, a
@@ -96,7 +99,8 @@ refused start, not a silent fall back to built-in defaults.
 ## When it takes effect
 
 It takes effect at the **next system start**; the tray copy running now keeps
-serving, and the menu reports that the service is registered but not running.
+serving, so its status row still says "Server: running (this app)" and the note
+"Note: the service is registered and takes effect at the next boot" appears.
 Handing the port over immediately is not reliable on Windows, where a just-closed
 connection stays in `TIME_WAIT` for minutes and the new process would fail to bind.
 

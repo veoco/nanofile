@@ -92,8 +92,13 @@ du -sh /opt/nanofile/data/*
   nothing is reclaimed. With it on, deleting files does not free blocks
   immediately: collection waits for `gc.min_block_age_secs` and for no commit to
   reference the block. See [Maintenance](/guide/operate/maintenance).
-- The index is rebuildable; `index/` can be deleted and rebuilt if it grows or
-  becomes inconsistent. `blocks/` and `nanofile.db` are not rebuildable.
+- The index is rebuildable: stop the server, delete or empty `index/`, and start
+  it again. The running server holds an exclusive lock on that directory, so
+  deleting it while the server runs is not supported. The backfill task then
+  rebuilds the contents (see it under **Task Management → Registered tasks**);
+  single files and selections can be re-indexed from the web interface, and
+  `POST /api/reindex/` rebuilds one library. `blocks/` and `nanofile.db` are not
+  rebuildable.
 
 ## Backup verification
 

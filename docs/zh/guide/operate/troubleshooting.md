@@ -19,7 +19,7 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 
 **启动后进了初始化页面，而不是直接服务。** 说明既没有配置文件、也没有任何 `NANOFILE_*` 变量，这是“尚未初始化”的状态。走完一次性页面，或自己放一个配置文件。见[安装与首次运行](/zh/guide/start/getting-started)。
 
-**release 构建拒绝启动。** 缺 `server.secret_key`。生成一个并放进配置文件或 `NANOFILE_SERVER_SECRET_KEY`：`openssl rand -hex 32`。见[安全](/zh/guide/admin/security)。
+**release 构建拒绝启动。** `server.secret_key` 未设置、短于 32 字节，或看起来像占位符、重复字符。用 `openssl rand -hex 32` 生成一个，放进配置文件或 `NANOFILE_SERVER_SECRET_KEY`。见[安全](/zh/guide/admin/security)。
 
 **显式指定的配置文件不存在。** `--config` 或 `NANOFILE_CONFIG` 指向不存在的文件会拒绝启动，不会悄悄退回默认值。检查路径和服务 unit 的工作目录。
 
@@ -37,7 +37,7 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 
 **只有一台客户端受影响。** 吊销那台设备的会话或同步令牌，再重新登录。改密码会吊销该账号的全部同步令牌。
 
-**上传好像每 30 秒重来一次。** 桌面客户端重试的是整个上传任务，而不是失败的那一个请求：任何一次失败都会结束任务，约 30 秒后从头再来。`400` 对客户端不是致命错误，所以确定性的拒绝会无限循环。服务端日志里会反复出现同一串 `permission-check → quota-check → check-fs → recv-fs → check-blocks`；状态码为 4xx/5xx 的那个请求才是要修的地方（权限被收回、缺块返回 `446`、超出大小限制），不要去查网络。
+**上传好像每 30 秒重来一次。** 桌面客户端重试的是整个上传任务，而不是失败的那一个请求：任何一次失败都会结束任务，约 30 秒后从头再来。`400` 对客户端不是致命错误，所以确定性的拒绝会无限循环。重试会一遍遍经过相同的阶段（`permission-check`、`quota-check`、`check-fs`、`recv-fs`、`check-blocks`）；找那个以 4xx/5xx 状态结束的请求——它才是要修的地方。常见原因是权限被收回、超出大小限制，或缺块返回 `446`（“文件的块不完整”）；见[状态码表](/zh/reference/api/#状态码)。
 
 ## 搜索与索引
 
@@ -57,7 +57,7 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 
 **媒体缩略图失败。** 需要 `ffmpeg`，路径由 `storage.ffmpeg_path` 指定。保存路径会立即重新解析这份授权。
 
-**HEIC/HEIF/AVIF 图片被跳过。** 它们在做人物检测或 OCR 前要经媒体 helper 解码。配置 `ffmpeg`；helper 可用后补扫会重试这些文件。
+**HEIC/HEIF/AVIF 图片被跳过。** 它们在做人物检测或 OCR 前要经媒体辅助进程解码。配置 `ffmpeg`；辅助进程可用后补扫会重试这些文件。
 
 ## 邮件
 
@@ -67,11 +67,21 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 
 **开放注册返回 404。** 开放注册依赖可用的邮件。邮件关闭、暂停或配置不完整时，注册页返回 404，登录页隐藏创建账户链接。见[用户与分享](/zh/guide/admin/users-and-sharing)。
 
-## 上传与配额
+## 上传、下载与配额
 
-**上传失败。** 依次看：账号配额（[用户与分享](/zh/guide/admin/users-and-sharing)）、反向代理或客户端的请求体上限，以及存储上限（进行中的断点续传与单个压缩包都有默认上限，设为 `0` 取消，见[配置](/zh/guide/configure/configuration)）。
+**上传失败。** 依次排查：
+
+1. 账号配额——见[用户与分享](/zh/guide/admin/users-and-sharing)；
+2. 反向代理或客户端的请求体上限；
+3. `server.max_upload_size_mb`——单文件上限，默认 4096 MiB；同步与网页上传超限返回 `442`，超过服务器请求体上限返回 `413`；
+4. `server.max_chunk_size_mb`——断点续传的单分块上限，默认 32 MiB；
+5. `storage.max_temp_uploads` 与 `storage.max_temp_upload_bytes`——在途可恢复上传的数量与总字节数。
+
+zip 上限不在这份清单里：它们只限制「打包下载」。
 
 **单个大文件上传缓冲太多内存。** `server.max_chunk_size_mb` 限制单个断点续传分块（默认 32 MiB）。只有确实发送更大分块的客户端才需要调高。
+
+**打包下载失败或被拒绝。** zip 上限属于下载侧：`storage.max_zip_entries`（单个压缩包的文件数）、`storage.max_zip_bytes`（解压后的总字节数，默认 8 GiB）与 `storage.max_zip_task_bytes`（未消费的 zip 下载令牌占用的内存）。它们不会限制任何上传，即使上传的文件本身就是 zip。把对应上限设为 `0` 即可取消；见[配置](/zh/guide/configure/configuration)。
 
 **恢复或复制后丢了块。** 跑 `nanofile verify-blocks`；`--repair` 会把坏块隔离到 `{block_dir}/.quarantine/`，持有正确副本的客户端会重新上传。见[命令行](/zh/reference/cli)。
 

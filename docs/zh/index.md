@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Nanofile
   text: 兼容 Seafile 协议的服务端
-  tagline: 单个 Rust 二进制实现的自托管文件同步与分享服务。
+  tagline: 用单个 Rust 二进制实现的自托管文件同步与分享服务。它与 Seafile 使用同一套协议和接口，官方客户端无需改动即可连接。
   actions:
     - theme: brand
       text: 快速开始

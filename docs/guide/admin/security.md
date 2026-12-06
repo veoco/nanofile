@@ -3,7 +3,7 @@ description: The master secret, bind address, proof-of-work challenges and crede
 ---
 # Security
 
-**Who this is for:** administrators exposing Nanofile outside a trusted LAN.
+**Who this is for:** administrators exposing Nanofile outside a trusted LAN. **Before you start:** read [HTTPS and reverse proxy](/guide/deploy/https-and-reverse-proxy) and know where the configuration file is.
 
 ## HTTPS and reverse proxies
 
@@ -69,12 +69,13 @@ message says so.
 **Limits.** A proof of work is not a human-versus-AI test. It raises the cost of
 naive and volumetric automation; a funded attacker with native code, GPUs or a
 browser farm can still pay it. Rate limits and email verification remain the
-primary controls. If a public deployment is targeted by AI-driven bots, a
-managed risk-based product (Cloudflare Turnstile or hCaptcha) is materially
-stronger, at the cost of external network calls, an allow-listed script/frame in
-the CSP, and site/secret key management; that is a separate integration. Prefer
-`off` or `adaptive` where screen-reader users, no-JavaScript clients, or very
-slow devices matter.
+primary controls.
+
+If a public deployment is targeted by AI-driven bots, a managed risk-based product
+(Cloudflare Turnstile or hCaptcha) is materially stronger, at the cost of external
+network calls, an allow-listed script/frame in the CSP, and site/secret key
+management; that is a separate integration. Prefer `off` or `adaptive` where
+screen-reader users, no-JavaScript clients, or very slow devices matter.
 
 ## Encrypted libraries
 
@@ -82,7 +83,8 @@ An encrypted library requires its password for uploads as well as reads. Without
 it, web preview and download return 440, and anonymous upload links cannot be
 created for or used against the library.
 
-The password verifier of a Seafile 11+ library carries its own KDF algorithm and
+The password verifier of a Seafile 11+ library carries its own key-derivation
+function (KDF) algorithm and
 cost, and every unlock replays it. A client could otherwise create a library whose
 "password check" costs minutes of CPU or a gigabyte of memory, so the server caps
 the cost at creation and configuration: at most 1,000,000 PBKDF2 iterations, or
@@ -93,7 +95,8 @@ request threads.
 
 ## Two-factor authentication
 
-Enabling or re-binding TOTP requires the account password, not only a session: a
+Enabling or re-binding the time-based one-time password (TOTP) requires the account
+password, not only a session: a
 stolen session must not be able to attach an attacker's authenticator and lock the
 owner out. Password resets deliberately do **not** clear a second factor (that
 would let whoever controls the mailbox bypass it); document a recovery path for a
@@ -118,7 +121,9 @@ tokens and two-factor device trust. See
 
 ## The master secret
 
-Release builds refuse to start without `server.secret_key`.
+Release builds refuse to start without a strong `server.secret_key`: a missing
+key, a value shorter than 32 bytes, or one that looks like a placeholder or a
+repeated character is refused.
 
 A zero-configuration start never reaches that refusal: it runs the first-run setup,
 which generates a strong key and persists it.
@@ -129,20 +134,31 @@ tokens, TOTP seeds, queued mail and saved secrets) becomes unreadable, and the
 start-up fingerprint check clears every stored session — sessions do not survive
 the restart. With at-rest block encryption enabled the server refuses to start
 instead of generating one, because the ephemeral key would make every stored
-block permanently unreadable. `NANOFILE_SERVER_ALLOW_EPHEMERAL_SECRET_KEY=1` does
-the same for a zero-config start and covers local and CI use.
+block permanently unreadable.
 
-The key derives the CSRF signing secret, the sync-token encryption key, the TOTP
+When a release build really needs an ephemeral key (local or CI tests), set
+`NANOFILE_SERVER_ALLOW_EPHEMERAL_SECRET_KEY=1`. That variable also changes what a
+zero-configuration start does: any `NANOFILE_*` variable outside a small
+allow-list counts as "configured", so the start skips the first-run setup page and
+runs directly on the default paths with a throwaway key. It cannot bypass the
+block-encryption refusal above.
+
+The key derives the cross-site request forgery (CSRF) signing secret, the
+sync-token encryption key, the TOTP
 encryption key, the queued-mail key, the notification JWT key (unless configured)
-and the at-rest block key (unless `storage.encryption_key` is set). Session and
-account tokens are random and stored only as SHA-256 digests, so they are not
-encrypted with this key; the server records a fingerprint of the key at start-up
-and deletes every stored session when it changes. Rotating the secret therefore
-signs every browser and API session out. API keys are hashed the same way but are
-not tied to the fingerprint: revoke them explicitly if the key leaked. Rotation
-also breaks sync clients and makes TOTP seeds, queued mail and saved secrets
-undecryptable; encrypted blocks are affected only when the block key was derived
-from it.
+and the at-rest block key (unless `storage.encryption_key` is set).
+
+Session and account tokens are random and stored only as SHA-256 digests, so they
+are not encrypted with this key; the server records a fingerprint of the key at
+start-up and deletes every stored session when it changes. Rotating the secret
+therefore signs every browser and API session out.
+
+API keys are hashed the same way but are not tied to the fingerprint: revoke them
+explicitly if the key leaked.
+
+Rotation also breaks sync clients and makes TOTP seeds, queued mail and saved
+secrets undecryptable; encrypted blocks are affected only when the block key was
+derived from it.
 
 Keep it out of the image and out of the repository; see
 [Docker](/guide/deploy/docker) for generating and mounting it.
@@ -160,10 +176,13 @@ Keep it out of the image and out of the repository; see
 Turning it on is a **one-time conversion**, and `on` is only safe once that
 conversion has finished:
 
-1. **Make the key available.** `storage.encryption_key` comes from
-   `NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE`, or — when unset — is derived from
-   `server.secret_key`. Either way the key must survive a restart: a server that
-   cannot decrypt its own blocks has no data. See [the master secret](#the-master-secret).
+1. **Make the key available.** Set `storage.encryption_key` in `config.toml`, or
+   supply it through `NANOFILE_STORAGE_ENCRYPTION_KEY`/`_FILE` (the environment
+   wins over the file); when neither is set it is derived from `server.secret_key`.
+   The server never writes the key back into `config.toml`, so a value supplied by
+   the environment has to be provided on every start. Either way the key must
+   survive a restart: a server that cannot decrypt its own blocks has no data. See
+   [the master secret](#the-master-secret).
 2. **Set `storage.block_encryption_mode = "lazy"` and restart.** The server starts
    the **block encryption conversion** job: it reads every block once, rewrites the
    plaintext ones (and the header-less ciphertext an older build wrote) as versioned
@@ -185,9 +204,11 @@ background, recording the marker; the next start is strict `on`. An empty store 
 marked converted immediately. `nanofile convert-blocks` is the offline equivalent,
 and `--status` reports the marker without touching a block.
 
+::: danger
 Do not go back to `off` after the conversion: the stored bytes are ciphertext, and
 `off` would serve them as file content. A restore that brings plaintext blocks back
 into a converted store needs the marker removed and the conversion run again.
+:::
 
 ## Related
 

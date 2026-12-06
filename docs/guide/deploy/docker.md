@@ -17,11 +17,12 @@ the first-run setup instead:
 
 - The setup URL goes to the container's stdout, so `docker logs <name>` has the
   page address.
-- The setup page accepts connections from the container's loopback only, so the
-  `127.0.0.1` URL `docker logs <name>` prints is the one to use: from the host,
-  forward the published port over SSH, or start the container once with
-  `-e NANOFILE_SETUP_REMOTE=1` to allow remote setup during the 30-minute window.
-  The page has no TLS, so do not expose it to an untrusted network.
+- The setup page accepts connections from the container's loopback only. Under
+  Docker's default bridge network the container sees the bridge gateway as the
+  peer, so forwarding the published port — even over SSH — still answers 403.
+  Start the container once with `-e NANOFILE_SETUP_REMOTE=1` and the port
+  published (`-p 8082:8082`) to allow remote setup during the 30-minute window,
+  or run it with `--network host` on a trusted host.
 - The image has no `HOME` and its working directory is `/`, which uid 1000 cannot
   write, so the setup has nowhere to write `~/.nanofile/config.toml`. Give it a
   writable home and working directory, for example `-e HOME=/data -w /data`; the
@@ -29,6 +30,12 @@ the first-run setup instead:
 - To skip the setup instead, mount a configuration file that already exists and
   pass `--config` with its path — a named configuration file must exist, or the
   start is refused — then create the administrator with `adduser` as shown below.
+
+::: danger
+The setup page has no TLS, and its URL is a one-time credential. Do not expose it
+to an untrusted network: use `NANOFILE_SETUP_REMOTE=1` only on a trusted network
+and only for the 30-minute setup window.
+:::
 
 When the variables skip the setup, create the first administrator in the container:
 
@@ -48,13 +55,18 @@ with a version tag; the `latest` tag moves to every new release.
 
 ## The master secret
 
-Generate the master secret once and reuse it. It derives the CSRF signing secret,
-the sync-token, TOTP and queued-mail keys, the notification JWT key (unless
-configured) and the at-rest block key (unless `storage.encryption_key` is set).
+Generate the master secret once and reuse it. It derives the cross-site request
+forgery (CSRF) signing secret, the sync-token, time-based one-time password (TOTP)
+and queued-mail keys, the notification JSON Web Token (JWT)
+key (unless configured) and the at-rest block key (unless
+`storage.encryption_key` is set).
+
+::: danger
 Session tokens are random and stored as a SHA-256 digest, but the server
-fingerprints the key at start-up and clears every session when it changes:
-rotating it signs everyone out, breaks sync clients and makes that data unreadable
-until the old secret is back.
+fingerprints the master secret at start-up and clears every session when it
+changes. Rotating it signs everyone out, breaks sync clients and makes the data
+encrypted under the old key unreadable until the old secret is back.
+:::
 
 ```bash
 mkdir -p data
@@ -69,7 +81,6 @@ docker run -d --name nanofile \
   -p 8082:8082 \
   -v "$PWD/data:/data" \
   -v "$PWD/config.toml:/etc/nanofile/config.toml:ro" \
-  -v "$PWD/nanofile-secret:/run/secrets/nanofile-secret:ro" \
   -e NANOFILE_CONFIG=/etc/nanofile/config.toml \
   -e NANOFILE_DATABASE_URL='sqlite:/data/nanofile.db?mode=rwc' \
   -e NANOFILE_STORAGE_BLOCK_DIR=/data/blocks \
@@ -79,8 +90,11 @@ docker run -d --name nanofile \
   ghcr.io/veoco/nanofile:latest
 ```
 
-`config.toml` is optional; built-in defaults fill the rest. The second recipe
-sets only what has to live outside the image:
+The first recipe's `config.toml` must exist on the host before the container
+starts: a named configuration file that does not exist is a refused start, and
+`docker run -v` creates a directory in its place when the host file is missing.
+The second recipe needs no configuration file at all — built-in defaults fill the
+rest — and sets only what has to live outside the image:
 
 ```bash
 docker run -d --name nanofile \
@@ -93,7 +107,10 @@ docker run -d --name nanofile \
   ghcr.io/veoco/nanofile:latest
 ```
 
-The `nanofile-secret` value is generated above and reused across starts.
+The `nanofile-secret` value is generated in [The master secret](#the-master-secret)
+and reused across starts. The image has no Docker-secrets convention: the master
+secret reaches it as `NANOFILE_SERVER_SECRET_KEY` or `server.secret_key`, never
+from `/run/secrets`.
 
 ## A compose file
 
@@ -108,7 +125,6 @@ services:
     volumes:
       - ./data:/data
       - ./config.toml:/etc/nanofile/config.toml:ro
-      - ./nanofile-secret:/run/secrets/nanofile-secret:ro
     environment:
       NANOFILE_CONFIG: /etc/nanofile/config.toml
       NANOFILE_DATABASE_URL: sqlite:/data/nanofile.db?mode=rwc
@@ -118,7 +134,10 @@ services:
 ```
 
 `${NANOFILE_SECRET:?…}` refuses to start when the variable is missing, rather
-than coming up with an empty master secret.
+than coming up with an empty master secret; put the value generated in
+[The master secret](#the-master-secret) into `.env` as `NANOFILE_SECRET`. The
+compose file mounts `config.toml` too, so that file must exist on the host for the
+same reason as the first recipe.
 
 ## Verify
 
