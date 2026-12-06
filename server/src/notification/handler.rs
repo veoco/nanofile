@@ -239,10 +239,28 @@ async fn process_client_message(
                 return;
             };
 
+            // Each entry costs a JWT check and two database lookups. Bound the
+            // frame and drop repeats before any of that: a single legal frame must
+            // not turn into an unbounded query burst.
+            const MAX_SUBSCRIBE_REPOS: usize = 256;
+            if sub.repos.len() > MAX_SUBSCRIBE_REPOS {
+                tracing::debug!(
+                    entries = sub.repos.len(),
+                    "ignoring an oversized notification subscribe frame"
+                );
+                return;
+            }
+            let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let repos: Vec<&super::events::RepoSubscription> = sub
+                .repos
+                .iter()
+                .filter(|repo| seen.insert(repo.id.as_str()))
+                .collect();
+
             let mut valid_subs: Vec<(String, i64)> = Vec::new();
             let mut username = String::new();
 
-            for repo in &sub.repos {
+            for repo in repos {
                 if let Some(claims) =
                     validate_notification_jwt(&repo.jwt_token, private_key, &repo.id)
                 {
