@@ -56,7 +56,7 @@
 
 `GET /api2/avatars/user/{email}/resized/{size}/`
 
-返回用户头像的 URL。URL 是绝对地址，指向图片接口；`size` 会吸附到 32、48、64、72、80、96、128、256 之一（更大的请求用 256，超过 1024 返回 `400`）。
+返回用户头像的 URL。URL 是绝对地址，指向图片接口；`size` 会被取整为 32、48、64、72、80、96、128、256 之一（更大的请求用 256，超过 1024 返回 `400`）。
 
 **响应 `200`**
 
@@ -70,7 +70,7 @@
 
 `POST /api/v2.1/user-avatar/`
 
-为当前账号上传新头像。请求体是 `multipart/form-data`，文件字段名 `avatar`（也接受 `file`）。最大 1 MiB。原图按自己的扩展名保存（`.png`、`.jpg`、`.jpeg` 或 `.gif`）；所有缩略图统一渲染为 PNG。需要 `account.write`。
+为当前账号上传新头像。请求体是 `multipart/form-data`，文件字段名 `avatar`（也接受 `file`）。最大 1 MiB。原图按上传文件自身的扩展名保存（`.png`、`.jpg`、`.jpeg` 或 `.gif`）；所有缩略图统一渲染为 PNG。需要 `account.write`。
 
 **请求体**（multipart/form-data）
 
@@ -138,7 +138,7 @@
 | `password` | 是 | 必须满足 `auth.password_min_length` 与 `require_strong_password`，与其他建号路径一致。 |
 | `is_staff` | 否 | 默认 `false`；存为账号的管理员标记。 |
 | `is_active` | 否 | 默认 `true`。 |
-| `name` | 否 | 昵称，最多 64 字符且不能含 `/`。 |
+| `name` | 否 | 昵称，最多 64 字节（UTF-8）且不能含 `/`；使用多字节字符时远不到 64 个字就会超限。 |
 | `quota_total` | 否 | 兆字节；`0` 表示不限，省略则用服务器默认值。 |
 | `role` | 否 | 只接受 `""` 或 `default`；Nanofile 没有自定义角色。 |
 
@@ -148,8 +148,11 @@
 {
   "email": "new.user@example.com",
   "password": "password123",
+  "is_staff": false,
+  "is_active": true,
   "name": "New User",
-  "quota_total": 100
+  "quota_total": 100,
+  "role": "default"
 }
 ```
 
@@ -218,9 +221,9 @@
 | 字段 | 含义 |
 | --- | --- |
 | `is_staff` | 管理员标记。 |
-| `is_active` | 停用会立即撤销该账号的会话、同步令牌、API 密钥与未到期的能力 URL。 |
+| `is_active` | 停用会立即撤销该账号的会话、同步令牌、API 密钥与未使用的能力 URL。 |
 | `quota_total` | 兆字节；`0` 表示不限。 |
-| `name` | 昵称；空字符串清除。 |
+| `name` | 昵称，最多 64 字节（UTF-8）；空字符串清除。 |
 | `password` | 新密码，须符合配置的策略。 |
 | `role` | 只接受 `""` 或 `default`。 |
 
@@ -228,9 +231,12 @@
 
 ```json
 {
+  "is_staff": false,
   "is_active": false,
   "quota_total": 100,
-  "name": "Renamed"
+  "name": "Renamed",
+  "password": "password123",
+  "role": "default"
 }
 ```
 

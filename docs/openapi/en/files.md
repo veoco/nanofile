@@ -32,7 +32,9 @@ The `oid` response header is the file's FS object id. With
 ```
 
 Requires read permission and `file.read`. Encrypted libraries return encrypted
-blocks; the client decrypts them with the library password.
+blocks; the client decrypts them with the library password. Because this mints a
+download credential on a `GET`, a browser session must send `X-CSRFToken`; bearer
+credentials need nothing extra.
 
 **Seafile** — same route and operations.
 
@@ -89,10 +91,12 @@ user's lock is also `403`. An unlock with no lock row is a success: the file is
 already unlocked. Sync commits check locks by diffing the tree and reject a
 commit that creates, edits, deletes, renames or moves a path held by another user
 with the same `403` and plain-text body; commits that do not touch that path are
-unaffected. REST and WebDAV deletes check locks too and answer `423` with
-`{"error_msg": "File <path> is locked"}`. Uploads and overwrites do not consult
-locks, so the last writer wins. A lock whose file is gone from the library is
-removed, so it cannot block a later file at the same path.
+unaffected. REST and WebDAV operations that delete, overwrite, rename or move a
+locked entry — including a `replace=1` upload — check locks too and answer `423`
+with `{"error_msg": "File <path> is locked"}` (WebDAV may send the status without
+a body). An upload that does not replace the locked file lands under a fresh name
+and cannot touch the lock. A lock whose file is gone from the library is removed,
+so it cannot block a later file at the same path.
 
 ## Delete a file {#delete-api2-repos-repo-id-file}
 
@@ -224,6 +228,9 @@ Deletes several entries of one directory. The body is a URL-encoded form with
 
 **Body** (form) — `{"file_names": "one.txt:two.txt"}`.
 
+The list holds at most 1000 names; repeated names are applied once, and a longer
+list answers `400` (`too many dirents`).
+
 **Response `200`** — empty body, or the directory listing when `reloaddir=true`; an empty name list is a no-op returning `{}`.
 
 Requires write permission and `file.delete`.
@@ -234,7 +241,8 @@ Requires write permission and `file.delete`.
 
 **Body** (URL-encoded form) — `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`:
 `file_names` is colon-separated, `dst_repo` must be the same library and `dst_dir`
-is the destination directory.
+is the destination directory. The list holds at most 1000 names; repeated names
+are applied once, and a longer list answers `400` (`too many dirents`).
 
 **Response `200`** — an array of the new entries:
 
@@ -250,7 +258,8 @@ Requires `file.write`.
 `POST /api2/repos/{repo_id}/fileops/move/?p=<src-dir>&reloaddir=<bool>`
 
 Same request and response as copy, but moves. Moving inside one library is one
-commit. Requires `file.write`.
+commit. Requires `file.write`. The name list has the same cap: at most 1000
+names, repeated names applied once, and a longer list answers `400`.
 
 **Body** (form) — `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`.
 
@@ -277,13 +286,17 @@ commit. Requires `file.write`.
 ```
 
 `src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.
+`src_dirents` holds at most 1000 names; repeated names are applied once, and a
+longer list answers `400` (`too many dirents`).
+
 **Response `200`** — `{"success": true}`. Requires `file.write`.
 
 ## Batch copy (synchronous, v2.1) {#post-api-v2-1-repos-sync-batch-copy-item}
 
 `POST /api/v2.1/repos/sync-batch-copy-item/`
 
-Same body and limits as batch move.
+Same body and limits as batch move: at most 1000 names, repeated names applied
+once, and a longer list answers `400` (`too many dirents`).
 
 **Body** (JSON)
 
@@ -312,6 +325,8 @@ Same body and limits as batch move.
 Both methods are accepted; the body is the same.
 
 **Body** (JSON) — `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`.
+`dirents` holds at most 1000 names; repeated names are applied once, and a longer
+list answers `400` (`too many dirents`).
 
 **Response `200`** — `{"success": true}`. Requires `file.delete`.
 
@@ -324,7 +339,8 @@ accepts both because the desktop client uses `DELETE` and the web UI `POST`.
 
 Same body as the synchronous copy. Starts a background task. `src_repo_id`
 must equal `dst_repo_id`: cross-library copy returns `400`, because the task
-runs inside one library.
+runs inside one library. `src_dirents` holds at most 1000 names; repeated names
+are applied once, and a longer list answers `400` (`too many dirents`).
 
 **Body** (JSON)
 
@@ -348,6 +364,8 @@ runs inside one library.
 
 Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:
 cross-library move returns `400`, because the task runs inside one library.
+`src_dirents` holds at most 1000 names; repeated names are applied once, and a
+longer list answers `400` (`too many dirents`).
 
 **Body** (JSON)
 
@@ -384,6 +402,16 @@ The desktop client's combined entry point.
 ```
 
 The body is the batch body plus `"operation": "copy"` (default) or `"move"`.
+`src_dirents` holds at most 1000 names; repeated names are applied once, and a
+longer list answers `400` (`too many dirents`).
+
+`application/x-www-form-urlencoded` is also accepted, with the single-entry
+fields the official desktop client sends: `src_repo_id`, `src_parent_dir`,
+`dst_repo_id`, `dst_parent_dir`, `src_dirent_name` (one name instead of the
+`src_dirents` array), optional `dirent_type` (`file` or `dir`; any other value
+answers `400`, and the server detects the type itself), and `operation`. The
+JSON body may likewise use `src_dirent_name` as a string in place of the array.
+
 `src_repo_id` must equal `dst_repo_id`: cross-library operations
 return `400`.
 

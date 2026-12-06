@@ -20,12 +20,14 @@ view expects.
   "deleted_files": [],
   "modified_files": [],
   "renamed_files": [],
-  "new_dirs": [{ "path": "/photos" }],
+  "new_dirs": [],
   "deleted_dirs": []
 }
 ```
 
-Requires `history.read`.
+Only files are compared, so `renamed_files`, `new_dirs` and `deleted_dirs` are
+always empty arrays: a rename appears as a deletion plus an addition, and
+directory changes are not reported at all. Requires `history.read`.
 
 **Seafile** — this is seahub's internal history endpoint (`ajax/repo/...`), not
 the official reference's `GET /api/v2.1/repos/{repo_id}/history/`, which Nanofile

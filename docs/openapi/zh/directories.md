@@ -10,7 +10,7 @@
 | --- | --- |
 | `p` | 目录路径，默认 `/`。 |
 | `t` | `f` 只看文件，`d` 只看目录。其他值返回 `400`。 |
-| `recursive` | `1` 按层遍历整棵子树（广度优先）；`_Internal` 被隐藏。 |
+| `recursive` | `1` 按层遍历整棵子树（广度优先）；`_Internal` 被隐藏。结果超过 `server.max_propfind_entries` 条（默认 100,000；`0` 表示不设上限）时返回 `400`，不会返回截断列表。 |
 | `reloaddir` | 本接口忽略；写操作在同一路由上。 |
 
 **响应 `200`** —— 目录项的裸 JSON 数组：
@@ -102,7 +102,7 @@
 }
 ```
 
-`user_perm` 等于每个条目的 `permission`（Nanofile 没有目录级分享）。带 `with_thumbnail=true` 时每个文件条目多一个 `encoded_thumbnail_src`，永远是空字符串；客户端把它当作「自己拼缩略图 URL」的信号。递归形状并不相同：条目不带 `starred`，`with_thumbnail` 对它也不生效。被锁定的文件与旧版列表一样带那五个锁字段。这里也设置 `oid`/`dir_perm` 头，无提交资料库的 `dir_id` 用全零哨兵。
+`user_perm` 等于每个条目的 `permission`（Nanofile 没有目录级分享）。带 `with_thumbnail=true` 时每个文件条目多一个 `encoded_thumbnail_src`，永远是空字符串；客户端把它当作「自己拼缩略图 URL」的信号。递归列表的形状与普通列表不同：条目不带 `starred`，`with_thumbnail` 对它也不生效。结果超过 `server.max_propfind_entries` 条（默认 100,000；`0` 表示不设上限）时返回 `400`，不会截断；整棵树是在内存中组装的。被锁定的文件与旧版列表一样带那五个锁字段。这里也设置 `oid`/`dir_perm` 头，无提交资料库的 `dir_id` 用全零哨兵。
 
 需要读权限与 `file.read`。
 

@@ -72,7 +72,7 @@
     "/api/credentials/": {
       "get": {
         "summary": "List credentials",
-        "description": "Every long-lived credential the account holds: client sessions, browser\nsessions, sync tokens, trusted devices, and the number of API keys (whose\ncontents are only readable through the session-only key endpoints).\n\nToken values are never included. Requires `device.read`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Every long-lived credential the account holds: client sessions, browser\nsessions, sync tokens, trusted devices, and the number of API keys (whose\ncontents are only readable through the session-only key endpoints).\n\nToken values are never included. `expires_at` on a sync token is `null` when the\nserver sets no sync-token lifetime (`auth.sync_token_ttl_days = 0`). Requires\n`device.read`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "get-api-credentials",
         "tags": [
           "API keys and credentials"
@@ -203,7 +203,8 @@
                             "example": 1760000000
                           },
                           "expires_at": {
-                            "type": "null"
+                            "type": "integer",
+                            "example": 1791536000
                           }
                         }
                       },
@@ -217,7 +218,7 @@
                           "client_version": "9.0.0",
                           "created_at": 1760000000,
                           "last_sync_at": 1760000000,
-                          "expires_at": null
+                          "expires_at": 1791536000
                         }
                       ]
                     },
@@ -293,7 +294,7 @@
                         "client_version": "9.0.0",
                         "created_at": 1760000000,
                         "last_sync_at": 1760000000,
-                        "expires_at": null
+                        "expires_at": 1791536000
                       }
                     ],
                     "device_trusts": [
@@ -338,7 +339,7 @@
                       "client_version": "9.0.0",
                       "created_at": 1760000000,
                       "last_sync_at": 1760000000,
-                      "expires_at": null
+                      "expires_at": 1791536000
                     }
                   ],
                   "device_trusts": [
@@ -548,7 +549,7 @@
     "/api/keys/": {
       "get": {
         "summary": "List API keys",
-        "description": "Secrets are never returned here; only the first 8 characters are kept for\ndisplay.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Secrets are never returned here; only the first 8 characters are kept for\ndisplay. `last_used_at` is a Unix timestamp once the key has been used and\n`null` until then; `expires_at` is `null` for a key created with `never`.\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "get-api-keys",
         "tags": [
           "API keys and credentials"
@@ -625,7 +626,8 @@
                             "example": 1762592000
                           },
                           "last_used_at": {
-                            "type": "null"
+                            "type": "integer",
+                            "example": 1760100000
                           }
                         }
                       },
@@ -647,6 +649,25 @@
                           ],
                           "created_at": 1760000000,
                           "expires_at": 1762592000,
+                          "last_used_at": 1760100000
+                        },
+                        {
+                          "id": 2,
+                          "name": "ci",
+                          "key_prefix": "f0e1d2c3",
+                          "capabilities": [
+                            "file.read",
+                            "file.write"
+                          ],
+                          "all_repos": false,
+                          "repos": [
+                            {
+                              "repo_id": "…",
+                              "permission": "rw"
+                            }
+                          ],
+                          "created_at": 1760000000,
+                          "expires_at": null,
                           "last_used_at": null
                         }
                       ]
@@ -671,6 +692,25 @@
                         ],
                         "created_at": 1760000000,
                         "expires_at": 1762592000,
+                        "last_used_at": 1760100000
+                      },
+                      {
+                        "id": 2,
+                        "name": "ci",
+                        "key_prefix": "f0e1d2c3",
+                        "capabilities": [
+                          "file.read",
+                          "file.write"
+                        ],
+                        "all_repos": false,
+                        "repos": [
+                          {
+                            "repo_id": "…",
+                            "permission": "rw"
+                          }
+                        ],
+                        "created_at": 1760000000,
+                        "expires_at": null,
                         "last_used_at": null
                       }
                     ]
@@ -695,6 +735,25 @@
                       ],
                       "created_at": 1760000000,
                       "expires_at": 1762592000,
+                      "last_used_at": 1760100000
+                    },
+                    {
+                      "id": 2,
+                      "name": "ci",
+                      "key_prefix": "f0e1d2c3",
+                      "capabilities": [
+                        "file.read",
+                        "file.write"
+                      ],
+                      "all_repos": false,
+                      "repos": [
+                        {
+                          "repo_id": "…",
+                          "permission": "rw"
+                        }
+                      ],
+                      "created_at": 1760000000,
+                      "expires_at": null,
                       "last_used_at": null
                     }
                   ]
@@ -725,7 +784,7 @@
       },
       "post": {
         "summary": "Create an API key",
-        "description": "| Field | Type | Required | Meaning |\n| --- | --- | --- | --- |\n| `name` | string | no | Display name, at most 255 characters. |\n| `capabilities` | string[] | yes | Capability ids. |\n| `all_repos` | bool | no | Apply to every library the account can see. Default `false`. |\n| `repo_permissions` | array | yes when `all_repos` is `false`; must be omitted when it is `true` | `[{\"repo_id\": \"…\", \"permission\": \"r\" \\| \"rw\"}]`, the libraries a scoped key may touch. A key that is not account-wide needs at least one entry, and the field may not be combined with `all_repos: true`. |\n| `expires_in_days` | integer | one of | Lifetime in days. |\n| `expires_at` | integer | one of | Absolute expiry, Unix seconds. |\n| `never` | bool | one of | Never expire. |\n\nExactly one lifetime field is required. A key may not be created with a lifetime\nbeyond `auth.api_key_max_ttl_days`. The library scope must be valid too: a key\nwith `all_repos: false` needs at least one `repo_permissions` entry, while\n`all_repos: true` must not carry any.\n\n**Response `200`** — the key view with an extra `key` field.\n\nThat plaintext value is returned **once**; only a hash is stored.\n\nSaving sends a best-effort notification email to the owner.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "| Field | Type | Required | Meaning |\n| --- | --- | --- | --- |\n| `name` | string | no | Display name, at most 255 characters. |\n| `capabilities` | string[] | yes | Capability ids. |\n| `all_repos` | bool | no | Apply to every library the account can see. Default `false`. |\n| `repo_permissions` | array | yes when `all_repos` is `false`; must be omitted when it is `true` | `[{\"repo_id\": \"…\", \"permission\": \"r\" \\| \"rw\"}]`, the libraries a scoped key may touch. A key that is not account-wide needs at least one entry, and the field may not be combined with `all_repos: true`. |\n| `expires_in_days` | integer | one of | Lifetime in days. |\n| `expires_at` | integer | one of | Absolute expiry, Unix seconds. |\n| `never` | bool | one of | Never expire. Usable only when `max_ttl_days` is `0`; when the server configures a maximum lifetime, `never: true` answers `400`. |\n\nExactly one lifetime field is required. A key may not be created with a lifetime\nbeyond `auth.api_key_max_ttl_days`; that setting is `0` by default, and a\npositive value also forbids `never` (`400` `keys may not be created without an\nexpiry`). The library scope must be valid too: a key with `all_repos: false`\nneeds at least one `repo_permissions` entry, while `all_repos: true` must not\ncarry any. The three lifetime forms are mutually exclusive, so this example\nshows `expires_in_days`; the update operation below shows the `expires_at`\nform instead.\n\n**Response `200`** — the key view with an extra `key` field.\n\nThat plaintext value is returned **once**; only a hash is stored. A freshly\ncreated key has `last_used_at: null` until it is first used.\n\nCreating a key sends a best-effort notification email to the owner (it depends on\nthe mail settings and its delivery is not guaranteed).\n\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "post-api-keys",
         "tags": [
           "API keys and credentials"
@@ -754,6 +813,10 @@
                       "file.write"
                     ]
                   },
+                  "all_repos": {
+                    "type": "boolean",
+                    "example": false
+                  },
                   "repo_permissions": {
                     "type": "array",
                     "items": {
@@ -779,6 +842,10 @@
                   "expires_in_days": {
                     "type": "integer",
                     "example": 30
+                  },
+                  "never": {
+                    "type": "boolean",
+                    "example": false
                   }
                 },
                 "example": {
@@ -787,13 +854,15 @@
                     "file.read",
                     "file.write"
                   ],
+                  "all_repos": false,
                   "repo_permissions": [
                     {
                       "repo_id": "…",
                       "permission": "rw"
                     }
                   ],
-                  "expires_in_days": 30
+                  "expires_in_days": 30,
+                  "never": false
                 }
               },
               "example": {
@@ -802,13 +871,15 @@
                   "file.read",
                   "file.write"
                 ],
+                "all_repos": false,
                 "repo_permissions": [
                   {
                     "repo_id": "…",
                     "permission": "rw"
                   }
                 ],
-                "expires_in_days": 30
+                "expires_in_days": 30,
+                "never": false
               }
             }
           }
@@ -930,6 +1001,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -955,7 +1032,7 @@
     "/api/keys/{id}/": {
       "get": {
         "summary": "Get one API key",
-        "description": "Returns one key's view (same shape as a list item). Unknown ids and other users'\nkeys answer `404`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Returns one key's view (same shape as a list item). Unknown ids and other users'\nkeys answer `404`.\n\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "get-api-keys-id",
         "tags": [
           "API keys and credentials"
@@ -1037,7 +1114,8 @@
                       "example": 1762592000
                     },
                     "last_used_at": {
-                      "type": "null"
+                      "type": "integer",
+                      "example": 1760100000
                     }
                   },
                   "example": {
@@ -1057,7 +1135,7 @@
                     ],
                     "created_at": 1760000000,
                     "expires_at": 1762592000,
-                    "last_used_at": null
+                    "last_used_at": 1760100000
                   }
                 },
                 "example": {
@@ -1077,7 +1155,7 @@
                   ],
                   "created_at": 1760000000,
                   "expires_at": 1762592000,
-                  "last_used_at": null
+                  "last_used_at": 1760100000
                 }
               }
             }
@@ -1111,7 +1189,7 @@
       },
       "put": {
         "summary": "Update an API key",
-        "description": "Accepts any subset of `name`, `capabilities`, `all_repos`,\n`repo_permissions`, `expires_in_days`, `expires_at`, `never`, but the subset is\nnot enough on its own: the resulting state must be valid. `all_repos: true`\nmakes the key account-wide and must not carry bindings (a bare `all_repos: true`\nclears the stored ones); `all_repos: false` needs a non-empty\n`repo_permissions`, so turning an account-wide key back into a scoped one\nwithout sending bindings answers `400`. Omitted fields are left alone; omitting\nevery lifetime field keeps the current expiry. A lifetime field, when present,\nmust be the only one.\n\n**Response `200`** — the updated view.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Accepts any subset of `name`, `capabilities`, `all_repos`,\n`repo_permissions`, `expires_in_days`, `expires_at`, `never`, but the subset is\nnot enough on its own: the resulting state must be valid. `all_repos: true`\nmakes the key account-wide and must not carry bindings (a bare `all_repos: true`\nclears the stored ones); `all_repos: false` needs a non-empty\n`repo_permissions`, so turning an account-wide key back into a scoped one\nwithout sending bindings answers `400`. Omitted fields are left alone; omitting\nevery lifetime field keeps the current expiry. A lifetime field, when present,\nmust be the only one.\n\n**Response `200`** — the updated view.\n\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "put-api-keys-id",
         "tags": [
           "API keys and credentials"
@@ -1149,9 +1227,35 @@
                       "file.read"
                     ]
                   },
-                  "expires_in_days": {
+                  "all_repos": {
+                    "type": "boolean",
+                    "example": false
+                  },
+                  "repo_permissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "repo_id": {
+                          "type": "string",
+                          "example": "…"
+                        },
+                        "permission": {
+                          "type": "string",
+                          "example": "r"
+                        }
+                      }
+                    },
+                    "example": [
+                      {
+                        "repo_id": "…",
+                        "permission": "r"
+                      }
+                    ]
+                  },
+                  "expires_at": {
                     "type": "integer",
-                    "example": 7
+                    "example": 1760604800
                   }
                 },
                 "example": {
@@ -1159,7 +1263,14 @@
                   "capabilities": [
                     "file.read"
                   ],
-                  "expires_in_days": 7
+                  "all_repos": false,
+                  "repo_permissions": [
+                    {
+                      "repo_id": "…",
+                      "permission": "r"
+                    }
+                  ],
+                  "expires_at": 1760604800
                 }
               },
               "example": {
@@ -1167,7 +1278,14 @@
                 "capabilities": [
                   "file.read"
                 ],
-                "expires_in_days": 7
+                "all_repos": false,
+                "repo_permissions": [
+                  {
+                    "repo_id": "…",
+                    "permission": "r"
+                  }
+                ],
+                "expires_at": 1760604800
               }
             }
           }
@@ -1237,7 +1355,8 @@
                       "example": 1760604800
                     },
                     "last_used_at": {
-                      "type": "null"
+                      "type": "integer",
+                      "example": 1760100000
                     }
                   },
                   "example": {
@@ -1256,7 +1375,7 @@
                     ],
                     "created_at": 1760000000,
                     "expires_at": 1760604800,
-                    "last_used_at": null
+                    "last_used_at": 1760100000
                   }
                 },
                 "example": {
@@ -1275,7 +1394,7 @@
                   ],
                   "created_at": 1760000000,
                   "expires_at": 1760604800,
-                  "last_used_at": null
+                  "last_used_at": 1760100000
                 }
               }
             }
@@ -1309,7 +1428,7 @@
       },
       "delete": {
         "summary": "Delete an API key",
-        "description": "Revokes the key immediately.\n\n**Response `200`** — `{\"success\": true}`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Revokes the key immediately.\n\n**Response `200`** — `{\"success\": true}`.\n\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "delete-api-keys-id",
         "tags": [
           "API keys and credentials"
@@ -1373,7 +1492,7 @@
     "/api/keys/catalog/": {
       "get": {
         "summary": "Get the capability catalog",
-        "description": "Returns the capabilities, presets and lifetime options, so a client can render\nthe same picker as the settings page.\n\nThe set of capabilities returned depends on whether the caller is an\nadministrator: the `admin.*` capabilities are only offered to admins.\n`max_ttl_days` is `0` when the server sets no upper bound. `implies` lists the\ntransitive capabilities the grant also confers.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Returns the capabilities, presets and lifetime options, so a client can render\nthe same picker as the settings page.\n\nThe set of capabilities returned depends on whether the caller is an\nadministrator: the `admin.*` capabilities are only offered to admins.\n`max_ttl_days` is `0` when the server sets no upper bound. `implies` lists the\ntransitive capabilities the grant also confers; each preset's `capabilities`\narray is already fully expanded, so it includes the implied entries.\n\nRequires an account session; API keys are rejected with `403`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "get-api-keys-catalog",
         "tags": [
           "API keys and credentials"
@@ -1447,25 +1566,37 @@
                         "properties": {
                           "id": {
                             "type": "string",
-                            "example": "readonly_all"
+                            "example": "webdav_rw"
                           },
                           "capabilities": {
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "example": "account.read"
+                              "example": "webdav.read"
                             },
                             "example": [
-                              "account.read"
+                              "webdav.read",
+                              "webdav.write"
                             ]
                           }
                         }
                       },
                       "example": [
                         {
-                          "id": "readonly_all",
+                          "id": "webdav_rw",
                           "capabilities": [
-                            "account.read"
+                            "webdav.read",
+                            "webdav.write"
+                          ]
+                        },
+                        {
+                          "id": "ci_upload",
+                          "capabilities": [
+                            "library.read",
+                            "file.read",
+                            "file.write",
+                            "upload_link.read",
+                            "upload_link.write"
                           ]
                         }
                       ]
@@ -1505,9 +1636,20 @@
                     ],
                     "presets": [
                       {
-                        "id": "readonly_all",
+                        "id": "webdav_rw",
                         "capabilities": [
-                          "account.read"
+                          "webdav.read",
+                          "webdav.write"
+                        ]
+                      },
+                      {
+                        "id": "ci_upload",
+                        "capabilities": [
+                          "library.read",
+                          "file.read",
+                          "file.write",
+                          "upload_link.read",
+                          "upload_link.write"
                         ]
                       }
                     ],
@@ -1537,9 +1679,20 @@
                   ],
                   "presets": [
                     {
-                      "id": "readonly_all",
+                      "id": "webdav_rw",
                       "capabilities": [
-                        "account.read"
+                        "webdav.read",
+                        "webdav.write"
+                      ]
+                    },
+                    {
+                      "id": "ci_upload",
+                      "capabilities": [
+                        "library.read",
+                        "file.read",
+                        "file.write",
+                        "upload_link.read",
+                        "upload_link.write"
                       ]
                     }
                   ],
@@ -1580,7 +1733,7 @@
     "/api/reindex-progress/": {
       "get": {
         "summary": "Reindex progress",
-        "description": "`state` is `running`, `completed` or `failed`. Only the task's creator or an\nadministrator can read it; others get `404`. Requires `search.reindex`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.\n\n**Seafile** — metadata config, tags, tag files, file tags, records and\nrelated-users are the documented upstream routes. The metadata *views*, columns,\ntag links, tag merge, the Seafile OCR endpoints and face-recognition endpoints\nare not implemented. Nanofile's optional `[ocr]` feature feeds its own full-text\nindex and is not this API. The search endpoints match the reference; the indexing\ncontrols are Nanofile's own `/api/` routes.",
+        "description": "`state` is `running`, `completed` or `failed`. `error` is `null` unless the task\nfailed, and `finished_at` is `null` until it ends, so a `running` task shows both\nas `null`; when the task ended, `finished_at` is a Unix timestamp. Only the\ntask's creator or an administrator can read it; others get `404`. Requires\n`search.reindex`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.\n\n**Seafile** — metadata config, tags, tag files, file tags, records and\nrelated-users are the documented upstream routes. The metadata *views*, columns,\ntag links, tag merge, the Seafile OCR endpoints and face-recognition endpoints\nare not implemented. Nanofile's optional `[ocr]` feature feeds its own full-text\nindex and is not this API. The search endpoints match the reference; the indexing\ncontrols are Nanofile's own `/api/` routes.",
         "operationId": "get-api-reindex-progress",
         "tags": [
           "Metadata and search"
@@ -1606,7 +1759,7 @@
                   "properties": {
                     "state": {
                       "type": "string",
-                      "example": "running"
+                      "example": "failed"
                     },
                     "repo_id": {
                       "type": "string",
@@ -1622,17 +1775,19 @@
                     },
                     "indexed": {
                       "type": "integer",
-                      "example": 0
+                      "example": 4
                     },
                     "skipped": {
                       "type": "integer",
                       "example": 0
                     },
                     "error": {
-                      "type": "null"
+                      "type": "string",
+                      "example": "reindex interrupted by a server restart"
                     },
                     "finished_at": {
-                      "type": "null"
+                      "type": "integer",
+                      "example": 1760000000
                     },
                     "creator_id": {
                       "type": "integer",
@@ -1640,26 +1795,26 @@
                     }
                   },
                   "example": {
-                    "state": "running",
+                    "state": "failed",
                     "repo_id": "…",
                     "done_count": 4,
                     "total": 10,
-                    "indexed": 0,
+                    "indexed": 4,
                     "skipped": 0,
-                    "error": null,
-                    "finished_at": null,
+                    "error": "reindex interrupted by a server restart",
+                    "finished_at": 1760000000,
                     "creator_id": 7
                   }
                 },
                 "example": {
-                  "state": "running",
+                  "state": "failed",
                   "repo_id": "…",
                   "done_count": 4,
                   "total": 10,
-                  "indexed": 0,
+                  "indexed": 4,
                   "skipped": 0,
-                  "error": null,
-                  "finished_at": null,
+                  "error": "reindex interrupted by a server restart",
+                  "finished_at": 1760000000,
                   "creator_id": 7
                 }
               }
@@ -2096,7 +2251,7 @@
     "/api/repos/{repo_id}/visibility/": {
       "put": {
         "summary": "Set a library's visibility",
-        "description": "The body sets `visibility` to `private`, `shared` or `public` (JSON or form).\n\n**Body** (JSON) — `{\"visibility\": \"public\"}`.\n\n`private` and `public` clear the listed users in the same operation; `shared`\nkeeps them (and an empty list is allowed). Encrypted libraries can only be\n`private`. Requires `library.update` and an administrator owner. This is a\nNanofile extension; the official clients have no endpoint for it.\n\n**Response `200`** — `{\"success\": true}`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "The body sets `visibility` to `private`, `shared` or `public` (JSON or form).\n\n**Body** (JSON) — `{\"visibility\": \"public\"}`.\n\n`private` and `public` clear the listed users in the same operation; `shared`\nkeeps them (and an empty list is allowed). Encrypted libraries can only be\n`private`. Requires `library.update`, and the caller must be both an administrator\nand the library's owner. This is a\nNanofile extension; the official clients have no endpoint for it.\n\n**Response `200`** — `{\"success\": true}`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "put-api-repos-repo-id-visibility",
         "tags": [
           "Sharing"
@@ -2698,7 +2853,7 @@
       },
       "post": {
         "summary": "Add user",
-        "description": "Administrator only. Accepts JSON or `application/x-www-form-urlencoded`\n(seahub's DRF view accepts both).\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `email` | yes | Login address; must be valid and unique. |\n| `password` | yes | Must satisfy `auth.password_min_length` and `require_strong_password`, like every other account-creation path. |\n| `is_staff` | no | Default `false`; stored as the account's administrator flag. |\n| `is_active` | no | Default `true`. |\n| `name` | no | Nickname, at most 64 characters and without `/`. |\n| `quota_total` | no | Megabytes; `0` means unlimited, omitted uses the server default. |\n| `role` | no | Only `\"\"` or `default`; Nanofile has no custom roles. |\n\n**Body** (JSON) — the fields above; a form body uses the same names.\n\n**Response `200`** — the created account in the list-item shape.\n\n`400` for an invalid email, an existing account (`User <email> already exists.`)\nor a password below the policy. Requires `admin.user.write`.\n\nSelf-registration is a separate web flow (`/accounts/register/`): it enforces\nthe registration mode, invitation codes, email verification and rate limits.\n\n**Seafile** — same route, body fields and response; `role` is restricted as\ndescribed.",
+        "description": "Administrator only. Accepts JSON or `application/x-www-form-urlencoded`\n(seahub's DRF view accepts both).\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `email` | yes | Login address; must be valid and unique. |\n| `password` | yes | Must satisfy `auth.password_min_length` and `require_strong_password`, like every other account-creation path. |\n| `is_staff` | no | Default `false`; stored as the account's administrator flag. |\n| `is_active` | no | Default `true`. |\n| `name` | no | Nickname, at most 64 bytes (UTF-8) and without `/`; a name in a multi-byte script can be well under 64 characters. |\n| `quota_total` | no | Megabytes; `0` means unlimited, omitted uses the server default. |\n| `role` | no | Only `\"\"` or `default`; Nanofile has no custom roles. |\n\n**Body** (JSON) — the fields above; a form body uses the same names.\n\n**Response `200`** — the created account in the list-item shape.\n\n`400` for an invalid email, an existing account (`User <email> already exists.`)\nor a password below the policy. Requires `admin.user.write`.\n\nSelf-registration is a separate web flow (`/accounts/register/`): it enforces\nthe registration mode, invitation codes, email verification and rate limits.\n\n**Seafile** — same route, body fields and response; `role` is restricted as\ndescribed.",
         "operationId": "post-api-v2-1-admin-users",
         "tags": [
           "Accounts and administration"
@@ -2720,6 +2875,14 @@
                     "type": "string",
                     "example": "password123"
                   },
+                  "is_staff": {
+                    "type": "boolean",
+                    "example": false
+                  },
+                  "is_active": {
+                    "type": "boolean",
+                    "example": true
+                  },
                   "name": {
                     "type": "string",
                     "example": "New User"
@@ -2727,20 +2890,30 @@
                   "quota_total": {
                     "type": "integer",
                     "example": 100
+                  },
+                  "role": {
+                    "type": "string",
+                    "example": "default"
                   }
                 },
                 "example": {
                   "email": "new.user@example.com",
                   "password": "password123",
+                  "is_staff": false,
+                  "is_active": true,
                   "name": "New User",
-                  "quota_total": 100
+                  "quota_total": 100,
+                  "role": "default"
                 }
               },
               "example": {
                 "email": "new.user@example.com",
                 "password": "password123",
+                "is_staff": false,
+                "is_active": true,
                 "name": "New User",
-                "quota_total": 100
+                "quota_total": 100,
+                "role": "default"
               }
             }
           }
@@ -3025,7 +3198,7 @@
       },
       "put": {
         "summary": "Update user info",
-        "description": "Administrator only; the segment is the email. A **partial** update: omitted\nfields keep their current values.\n\n| Field | Meaning |\n| --- | --- |\n| `is_staff` | Administrator flag. |\n| `is_active` | Deactivating revokes the account's sessions, sync tokens, API keys and outstanding capability URLs immediately. |\n| `quota_total` | Megabytes; `0` means unlimited. |\n| `name` | Nickname; an empty string clears it. |\n| `password` | New password, subject to the configured policy. |\n| `role` | Only `\"\"` or `default`. |\n\n**Body** (JSON) — any subset of the fields above; a form body uses the same names.\n\n**Response `200`** — the updated list item plus `\"update_status_tip\": \"\"` (this server sends no notification email). Requires `admin.user.write`.\n\n`login_id`, `contact_email`, `institution` and the Pro rate-limit fields have no\nstorage here and are ignored; there is no `keep_sharing` switch (deactivation\nkeeps shares, as it does in seahub's default mode).",
+        "description": "Administrator only; the segment is the email. A **partial** update: omitted\nfields keep their current values.\n\n| Field | Meaning |\n| --- | --- |\n| `is_staff` | Administrator flag. |\n| `is_active` | Deactivating revokes the account's sessions, sync tokens, API keys and outstanding capability URLs immediately. |\n| `quota_total` | Megabytes; `0` means unlimited. |\n| `name` | Nickname, at most 64 bytes (UTF-8); an empty string clears it. |\n| `password` | New password, subject to the configured policy. |\n| `role` | Only `\"\"` or `default`. |\n\n**Body** (JSON) — any subset of the fields above; a form body uses the same names.\n\n**Response `200`** — the updated list item plus `\"update_status_tip\": \"\"` (this server sends no notification email). Requires `admin.user.write`.\n\n`login_id`, `contact_email`, `institution` and the Pro rate-limit fields have no\nstorage here and are ignored; there is no `keep_sharing` switch (deactivation\nkeeps shares, as it does in seahub's default mode).",
         "operationId": "put-api-v2-1-admin-users-user-id",
         "tags": [
           "Accounts and administration"
@@ -3049,6 +3222,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "is_staff": {
+                    "type": "boolean",
+                    "example": false
+                  },
                   "is_active": {
                     "type": "boolean",
                     "example": false
@@ -3060,18 +3237,32 @@
                   "name": {
                     "type": "string",
                     "example": "Renamed"
+                  },
+                  "password": {
+                    "type": "string",
+                    "example": "password123"
+                  },
+                  "role": {
+                    "type": "string",
+                    "example": "default"
                   }
                 },
                 "example": {
+                  "is_staff": false,
                   "is_active": false,
                   "quota_total": 100,
-                  "name": "Renamed"
+                  "name": "Renamed",
+                  "password": "password123",
+                  "role": "default"
                 }
               },
               "example": {
+                "is_staff": false,
                 "is_active": false,
                 "quota_total": 100,
-                "name": "Renamed"
+                "name": "Renamed",
+                "password": "password123",
+                "role": "default"
               }
             }
           }
@@ -3277,7 +3468,7 @@
     "/api/v2.1/copy-move-task/": {
       "post": {
         "summary": "Copy or move task",
-        "description": "The desktop client's combined entry point.\n\nThe body is the batch body plus `\"operation\": \"copy\"` (default) or `\"move\"`.\n`src_repo_id` must equal `dst_repo_id`: cross-library operations\nreturn `400`.\n\n**Response `200`** — `{\"task_id\": \"…\"}`. Requires `file.write`.",
+        "description": "The desktop client's combined entry point.\n\nThe body is the batch body plus `\"operation\": \"copy\"` (default) or `\"move\"`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n`application/x-www-form-urlencoded` is also accepted, with the single-entry\nfields the official desktop client sends: `src_repo_id`, `src_parent_dir`,\n`dst_repo_id`, `dst_parent_dir`, `src_dirent_name` (one name instead of the\n`src_dirents` array), optional `dirent_type` (`file` or `dir`; any other value\nanswers `400`, and the server detects the type itself), and `operation`. The\nJSON body may likewise use `src_dirent_name` as a string in place of the array.\n\n`src_repo_id` must equal `dst_repo_id`: cross-library operations\nreturn `400`.\n\n**Response `200`** — `{\"task_id\": \"…\"}`. Requires `file.write`.",
         "operationId": "post-api-v2-1-copy-move-task",
         "tags": [
           "Files and batch operations"
@@ -4439,7 +4630,7 @@
     "/api/v2.1/repos/{repo_id}/dir/": {
       "get": {
         "summary": "List items in a directory (v2.1)",
-        "description": "The listing shape the mobile clients and the web interface use.\n\n`user_perm` equals every entry's `permission` (Nanofile has no per-folder\nshares). With `with_thumbnail=true` each file entry gains\n`encoded_thumbnail_src`, which is always the empty string; the clients treat\nthat as \"build the thumbnail URL yourself\". The recursive shape is not\nidentical: its entries carry no `starred`, and `with_thumbnail` has no effect on\nthem. A locked file carries the same five lock keys as the legacy listing.\nThe `oid`/`dir_perm` headers are set here too, with `dir_id` falling back to the\nall-zero sentinel for a headless library.\n\nRequires read permission and `file.read`.",
+        "description": "The listing shape the mobile clients and the web interface use.\n\n`user_perm` equals every entry's `permission` (Nanofile has no per-folder\nshares). With `with_thumbnail=true` each file entry gains\n`encoded_thumbnail_src`, which is always the empty string; the clients treat\nthat as \"build the thumbnail URL yourself\". The recursive shape is not\nidentical to the plain one: its entries carry no `starred`, and `with_thumbnail`\nhas no effect on them. A recursive listing that would exceed\n`server.max_propfind_entries` entries (default 100,000; `0` removes the cap)\nanswers `400` instead of returning a truncated list; the whole tree is assembled\nin memory. A locked file carries the same five lock keys as the legacy listing.\nThe `oid`/`dir_perm` headers are set here too, with `dir_id` falling back to the\nall-zero sentinel for a headless library.\n\nRequires read permission and `file.read`.",
         "operationId": "get-api-v2-1-repos-repo-id-dir",
         "tags": [
           "Directories"
@@ -4650,6 +4841,12 @@
                   ]
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -4930,7 +5127,7 @@
     "/api/v2.1/repos/{repo_id}/file-uploaded-bytes/": {
       "get": {
         "summary": "Uploaded bytes",
-        "description": "Resumable-upload state: how many bytes of this file the server already holds.\nA staged temp file's offset wins over the count of uploaded blocks.\n\n**Response `200`** — `{\"uploadedBytes\": 1048576}`, with\n`Accept-Ranges: bytes`.\n\nRequires `file.write`.",
+        "description": "Resumable-upload state. The field has two different meanings, and the larger\nvalue wins:\n\n- When a staged temp file exists for `parent_dir`/`file_name`, `uploadedBytes` is\n  that file's current length in bytes. Chunks may have arrived out of order, so\n  the length can exceed the number of bytes received contiguously; the final\n  commit requires every byte up to the declared size to be covered, and a gap\n  answers `400` (`resumable upload is incomplete: …`).\n- Otherwise it is not a byte count: it is the number of block ids in `blockids`\n  that this library already stores. `blockids` is a comma-separated list of block\n  ids, not JSON, and an absent or empty list means `0`.\n\n**Response `200`** — `{\"uploadedBytes\": 3145728}` (the staged temp file's length),\nwith `Accept-Ranges: bytes`.\n\nRequires `file.write`.",
         "operationId": "get-api-v2-1-repos-repo-id-file-uploaded-bytes",
         "tags": [
           "Uploads and downloads"
@@ -4983,17 +5180,23 @@
                   "properties": {
                     "uploadedBytes": {
                       "type": "integer",
-                      "example": 1048576
+                      "example": 3145728
                     }
                   },
                   "example": {
-                    "uploadedBytes": 1048576
+                    "uploadedBytes": 3145728
                   }
                 },
                 "example": {
-                  "uploadedBytes": 1048576
+                  "uploadedBytes": 3145728
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -5425,7 +5628,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/": {
       "get": {
         "summary": "Get metadata config",
-        "description": "Face recognition, summaries and views are reported off and cannot be enabled.\nRequires `metadata.read`.",
+        "description": "Face recognition and summaries are reported off and cannot be enabled;\n`show_view` is always `true`. Requires `metadata.read`.",
         "operationId": "get-api-v2-1-repos-repo-id-metadata",
         "tags": [
           "Metadata and search"
@@ -6019,7 +6222,7 @@
       },
       "put": {
         "summary": "Update a file's metadata record",
-        "description": "**Body** (JSON) — `{\"record_id\": \"…\", \"data\": {\"field\": \"value\"}}`. The `data`\nobject replaces the stored custom fields.\n\n**Response `200`** — `{\"success\": true}`. Requires `metadata.write`.",
+        "description": "**Body** (JSON) — `{\"record_id\": \"…\", \"data\": {\"field\": \"value\"}}`. Each key in\n`data` writes one custom field: a `null` value removes that field, and fields\nmissing from `data` keep their stored value (this is a merge, not a replacement).\n`_id` and `_tags` are ignored here; tags are changed through the file-tags\nendpoint.\n\n**Response `200`** — `{\"success\": true}`. Requires `metadata.write`.",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-record",
         "tags": [
           "Metadata and search"
@@ -6124,7 +6327,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/tag-files/{tag_id}/": {
       "get": {
         "summary": "List files carrying a tag",
-        "description": "Files and folders tagged with `tag_id`, in the metadata record shape.\n\nThe offset and limit follow the tag list's caps. Requires `tag.read`.",
+        "description": "Files and folders tagged with `tag_id`, in the metadata record shape.\n\n`start` and `limit` share the tag list's caps but have no defaults here: omit\n`limit` and every file carrying the tag is returned in one page, so pass an\nexplicit `limit` (at most 1000). Requires `tag.read`.",
         "operationId": "get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id",
         "tags": [
           "Metadata and search"
@@ -8334,7 +8537,7 @@
     "/api/v2.1/repos/{repo_id}/zip-task/": {
       "post": {
         "summary": "Start a ZIP download",
-        "description": "Creates a token for a zip archive of selected entries.\n\n**Body** — JSON `{\"parent_dir\": \"/\", \"dirents\": [\"a\", \"b\"]}`, or\n`multipart/form-data` with a `parent_dir` field and repeated `dirents` fields\n(what the web interface posts).\n\n**Response `200`** — `{\"zip_token\": \"…\"}`. The archive is fetched from\n[`GET /zip/{token}`](/nanofile/reference/api/transfers#get-zip-token).\n\nThe requested names are de-duplicated and bounded; an empty list is a `400`, a\nselection with no files a `404`, and exceeding the per-archive entry/byte caps\n`429`. Requires `file.read`.",
+        "description": "Creates a token for a zip archive of selected entries.\n\n**Body** — JSON `{\"parent_dir\": \"/\", \"dirents\": [\"a\", \"b\"]}`, or\n`multipart/form-data` with a `parent_dir` field and repeated `dirents` fields\n(what the web interface posts).\n\n**Response `200`** — `{\"zip_token\": \"…\"}`. The archive is fetched from\n[`GET /zip/{token}`](/nanofile/reference/api/transfers#get-zip-token).\n\nThe requested names are de-duplicated and capped at 1000, the same limit as the\nbatch endpoints (a longer list is a `400` `too many dirents`); an empty list is a\n`400`, a selection with no files a `404`, and exceeding the per-archive\nentry/byte caps `429`. Requires `file.read`.",
         "operationId": "post-api-v2-1-repos-repo-id-zip-task",
         "tags": [
           "Uploads and downloads"
@@ -8452,7 +8655,7 @@
     "/api/v2.1/repos/async-batch-copy-item/": {
       "post": {
         "summary": "Batch copy (asynchronous, v2.1)",
-        "description": "Same body as the synchronous copy. Starts a background task. `src_repo_id`\nmust equal `dst_repo_id`: cross-library copy returns `400`, because the task\nruns inside one library.\n\n**Response `200`** — `{\"task_id\": \"…\"}`. Poll it with\n[`query-copy-move-progress`](/nanofile/reference/api/operations/get-api-v2-1-query-copy-move-progress). Requires\n`file.write`.",
+        "description": "Same body as the synchronous copy. Starts a background task. `src_repo_id`\nmust equal `dst_repo_id`: cross-library copy returns `400`, because the task\nruns inside one library. `src_dirents` holds at most 1000 names; repeated names\nare applied once, and a longer list answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"task_id\": \"…\"}`. Poll it with\n[`query-copy-move-progress`](/nanofile/reference/api/operations/get-api-v2-1-query-copy-move-progress). Requires\n`file.write`.",
         "operationId": "post-api-v2-1-repos-async-batch-copy-item",
         "tags": [
           "Files and batch operations"
@@ -8572,7 +8775,7 @@
     "/api/v2.1/repos/async-batch-move-item/": {
       "post": {
         "summary": "Batch move (asynchronous, v2.1)",
-        "description": "Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:\ncross-library move returns `400`, because the task runs inside one library.\n\n**Response `200`** — `{\"task_id\": \"…\"}`.\nRequires `file.write`.",
+        "description": "Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:\ncross-library move returns `400`, because the task runs inside one library.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"task_id\": \"…\"}`.\nRequires `file.write`.",
         "operationId": "post-api-v2-1-repos-async-batch-move-item",
         "tags": [
           "Files and batch operations"
@@ -8692,7 +8895,7 @@
     "/api/v2.1/repos/batch-delete-item/": {
       "post": {
         "summary": "Batch delete files and folders (POST)",
-        "description": "**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`.\n\nBoth methods are accepted; the body is the same.\n\n**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`. Requires `file.delete`.\n\n**Seafile** — the official reference documents the `DELETE` form; Nanofile\naccepts both because the desktop client uses `DELETE` and the web UI `POST`.",
+        "description": "**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`.\n\nBoth methods are accepted; the body is the same.\n\n**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n`dirents` holds at most 1000 names; repeated names are applied once, and a longer\nlist answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"success\": true}`. Requires `file.delete`.\n\n**Seafile** — the official reference documents the `DELETE` form; Nanofile\naccepts both because the desktop client uses `DELETE` and the web UI `POST`.",
         "operationId": "post-api-v2-1-repos-batch-delete-item",
         "tags": [
           "Files and batch operations"
@@ -8766,6 +8969,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -8789,7 +8998,7 @@
       },
       "delete": {
         "summary": "Batch delete files and folders (DELETE)",
-        "description": "**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`.\n\nBoth methods are accepted; the body is the same.\n\n**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`. Requires `file.delete`.\n\n**Seafile** — the official reference documents the `DELETE` form; Nanofile\naccepts both because the desktop client uses `DELETE` and the web UI `POST`.",
+        "description": "**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n\n**Response `200`** — `{\"success\": true}`.\n\nBoth methods are accepted; the body is the same.\n\n**Body** (JSON) — `{\"repo_id\": \"…\", \"parent_dir\": \"/a\", \"dirents\": [\"one.txt\"]}`.\n`dirents` holds at most 1000 names; repeated names are applied once, and a longer\nlist answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"success\": true}`. Requires `file.delete`.\n\n**Seafile** — the official reference documents the `DELETE` form; Nanofile\naccepts both because the desktop client uses `DELETE` and the web UI `POST`.",
         "operationId": "delete-api-v2-1-repos-batch-delete-item",
         "tags": [
           "Files and batch operations"
@@ -8818,6 +9027,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -8843,7 +9058,7 @@
     "/api/v2.1/repos/sync-batch-copy-item/": {
       "post": {
         "summary": "Batch copy (synchronous, v2.1)",
-        "description": "Same body and limits as batch move.\n\n**Response `200`** — `{\"success\": true}`. Requires `file.write`.",
+        "description": "Same body and limits as batch move: at most 1000 names, repeated names applied\nonce, and a longer list answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"success\": true}`. Requires `file.write`.",
         "operationId": "post-api-v2-1-repos-sync-batch-copy-item",
         "tags": [
           "Files and batch operations"
@@ -8932,6 +9147,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -8957,7 +9178,7 @@
     "/api/v2.1/repos/sync-batch-move-item/": {
       "post": {
         "summary": "Batch move (synchronous, v2.1)",
-        "description": "`src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.\n**Response `200`** — `{\"success\": true}`. Requires `file.write`.",
+        "description": "`src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n**Response `200`** — `{\"success\": true}`. Requires `file.write`.",
         "operationId": "post-api-v2-1-repos-sync-batch-move-item",
         "tags": [
           "Files and batch operations"
@@ -9192,7 +9413,7 @@
     "/api/v2.1/share-links/": {
       "get": {
         "summary": "List share links (v2.1)",
-        "description": "Lists the caller's links. Both filters are optional; `path` is only meaningful\ntogether with `repo_id`, and then the caller must be able to read that library.\n\n**Response `200`** — an array of the same items as the legacy list.\n\nRequires `share_link.read`.",
+        "description": "Lists the caller's links. `repo_id` and `path` filter only when both are present:\nwith both, only the caller's links for that library at that exact path are\nreturned, the caller must be able to read the library (and a key must be bound to\nit). With either one missing, the filter is ignored and every link the caller\ncreated is returned.\n\n**Response `200`** — an array of the same items as the legacy list.\n\nRequires `share_link.read`.",
         "operationId": "get-api-v2-1-share-links",
         "tags": [
           "Sharing"
@@ -9324,7 +9545,7 @@
       },
       "post": {
         "summary": "Create a share link (v2.1)",
-        "description": "Accepts JSON or `application/x-www-form-urlencoded` (the desktop client posts a\nform).\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `repo_id` | yes | Library id. |\n| `path` | yes | Shared file or directory path. |\n| `password` | no | Access password. |\n| `expire_days` | no | Days until expiry. |\n| `expiration_time` | no | RFC 3339 expiry, used when `expire_days` is absent. |\n| `description` | no | Free text stored with the link. |\n\n**Body** (JSON) — the fields above; a form body uses the same names.\n\n`repo_name`, `username` and `password` are always `null`; `permissions` is fixed\n(links are download-only). Requires `share_link.write`.",
+        "description": "Accepts JSON or `application/x-www-form-urlencoded` (the desktop client posts a\nform).\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `repo_id` | yes | Library id. |\n| `path` | yes | Shared file or directory path. |\n| `password` | no | Access password. |\n| `expire_days` | no | Days until expiry. |\n| `expiration_time` | no | RFC 3339 expiry, used when `expire_days` is absent. |\n| `description` | no | Free text stored with the link. |\n\n**Body** (JSON) — the fields above; a form body uses the same names.\n\n`repo_name`, `username` and `password` are always `null`; `permissions` is fixed\n(links are download-only). Requires `share_link.write` and, for an API key,\nwrite-level access to the library (a read-only `r` binding answers `403`).\nEncrypted libraries answer `400`, and the server-wide\n`server.share_download_enabled` switch must be on.",
         "operationId": "post-api-v2-1-share-links",
         "tags": [
           "Sharing"
@@ -9504,6 +9725,12 @@
                   "description": null
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -10368,7 +10595,7 @@
     "/api/v2.1/upload-links/": {
       "get": {
         "summary": "List upload links (v2.1)",
-        "description": "Same optional filters as the share-link list.\n\n**Response `200`** — an array of upload-link items:\n\nRequires `upload_link.read`.",
+        "description": "Same filters as the share-link list: they apply only when both `repo_id` and\n`path` are present; otherwise all of the caller's upload links are returned.\n\n**Response `200`** — an array of upload-link items:\n\nRequires `upload_link.read`.",
         "operationId": "get-api-v2-1-upload-links",
         "tags": [
           "Sharing"
@@ -10480,7 +10707,7 @@
       },
       "post": {
         "summary": "Create an upload link (v2.1)",
-        "description": "Same fields and encodings as the share-link creation.\n\n**Body** (JSON) — the fields the share-link creation reads.\n\n**Response `200`** — the created link, with `link`, `ctime`, `obj_name` and the rest of the v2.1 fields.\n\nRequires `upload_link.write`.",
+        "description": "Same fields and encodings as the share-link creation.\n\n**Body** (JSON) — the fields the share-link creation reads.\n\n**Response `200`** — the created link, with `link`, `ctime`, `obj_name` and the rest of the v2.1 fields.\n\nRequires `upload_link.write` and write permission on the library (a read-only\nmember or a read-only API-key binding answers `403`). Encrypted libraries answer\n`400`, and the server-wide `server.share_upload_enabled` switch must be on.",
         "operationId": "post-api-v2-1-upload-links",
         "tags": [
           "Sharing"
@@ -10610,6 +10837,12 @@
                   "obj_name": "incoming"
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -10980,7 +11213,7 @@
     "/api/v2.1/upload-links/clean-invalid/": {
       "delete": {
         "summary": "Clean invalid upload links",
-        "description": "Deletes the caller's links whose library or path no longer exists.\n\n**Response `200`** — `{\"success\": true, \"deleted\": 2}`. Requires\n`upload_link.write`.",
+        "description": "Deletes the caller's expired upload links and links whose library no longer\nexists, returning how many were removed; paths are not checked, so a link whose\nfile or directory is gone is kept. A link in a library the credential may only\nread (a read-only API-key binding) is skipped and not counted.\n\n**Response `200`** — `{\"success\": true, \"deleted\": 2}`. Requires\n`upload_link.write`.",
         "operationId": "delete-api-v2-1-upload-links-clean-invalid",
         "tags": [
           "Sharing"
@@ -11635,7 +11868,7 @@
     "/api2/client-login/": {
       "post": {
         "summary": "One-time browser login token",
-        "description": "Mints a token for the desktop client's \"open in browser\" action. The client then\nopens `{site_url}/client-login/?token=…`, which shows a confirmation page; the\nbrowser is signed in only after the reader submits that form (a cross-site\nnavigation can never silently replace an existing session). The token is\nsingle-use and expires after 30 seconds.\n\n**Response `200`** — `{\"token\": \"…\"}`. Requires an account credential (session or\naccount token); API keys are rejected.",
+        "description": "Mints a token for the desktop client's \"open in browser\" action. The client then\nopens `{site_url}/client-login/?token=…`, which shows a confirmation page; the\nbrowser is signed in only after the user submits that form (a cross-site\nnavigation can never silently replace an existing session). The token is\nsingle-use and expires after 30 seconds.\n\n**Response `200`** — `{\"token\": \"…\"}`. Requires an account credential (session or\naccount token); API keys are rejected.",
         "operationId": "post-api2-client-login",
         "tags": [
           "Authentication"
@@ -11694,7 +11927,44 @@
         "tags": [
           "Authentication"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "shib_platform",
+            "in": "query",
+            "required": false,
+            "description": "Query parameter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shib_device_id",
+            "in": "query",
+            "required": false,
+            "description": "Query parameter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shib_device_name",
+            "in": "query",
+            "required": false,
+            "description": "Query parameter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shib_client_version",
+            "in": "query",
+            "required": false,
+            "description": "Query parameter.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful response.",
@@ -11733,7 +12003,7 @@
     "/api2/client-sso-link/{token}/": {
       "get": {
         "summary": "Poll a client SSO link",
-        "description": "Polls the state of an SSO link. Public, like the creation call.\n\n**Response `200`** — the poll answer once the browser confirms the flow:\n\nUnfinished links answer `{\"status\": \"waiting\"}`; one whose 300-second completion\nwindow has passed answers `{\"status\": \"error\"}`.\n\nUnknown tokens answer `404`. Once the browser completes the flow, every poll\nduring the following 300 seconds returns the same `success` and `apiToken`; the\nclient stores `apiToken` as its account token.",
+        "description": "Polls the state of an SSO link. Public, like the creation call.\n\n**Response `200`** — the poll answer once the browser confirms the flow:\n\nUnfinished links answer `{\"status\": \"waiting\"}`. The browser must confirm within\n300 seconds of first opening the link, or the confirmation is refused. The token\nitself expires one hour after creation; it is then deleted and every poll answers\n`404`, as polls for unknown tokens do. Once confirmed, polls answer the same\n`success` and `apiToken` until 300 seconds after the browser first opened the\nlink; after that the same token answers `{\"status\": \"error\"}`. The client stores\n`apiToken` as its account token.",
         "operationId": "get-api2-client-sso-link-token",
         "tags": [
           "Authentication"
@@ -11990,7 +12260,7 @@
     "/api2/devices/": {
       "get": {
         "summary": "List devices",
-        "description": "The Seafile-compatible device list. Nanofile returns one array containing every\ncredential row of the account, each tagged with a `kind` (`client`, `browser`,\n`sync_token`, `device_trust`), so a client that only reads the Seafile fields\nstill finds the client devices.\n\nRequires `device.read`.",
+        "description": "The Seafile-compatible device list. Nanofile returns one array containing every\ncredential row of the account, each tagged with a `kind`, so a client that only\nreads the Seafile fields still finds the client devices. `kind` is `client`,\n`browser_session`, `sync_token` or `device_trust`; the remaining fields depend on\nit:\n\n- `client` — `platform`, `device_id`, `device_name`, `client_version`,\n  `last_accessed` (`YYYY-MM-DD HH:MM`, UTC), `is_desktop_client`.\n- `browser_session` — `source`, `client`, `created_at`.\n- `sync_token` — `repo_id`, `repo_name`, `device_name`, `peer_ip`,\n  `client_version`, `created_at`, `last_sync_at`, `expires_at`.\n- `device_trust` — `device_id`, `device_name`, `created_at`, `expires_at`.\n\nEvery entry also carries `kind` and a stable, non-secret identifier `key`;\n`browser_session`, `sync_token` and `device_trust` entries carry the inventory\nrow `id` that `DELETE /api/credentials/{kind}/{id}/` takes.\n\nRequires `device.read`.",
         "operationId": "get-api2-devices",
         "tags": [
           "API keys and credentials"
@@ -12037,6 +12307,42 @@
                       "is_desktop_client": {
                         "type": "boolean",
                         "example": true
+                      },
+                      "id": {
+                        "type": "integer",
+                        "example": 1
+                      },
+                      "source": {
+                        "type": "string",
+                        "example": "web"
+                      },
+                      "client": {
+                        "type": "string",
+                        "example": "…"
+                      },
+                      "created_at": {
+                        "type": "integer",
+                        "example": 1760000000
+                      },
+                      "repo_id": {
+                        "type": "string",
+                        "example": "…"
+                      },
+                      "repo_name": {
+                        "type": "string",
+                        "example": "Docs"
+                      },
+                      "peer_ip": {
+                        "type": "string",
+                        "example": "192.0.2.10"
+                      },
+                      "last_sync_at": {
+                        "type": "integer",
+                        "example": 1760000000
+                      },
+                      "expires_at": {
+                        "type": "integer",
+                        "example": 1762592000
                       }
                     }
                   },
@@ -12050,6 +12356,36 @@
                       "client_version": "9.0.0",
                       "last_accessed": "2026-10-24 09:00",
                       "is_desktop_client": true
+                    },
+                    {
+                      "kind": "browser_session",
+                      "key": "browser:1",
+                      "id": 1,
+                      "source": "web",
+                      "client": "…",
+                      "created_at": 1760000000
+                    },
+                    {
+                      "kind": "sync_token",
+                      "key": "sync_token:1",
+                      "id": 1,
+                      "repo_id": "…",
+                      "repo_name": "Docs",
+                      "device_name": "laptop",
+                      "peer_ip": "192.0.2.10",
+                      "client_version": "9.0.0",
+                      "created_at": 1760000000,
+                      "last_sync_at": 1760000000,
+                      "expires_at": 1762592000
+                    },
+                    {
+                      "kind": "device_trust",
+                      "key": "device_trust:1",
+                      "id": 1,
+                      "device_id": "…",
+                      "device_name": "phone",
+                      "created_at": 1760000000,
+                      "expires_at": 1762592000
                     }
                   ]
                 },
@@ -12063,6 +12399,36 @@
                     "client_version": "9.0.0",
                     "last_accessed": "2026-10-24 09:00",
                     "is_desktop_client": true
+                  },
+                  {
+                    "kind": "browser_session",
+                    "key": "browser:1",
+                    "id": 1,
+                    "source": "web",
+                    "client": "…",
+                    "created_at": 1760000000
+                  },
+                  {
+                    "kind": "sync_token",
+                    "key": "sync_token:1",
+                    "id": 1,
+                    "repo_id": "…",
+                    "repo_name": "Docs",
+                    "device_name": "laptop",
+                    "peer_ip": "192.0.2.10",
+                    "client_version": "9.0.0",
+                    "created_at": 1760000000,
+                    "last_sync_at": 1760000000,
+                    "expires_at": 1762592000
+                  },
+                  {
+                    "kind": "device_trust",
+                    "key": "device_trust:1",
+                    "id": 1,
+                    "device_id": "…",
+                    "device_name": "phone",
+                    "created_at": 1760000000,
+                    "expires_at": 1762592000
                   }
                 ]
               }
@@ -12091,7 +12457,7 @@
       },
       "delete": {
         "summary": "Unlink a device",
-        "description": "Revokes a credential. Two addressings are accepted:\n\n- `platform` + `device_id` (form fields) unlink everything that device owns —\n  the shape the official clients post.\n- `kind` + `id` revoke one inventory row.\n\n**Response `200`** — `{\"success\": true}`. Requires `device.write`.\n\n**Seafile** — `GET`/`DELETE /api2/devices/` exist upstream with the same\naddressings; Nanofile's response adds the extra credential kinds and their\n`kind` tags. `api-keys` and `credentials` are Nanofile-only.",
+        "description": "Revokes a credential. Two addressings are accepted:\n\n- `platform` + `device_id` (form fields) unlink everything that device owns —\n  the shape the official clients post. The response counts what was removed:\n  `{\"success\": true, \"deleted_api_tokens\": 0, \"deleted_s2fa_tokens\": 0,\n  \"deleted_sync_tokens\": 1}`.\n- `kind` + `id` revoke one inventory row. The response names it:\n  `{\"success\": true, \"revoked\": \"sync_token\", \"id\": 1}`.\n\n**Response `200`** — `{\"success\": true, \"revoked\": \"sync_token\", \"id\": 1}` for the\n`kind` + `id` addressing; the `platform` + `device_id` addressing answers the\n`deleted_*` counters described above. Requires `device.write`.\n\n**Seafile** — `GET`/`DELETE /api2/devices/` exist upstream with the same\naddressings; Nanofile's response adds the extra credential kinds and their\n`kind` tags. `api-keys` and `credentials` are Nanofile-only.",
         "operationId": "delete-api2-devices",
         "tags": [
           "API keys and credentials"
@@ -12108,14 +12474,26 @@
                     "success": {
                       "type": "boolean",
                       "example": true
+                    },
+                    "revoked": {
+                      "type": "string",
+                      "example": "sync_token"
+                    },
+                    "id": {
+                      "type": "integer",
+                      "example": 1
                     }
                   },
                   "example": {
-                    "success": true
+                    "success": true,
+                    "revoked": "sync_token",
+                    "id": 1
                   }
                 },
                 "example": {
-                  "success": true
+                  "success": true,
+                  "revoked": "sync_token",
+                  "id": 1
                 }
               }
             }
@@ -12278,7 +12656,7 @@
     "/api2/repo_history_changes/{repo_id}/": {
       "get": {
         "summary": "Changes in a commit",
-        "description": "The file changes one commit introduced, grouped the way seahub's library history\nview expects.\n\nRequires `history.read`.\n\n**Seafile** — this is seahub's internal history endpoint (`ajax/repo/...`), not\nthe official reference's `GET /api/v2.1/repos/{repo_id}/history/`, which Nanofile\ndoes not implement.",
+        "description": "The file changes one commit introduced, grouped the way seahub's library history\nview expects.\n\nOnly files are compared, so `renamed_files`, `new_dirs` and `deleted_dirs` are\nalways empty arrays: a rename appears as a deletion plus an addition, and\ndirectory changes are not reported at all. Requires `history.read`.\n\n**Seafile** — this is seahub's internal history endpoint (`ajax/repo/...`), not\nthe official reference's `GET /api/v2.1/repos/{repo_id}/history/`, which Nanofile\ndoes not implement.",
         "operationId": "get-api2-repo-history-changes-repo-id",
         "tags": [
           "History, revisions and trash"
@@ -12350,20 +12728,8 @@
                     },
                     "new_dirs": {
                       "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string",
-                            "example": "/photos"
-                          }
-                        }
-                      },
-                      "example": [
-                        {
-                          "path": "/photos"
-                        }
-                      ]
+                      "items": {},
+                      "example": []
                     },
                     "deleted_dirs": {
                       "type": "array",
@@ -12381,11 +12747,7 @@
                     "deleted_files": [],
                     "modified_files": [],
                     "renamed_files": [],
-                    "new_dirs": [
-                      {
-                        "path": "/photos"
-                      }
-                    ],
+                    "new_dirs": [],
                     "deleted_dirs": []
                   }
                 },
@@ -12399,11 +12761,7 @@
                   "deleted_files": [],
                   "modified_files": [],
                   "renamed_files": [],
-                  "new_dirs": [
-                    {
-                      "path": "/photos"
-                    }
-                  ],
+                  "new_dirs": [],
                   "deleted_dirs": []
                 }
               }
@@ -12646,7 +13004,7 @@
       },
       "post": {
         "summary": "Create a library",
-        "description": "Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms\n(desktop client) or `multipart/form-data` (Android), chosen by `Content-Type`.\n\n**Body** (JSON) — `{\"name\": \"Docs\", \"desc\": \"Team documentation\"}`.\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `name` | yes | Library name. |\n| `desc` | no | Description. |\n| `repo_id` | no | Client-chosen UUID for a cloned library. |\n| `encrypted` | no | `1` marks an encrypted library. `magic`, `random_key`, `pwd_hash` or an `enc_version` of `2` or more also make it encrypted. |\n| `enc_version` | for encrypted libraries | Encryption version; only `2` and `4` are accepted. A value of `2` or more forces an encrypted library, it is not ignored. |\n| `magic`, `random_key`, `salt` | no | Encryption material a client computes itself. |\n| `pwd_hash`, `pwd_hash_algo`, `pwd_hash_params` | no | The Seafile 11+ password verifier triple, sent when `/api2/server-info/` advertised an algorithm. |\n| `passwd` | no | A plaintext password the server hashes itself. |\n\n**Response `200`** — the created library in the `GET /api2/repos/{repo_id}/` shape.\n\nRequires `library.create`. The sync daemon treats any other status as a\nfailure, so creation answers `200`, not `201`.\n\nAn encrypted library is created by a client, which alone holds the password; the\nserver stores `magic`/`random_key` (or the `pwd_hash` triple) and can never\ndecrypt its blocks. `passwd` is for clients that let the server derive those\nvalues.",
+        "description": "Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms\n(desktop client) or `multipart/form-data` (Android), chosen by `Content-Type`.\n\n**Body** (JSON) — `{\"name\": \"Docs\", \"desc\": \"Team documentation\"}`.\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `name` | yes | Library name. |\n| `desc` | no | Description. |\n| `repo_id` | no | Client-chosen UUID for a cloned library. |\n| `encrypted` | no | `1` marks an encrypted library. `magic`, `random_key` or an `enc_version` of `2` or more also make it encrypted; a `pwd_hash` only counts as encryption material when `pwd_hash_algo` is also present. |\n| `enc_version` | for encrypted libraries | Encryption version; only `2` and `4` are accepted. A value of `2` or more forces an encrypted library, it is not ignored. |\n| `magic`, `random_key`, `salt` | no | Encryption material a client computes itself: `magic` must be 64 hex characters, `random_key` 96, and `enc_version` 4 also requires a non-empty `salt`. When the `pwd_hash` triple is present, `magic` is dropped and the verifier is used instead. |\n| `pwd_hash`, `pwd_hash_algo`, `pwd_hash_params` | no | The Seafile 11+ password verifier triple, sent when `/api2/server-info/` advertised an algorithm. The three fields must be sent together: without `pwd_hash_algo` the hash and params are silently discarded, so a lone `pwd_hash` creates a plain library unless `magic`/`random_key` or `enc_version >= 2` says otherwise — and if that request also sends `encrypted: 1` it answers `400` (`magic must be 64 hex chars`). |\n| `passwd` | no | A plaintext password the server hashes itself. |\n\nEncryption material is taken from the request, never guessed: send the whole\n`pwd_hash` triple, or the client-side `magic`/`random_key`/`salt`, or a plaintext\n`passwd` and let the server derive the rest.\n\n**Response `200`** — the created library in the `GET /api2/repos/{repo_id}/` shape.\n\nRequires `library.create`. The sync daemon treats any other status as a\nfailure, so creation answers `200`, not `201`.\n\nAn encrypted library is created by a client, which alone holds the password; the\nserver stores `magic`/`random_key` (or the `pwd_hash` triple) and can never\ndecrypt its blocks. `passwd` is for clients that let the server derive those\nvalues.",
         "operationId": "post-api2-repos",
         "tags": [
           "Libraries"
@@ -12808,6 +13166,12 @@
                   "email": "user@example.com"
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -13148,7 +13512,7 @@
     "/api2/repos/{repo_id}/dir/": {
       "get": {
         "summary": "List items in a directory",
-        "description": "Lists one directory. The path is absolute; `/` is the root.\n\n| Query | Meaning |\n| --- | --- |\n| `p` | Directory path, default `/`. |\n| `t` | `f` files only, `d` directories only. Any other value is a `400`. |\n| `recursive` | `1` walks the whole subtree level by level (breadth-first). `_Internal` is hidden. |\n| `reloaddir` | Ignored on this endpoint; the write operations are on the same route. |\n\n**Response `200`** — a bare JSON array of dirents:\n\nDirectories come first, then files, each sorted by lowercased name — seahub's\ndisplay order, not the stored object order. Recursive listings expand level by\nlevel (breadth-first) and additionally carry `parent_dir`; file entries in both\nplain and recursive listings carry `modifier_name` and\n`modifier_contact_email`.\n\nA locked file additionally carries `is_locked: true`, `locked_by_me` (whether the\ncaller holds the lock), `lock_owner`, `lock_owner_name` and `lock_time` (a unix\ntimestamp). Unlocked entries omit all five keys, which the official clients read\nas \"not locked\". These fields are what let the desktop client offer **Unlock**\ninstead of **Lock**.\n\n**Headers** — `oid` is the listed directory's FS object id (40 hex characters),\nand `dir_perm` is `\"rw\"` or `\"r\"`. A library with no commit yet answers an empty\nlist with `oid: 0000000000000000000000000000000000000000`.\n\nRequires read permission and `file.read`.\n\n**Seafile** — same route, order and headers. `modifier_email` is present on every\nentry, where seahub records it for files only; the official clients ignore it on\na directory.",
+        "description": "Lists one directory. The path is absolute; `/` is the root.\n\n| Query | Meaning |\n| --- | --- |\n| `p` | Directory path, default `/`. |\n| `t` | `f` files only, `d` directories only. Any other value is a `400`. |\n| `recursive` | `1` walks the whole subtree level by level (breadth-first). `_Internal` is hidden. A listing that would exceed `server.max_propfind_entries` entries (default 100,000; `0` removes the cap) answers `400` instead of returning a truncated list. |\n| `reloaddir` | Ignored on this endpoint; the write operations are on the same route. |\n\n**Response `200`** — a bare JSON array of dirents:\n\nDirectories come first, then files, each sorted by lowercased name — seahub's\ndisplay order, not the stored object order. Recursive listings expand level by\nlevel (breadth-first) and additionally carry `parent_dir`; file entries in both\nplain and recursive listings carry `modifier_name` and\n`modifier_contact_email`.\n\nA locked file additionally carries `is_locked: true`, `locked_by_me` (whether the\ncaller holds the lock), `lock_owner`, `lock_owner_name` and `lock_time` (a unix\ntimestamp). Unlocked entries omit all five keys, which the official clients read\nas \"not locked\". These fields are what let the desktop client offer **Unlock**\ninstead of **Lock**.\n\n**Headers** — `oid` is the listed directory's FS object id (40 hex characters),\nand `dir_perm` is `\"rw\"` or `\"r\"`. A library with no commit yet answers an empty\nlist with `oid: 0000000000000000000000000000000000000000`.\n\nRequires read permission and `file.read`.\n\n**Seafile** — same route, order and headers. `modifier_email` is present on every\nentry, where seahub records it for files only; the official clients ignore it on\na directory.",
         "operationId": "get-api2-repos-repo-id-dir",
         "tags": [
           "Directories"
@@ -13460,7 +13824,7 @@
     "/api2/repos/{repo_id}/dir/shared_items/": {
       "get": {
         "summary": "List the user shares of a library",
-        "description": "Returns the library's user shares as a **bare array** — the shape the official\ndesktop client's share dialog parses. Nanofile previously used this route for\ndownload-link listings; those links are now listed by\n\n`user_info.name` is the account's email (the desktop client uses it as the\nusername); `nickname` is the display name. Requires `library.read`, and only an\nadministrator owner may call it.",
+        "description": "Returns the library's user shares as a **bare array** — the shape the official\ndesktop client's share dialog parses. Nanofile previously used this route for\ndownload-link listings; those links are now listed by\n\n`user_info.name` is the account's email (the desktop client uses it as the\nusername); `nickname` is the display name. Requires `library.read`, and only an\nadministrator who owns the library may call it.",
         "operationId": "get-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "Sharing"
@@ -13589,7 +13953,7 @@
       },
       "post": {
         "summary": "Change a user's permission",
-        "description": "The body carries `permission` (`r` or `rw`, form or JSON).\n\n**Body** (JSON) — `{\"permission\": \"rw\"}`.\n\nThe user must already be shared; an unknown share is `404`. Requires\n`library.update` and an administrator owner. **Response `200`** —\n`{\"success\": true}`.",
+        "description": "The body carries `permission` (`r` or `rw`, form or JSON).\n\n**Body** (JSON) — `{\"permission\": \"rw\"}`.\n\nThe user must already be shared; an unknown share is `404`. Requires\n`library.update`, and the caller must be both an administrator and the library's\nowner. **Response `200`** — `{\"success\": true}`.",
         "operationId": "post-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "Sharing"
@@ -13707,7 +14071,7 @@
       },
       "put": {
         "summary": "Share a library with a user",
-        "description": "Adds a user share, or replaces the permission if the user is already listed. The\nbody may be a form (`share_type=user&username=…&permission=r|rw`) as the desktop\nclient sends it, or JSON with the same fields. `permission` defaults to `r`.\nSharing a `private` library makes it `shared`.\n\n**Body** (form) — the fields the desktop client sends.\n\nA public library cannot also list users (`400`); clear its public visibility\nfirst. Encrypted libraries, the owner, unknown or inactive users, and any `p`\nother than `/` are rejected. Requires `library.update` and an administrator\nowner.\n\nThe envelope carries the added share item and an empty failure list.",
+        "description": "Adds a user share, or replaces the permission if the user is already listed. The\nbody may be a form (`share_type=user&username=…&permission=r|rw`) as the desktop\nclient sends it, or JSON with the same fields. `permission` defaults to `r`.\nSharing a `private` library makes it `shared`.\n\n**Body** (form) — the fields the desktop client sends.\n\nA public library cannot also list users (`400`); clear its public visibility\nfirst. Encrypted libraries, the owner, unknown or inactive users, and any `p`\nother than `/` are rejected. Requires `library.update`, and the caller must be\nboth an administrator and the library's owner.\n\nThe envelope carries the added share item and an empty failure list.",
         "operationId": "put-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "Sharing"
@@ -13911,7 +14275,7 @@
       },
       "delete": {
         "summary": "Remove a user share",
-        "description": "Removes the grant. Removing the last member of a `shared` library reverts it to\n`private`. The call is idempotent. Requires `library.update` and an\nadministrator owner. **Response `200`** — `{\"success\": true}`.",
+        "description": "Removes the grant. Removing the last member of a `shared` library reverts it to\n`private`. The call is idempotent. Requires `library.update` and an\nadministrator who also owns the library. **Response `200`** — `{\"success\": true}`.",
         "operationId": "delete-api2-repos-repo-id-dir-shared-items",
         "tags": [
           "Sharing"
@@ -14129,7 +14493,7 @@
     "/api2/repos/{repo_id}/download-info/": {
       "get": {
         "summary": "Download info",
-        "description": "The sync client's handshake: it returns the server-side library metadata plus a\nfresh sync token.\n\nFor an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`\nappear as applicable. Requires read permission and the `sync.token` capability;\nan API key also needs the library not to be a read-only binding. The token\ncarries no permission: sync writes are checked against the caller's current\nmembership. A read-only key cannot mint one for that binding, so it should\npresent the key itself as `Seafile-Repo-Token` for the sync protocol.",
+        "description": "The sync client's handshake: it returns the server-side library metadata plus a\nfresh sync token.\n\n`permission` is always present (`\"rw\"` or `\"r\"`); `encrypted` is `1` for an\nencrypted library and the empty string otherwise. `magic`, `random_key` and\n`salt` are always present and `null` for a plain library; an encrypted library\nfills them (or the `pwd_hash` verifier) as applicable. A library whose password\nis checked with a `pwd_hash` verifier reports `magic: null` and adds the\n`pwd_hash`, `pwd_hash_algo` and `pwd_hash_params` keys. Requires read permission\nand the `sync.token` capability; an API key also needs the library not to be a\nread-only binding. The token carries no permission: sync writes are checked\nagainst the caller's current membership. A read-only key cannot mint one for that\nbinding, so it should present the key itself as `Seafile-Repo-Token` for the sync\nprotocol.\n\nBecause this mints a credential on a `GET`, a browser session must send\n`X-CSRFToken`; bearer credentials need nothing extra.",
         "operationId": "get-api2-repos-repo-id-download-info",
         "tags": [
           "Libraries"
@@ -14169,6 +14533,10 @@
                       "type": "string",
                       "example": "user@example.com"
                     },
+                    "permission": {
+                      "type": "string",
+                      "example": "rw"
+                    },
                     "relay_id": {
                       "type": "null"
                     },
@@ -14186,6 +14554,15 @@
                       "type": "string",
                       "example": ""
                     },
+                    "magic": {
+                      "type": "null"
+                    },
+                    "random_key": {
+                      "type": "null"
+                    },
+                    "salt": {
+                      "type": "null"
+                    },
                     "repo_version": {
                       "type": "integer",
                       "example": 1
@@ -14196,11 +14573,15 @@
                     "repo_name": "Docs",
                     "token": "…",
                     "email": "user@example.com",
+                    "permission": "rw",
                     "relay_id": null,
                     "relay_addr": null,
                     "relay_port": null,
                     "enc_version": 0,
                     "encrypted": "",
+                    "magic": null,
+                    "random_key": null,
+                    "salt": null,
                     "repo_version": 1
                   }
                 },
@@ -14209,11 +14590,15 @@
                   "repo_name": "Docs",
                   "token": "…",
                   "email": "user@example.com",
+                  "permission": "rw",
                   "relay_id": null,
                   "relay_addr": null,
                   "relay_port": null,
                   "enc_version": 0,
                   "encrypted": "",
+                  "magic": null,
+                  "random_key": null,
+                  "salt": null,
                   "repo_version": 1
                 }
               }
@@ -14244,7 +14629,7 @@
     "/api2/repos/{repo_id}/file/": {
       "get": {
         "summary": "Download a file",
-        "description": "Returns a time-limited download URL, not the bytes (the bytes come from\n[`GET /repos/{repo_id}/files/{path}`](/nanofile/reference/api/operations/get-repos-repo-id-files-path)).\n\n| Query | Meaning |\n| --- | --- |\n| `p` | File path. |\n| `op` | `download` (default) and `view` both return the URL; `downloadblks` returns the block list. |\n\nThe `oid` response header is the file's FS object id. With\n`op=downloadblks` the body is instead:\n\n```json\n{ \"file_id\": \"…\", \"blklist\": [\"…\"], \"encrypted\": false, \"enc_version\": 0 }\n```\n\nRequires read permission and `file.read`. Encrypted libraries return encrypted\nblocks; the client decrypts them with the library password.\n\n**Seafile** — same route and operations.",
+        "description": "Returns a time-limited download URL, not the bytes (the bytes come from\n[`GET /repos/{repo_id}/files/{path}`](/nanofile/reference/api/operations/get-repos-repo-id-files-path)).\n\n| Query | Meaning |\n| --- | --- |\n| `p` | File path. |\n| `op` | `download` (default) and `view` both return the URL; `downloadblks` returns the block list. |\n\nThe `oid` response header is the file's FS object id. With\n`op=downloadblks` the body is instead:\n\n```json\n{ \"file_id\": \"…\", \"blklist\": [\"…\"], \"encrypted\": false, \"enc_version\": 0 }\n```\n\nRequires read permission and `file.read`. Encrypted libraries return encrypted\nblocks; the client decrypts them with the library password. Because this mints a\ndownload credential on a `GET`, a browser session must send `X-CSRFToken`; bearer\ncredentials need nothing extra.\n\n**Seafile** — same route and operations.",
         "operationId": "get-api2-repos-repo-id-file",
         "tags": [
           "Files and batch operations"
@@ -14438,7 +14823,7 @@
       },
       "put": {
         "summary": "Lock or unlock a file",
-        "description": "Locks or unlocks a file for other sync clients. The request body is a\nURL-encoded form with `operation=lock` or `operation=unlock`.\n\n**Body** (form) — `{\"operation\": \"lock\"}`.\n\n**Response `200`** — `{\"success\": true}`. Requires write permission and\n`file.write`. A lock is exclusive: locking a path another user holds answers\n`403` with the plain-text body `File <path> is locked`, and unlocking another\nuser's lock is also `403`. An unlock with no lock row is a success: the file is\nalready unlocked. Sync commits check locks by diffing the tree and reject a\ncommit that creates, edits, deletes, renames or moves a path held by another user\nwith the same `403` and plain-text body; commits that do not touch that path are\nunaffected. REST and WebDAV deletes check locks too and answer `423` with\n`{\"error_msg\": \"File <path> is locked\"}`. Uploads and overwrites do not consult\nlocks, so the last writer wins. A lock whose file is gone from the library is\nremoved, so it cannot block a later file at the same path.",
+        "description": "Locks or unlocks a file for other sync clients. The request body is a\nURL-encoded form with `operation=lock` or `operation=unlock`.\n\n**Body** (form) — `{\"operation\": \"lock\"}`.\n\n**Response `200`** — `{\"success\": true}`. Requires write permission and\n`file.write`. A lock is exclusive: locking a path another user holds answers\n`403` with the plain-text body `File <path> is locked`, and unlocking another\nuser's lock is also `403`. An unlock with no lock row is a success: the file is\nalready unlocked. Sync commits check locks by diffing the tree and reject a\ncommit that creates, edits, deletes, renames or moves a path held by another user\nwith the same `403` and plain-text body; commits that do not touch that path are\nunaffected. REST and WebDAV operations that delete, overwrite, rename or move a\nlocked entry — including a `replace=1` upload — check locks too and answer `423`\nwith `{\"error_msg\": \"File <path> is locked\"}` (WebDAV may send the status without\na body). An upload that does not replace the locked file lands under a fresh name\nand cannot touch the lock. A lock whose file is gone from the library is removed,\nso it cannot block a later file at the same path.",
         "operationId": "put-api2-repos-repo-id-file",
         "tags": [
           "Files and batch operations"
@@ -14822,7 +15207,7 @@
     "/api2/repos/{repo_id}/fileops/copy/": {
       "post": {
         "summary": "Copy several files",
-        "description": "**Body** (URL-encoded form) — `{\"file_names\": \"one.txt:two.txt\", \"dst_repo\": \"…\", \"dst_dir\": \"/target\"}`:\n`file_names` is colon-separated, `dst_repo` must be the same library and `dst_dir`\nis the destination directory.\n\n**Response `200`** — an array of the new entries:\n\nWith `reloaddir=true` the response is the **source** directory's listing.\nRequires `file.write`.",
+        "description": "**Body** (URL-encoded form) — `{\"file_names\": \"one.txt:two.txt\", \"dst_repo\": \"…\", \"dst_dir\": \"/target\"}`:\n`file_names` is colon-separated, `dst_repo` must be the same library and `dst_dir`\nis the destination directory. The list holds at most 1000 names; repeated names\nare applied once, and a longer list answers `400` (`too many dirents`).\n\n**Response `200`** — an array of the new entries:\n\nWith `reloaddir=true` the response is the **source** directory's listing.\nRequires `file.write`.",
         "operationId": "post-api2-repos-repo-id-fileops-copy",
         "tags": [
           "Files and batch operations"
@@ -14933,6 +15318,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -14958,7 +15349,7 @@
     "/api2/repos/{repo_id}/fileops/delete/": {
       "post": {
         "summary": "Delete several files",
-        "description": "Deletes several entries of one directory. The body is a URL-encoded form with\n`file_names`, a colon-separated list of names.\n\n**Body** (form) — `{\"file_names\": \"one.txt:two.txt\"}`.\n\n**Response `200`** — empty body, or the directory listing when `reloaddir=true`; an empty name list is a no-op returning `{}`.\n\nRequires write permission and `file.delete`.",
+        "description": "Deletes several entries of one directory. The body is a URL-encoded form with\n`file_names`, a colon-separated list of names.\n\n**Body** (form) — `{\"file_names\": \"one.txt:two.txt\"}`.\n\nThe list holds at most 1000 names; repeated names are applied once, and a longer\nlist answers `400` (`too many dirents`).\n\n**Response `200`** — empty body, or the directory listing when `reloaddir=true`; an empty name list is a no-op returning `{}`.\n\nRequires write permission and `file.delete`.",
         "operationId": "post-api2-repos-repo-id-fileops-delete",
         "tags": [
           "Files and batch operations"
@@ -15019,6 +15410,12 @@
           "200": {
             "description": "Successful response."
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -15044,7 +15441,7 @@
     "/api2/repos/{repo_id}/fileops/move/": {
       "post": {
         "summary": "Move several files",
-        "description": "Same request and response as copy, but moves. Moving inside one library is one\ncommit. Requires `file.write`.\n\n**Body** (form) — `{\"file_names\": \"one.txt:two.txt\", \"dst_repo\": \"…\", \"dst_dir\": \"/target\"}`.\n\n**Response `200`** — an array of the new entries, the same shape as copy:",
+        "description": "Same request and response as copy, but moves. Moving inside one library is one\ncommit. Requires `file.write`. The name list has the same cap: at most 1000\nnames, repeated names applied once, and a longer list answers `400`.\n\n**Body** (form) — `{\"file_names\": \"one.txt:two.txt\", \"dst_repo\": \"…\", \"dst_dir\": \"/target\"}`.\n\n**Response `200`** — an array of the new entries, the same shape as copy:",
         "operationId": "post-api2-repos-repo-id-fileops-move",
         "tags": [
           "Files and batch operations"
@@ -15155,6 +15552,12 @@
               }
             }
           },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -15180,7 +15583,7 @@
     "/api2/repos/{repo_id}/files/{file_id}/blks/{block_id}/download-link/": {
       "get": {
         "summary": "Block download link",
-        "description": "Returns an absolute URL that serves one block of a file, used by mobile clients\nthat download blocks individually.\n\n**Response `200`** — the URL as a JSON string, e.g.\n`\"https://files.example.com/blks/<token>/<block_id>\"`. Requires read permission\nand the `file.write` capability (the minted link is a transfer credential).\n\nUnlike seahub, the link is issued even when the account is over its storage\nquota; quota is enforced on the write paths only.",
+        "description": "Returns an absolute URL that serves one block of a file, used by mobile clients\nthat download blocks individually.\n\n**Response `200`** — the URL as a JSON string, e.g.\n`\"https://files.example.com/blks/<token>/<block_id>\"`. Requires read permission\nand the `file.write` capability (the minted link is a transfer credential).\nBecause this mints a credential on a `GET`, a browser session must send\n`X-CSRFToken`; bearer credentials need nothing extra.\n\nUnlike seahub, the link is issued even when the account is over its storage\nquota; quota is enforced on the write paths only.",
         "operationId": "get-api2-repos-repo-id-files-file-id-blks-block-id-download-link",
         "tags": [
           "Libraries"
@@ -15318,7 +15721,7 @@
     "/api2/repos/{repo_id}/update-blks-link/": {
       "get": {
         "summary": "Update blocks link",
-        "description": "The update counterpart of the upload-blocks link, for updating an existing file\nblock by block. Returns a URL on `/update-blks-api/<token>`, whose commit body\nnames the target with `target_file`.\n\n**Response `200`** — `\"https://files.example.com/update-blks-api/<token>\"`.\n\nRequires write permission and `file.write`.",
+        "description": "The update counterpart of the upload-blocks link, for updating an existing file\nblock by block. Encrypted libraries refuse it. Returns a URL on\n`/update-blks-api/<token>`, whose commit body names the target with\n`target_file`.\n\n**Response `200`** — `\"https://files.example.com/update-blks-api/<token>\"`.\n\nRequires write permission and `file.write`. Because this mints a credential on a\n`GET`, a browser session must send `X-CSRFToken`; bearer credentials need\nnothing extra.",
         "operationId": "get-api2-repos-repo-id-update-blks-link",
         "tags": [
           "Libraries"
@@ -15381,7 +15784,7 @@
     "/api2/repos/{repo_id}/update-link/": {
       "get": {
         "summary": "Update link",
-        "description": "Returns an absolute URL for updating existing files; the body is a JSON string,\nas for the upload link.\n\n**Response `200`** — `\"https://files.example.com/update-api/<token>\"`.\n\nRequires write permission and `file.write`.",
+        "description": "Returns an absolute URL for updating existing files; the body is a JSON string,\nas for the upload link.\n\n**Response `200`** — `\"https://files.example.com/update-api/<token>\"`.\n\nRequires write permission and `file.write`. Because this mints a credential on a\n`GET`, a browser session must send `X-CSRFToken`; bearer credentials need\nnothing extra.",
         "operationId": "get-api2-repos-repo-id-update-link",
         "tags": [
           "Libraries"
@@ -15453,7 +15856,7 @@
     "/api2/repos/{repo_id}/upload-blks-link/": {
       "get": {
         "summary": "Upload blocks link",
-        "description": "Returns the URL for the chunked block upload endpoints used by the mobile\nclients (`/upload-blks-api/<token>`). Encrypted libraries refuse it.\n\n**Response `200`** — `\"https://files.example.com/upload-blks-api/<token>\"`.\n\nRequires write permission and `file.write`.",
+        "description": "Returns the URL for the chunked block upload endpoints used by the mobile\nclients (`/upload-blks-api/<token>`). Encrypted libraries refuse it.\n\n**Response `200`** — `\"https://files.example.com/upload-blks-api/<token>\"`.\n\nRequires write permission and `file.write`. Because this mints a credential on a\n`GET`, a browser session must send `X-CSRFToken`; bearer credentials need\nnothing extra.",
         "operationId": "get-api2-repos-repo-id-upload-blks-link",
         "tags": [
           "Libraries"
@@ -15638,7 +16041,7 @@
     "/api2/repos/{repo_id}/upload-link/": {
       "get": {
         "summary": "Upload link",
-        "description": "Returns an absolute URL the caller posts files to.\n\n| Query | Meaning |\n| --- | --- |\n| `p` | Target directory, default `/`. |\n| `from` | `web` returns the browser form endpoint (`/upload-aj/<token>`); otherwise the client endpoint (`/upload-api/<token>`). |\n| `replace` | `1` asks the uploader to replace an existing file instead of failing. |\n\n**Response `200`** — the URL as a JSON string, e.g.\n`\"https://files.example.com/upload-aj/<token>\"` for `from=web`. Requires write\npermission and `file.write`. Unlike the anonymous upload links, this one is also\nminted for an encrypted library; the uploader must supply the library password\nfirst (`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload\nanswers\n`440`.\n\nThe link's token is valid for one directory; see\n[Uploads and downloads](/nanofile/reference/api/transfers#post-upload-api-token).",
+        "description": "Returns an absolute URL the caller posts files to.\n\n| Query | Meaning |\n| --- | --- |\n| `p` | Target directory, default `/`. |\n| `from` | `web` returns the browser form endpoint (`/upload-aj/<token>`); otherwise the client endpoint (`/upload-api/<token>`). |\n| `replace` | `1` asks the uploader to replace an existing file instead of failing. |\n\n**Response `200`** — the URL as a JSON string, e.g.\n`\"https://files.example.com/upload-aj/<token>\"` for `from=web`. Requires write\npermission and `file.write`. Unlike the anonymous upload links, this one is also\nminted for an encrypted library; the uploader must supply the library password\nfirst (`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload\nanswers\n`440`. Because this mints a credential on a `GET`, a browser session must send\n`X-CSRFToken`; bearer credentials need nothing extra.\n\nThe link's token is valid for one directory; see\n[Uploads and downloads](/nanofile/reference/api/transfers#post-upload-api-token).",
         "operationId": "get-api2-repos-repo-id-upload-link",
         "tags": [
           "Libraries"
@@ -15825,7 +16228,7 @@
     "/api2/search/": {
       "get": {
         "summary": "Search files in libraries",
-        "description": "The legacy, library-spanning search the desktop client uses.\n\n| Query | Meaning |\n| --- | --- |\n| `q` | Search text. Matches file names, and indexed content unless `search_filename_only` is true. |\n| `per_page` | Hits per page, default 10, maximum 100. |\n| `page` | Page number, default 1. |\n| `search_repo` | A library id, or a seahub scope keyword (`all`, `mine`, `shared`); empty searches everything visible. |\n| `search_filename_only` | Skip the full-text index. |\n\nBoth `last_modified` and `mtime` are emitted because the desktop client reads the\nformer and iOS the latter. Requires `search.read`. Rate limited per user per\nminute (`auth.search_max_per_minute`).\n\n**Seafile** — same route and envelope. The Pro-only filters (`search_type`,\n`obj_type`, `time_from`, `size_from`, `search_path`, `with_permission`) are\nignored, and the endpoint works with the full-text index disabled (filename\nmatches only).",
+        "description": "The legacy, library-spanning search the desktop client uses.\n\n| Query | Meaning |\n| --- | --- |\n| `q` | Search text. Matches file names, and indexed content unless `search_filename_only` is true. |\n| `per_page` | Hits per page, default 10, maximum 100. |\n| `page` | Page number, default 1. |\n| `search_repo` | A library id, or one of seahub's scope keywords (`all`, `mine`, `shared`, `group`, `public`, case-insensitive) — any keyword searches every library visible to the caller; empty does the same. |\n| `search_filename_only` | Skip the full-text index. |\n\nBoth `last_modified` and `mtime` are emitted because the desktop client reads the\nformer and iOS the latter. Requires `search.read`. Rate limited per user per\nminute (`auth.search_max_per_minute`).\n\n**Seafile** — same route and envelope. The Pro-only filters (`search_type`,\n`obj_type`, `time_from`, `size_from`, `search_path`, `with_permission`) are\nignored, and the endpoint works with the full-text index disabled (filename\nmatches only).",
         "operationId": "get-api2-search",
         "tags": [
           "Metadata and search"
@@ -16502,7 +16905,7 @@
     "/repos/{repo_id}/files/{path}": {
       "get": {
         "summary": "Download file bytes",
-        "description": "Streams a file's bytes with the caller's own credential (account token, session\nor API key). `dl=1` forces `Content-Disposition: attachment`; the default is\ninline, which is what the preview uses.\n\nSupports `Range` (single range; `416` carries `Content-Range: bytes */<size>`)\nand `If-None-Match` against a hash of the file's block list. A matching\nvalidator answers `304` before `Range` is considered. Because the URL is stable,\nthe response is `Cache-Control: private, no-cache`: an edit is revalidated, never\nserved from a week-old cache. Requires `file.read`.",
+        "description": "Streams a file's bytes with the caller's own credential (account token, session\nor API key). `dl=1` is Nanofile's alias for an attachment; `op` follows seahub's\n`FILE_SERVER_ROOT` convention, where `download` forces\n`Content-Disposition: attachment` (the official frontend's download button) and\n`view` forces inline (its preview). Any other `op` is a `400`. With neither\nparameter the response sets no `Content-Disposition`, so the browser decides.\n\nSupports `Range` (single range; `416` carries `Content-Range: bytes */<size>`)\nand `If-None-Match` against a hash of the file's block list. A matching\nvalidator answers `304` before `Range` is considered. Because the URL is stable,\nthe response is `Cache-Control: private, no-cache`: an edit is revalidated, never\nserved from a week-old cache. Requires `file.read`.",
         "operationId": "get-repos-repo-id-files-path",
         "tags": [
           "Uploads and downloads"
@@ -16538,6 +16941,19 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "op",
+            "in": "query",
+            "required": false,
+            "description": "One of: `view`, `download`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "view",
+                "download"
+              ]
+            }
           }
         ],
         "responses": {
@@ -16545,6 +16961,12 @@
             "description": "The file content, streamed as bytes.",
             "content": {
               "application/octet-stream": {}
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {

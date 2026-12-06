@@ -4,7 +4,7 @@
 
 `GET /api2/repos/{repo_id}/file/?p=<path>&op=<download|view|downloadblks>`
 
-返回有时效的下载 URL，不返回字节（字节来自 [`GET /repos/{repo_id}/files/{path}`](/zh/reference/api/transfers#get-repos-repo-id-files-path)）。
+返回带有效期的下载 URL，不返回字节（字节来自 [`GET /repos/{repo_id}/files/{path}`](/zh/reference/api/transfers#get-repos-repo-id-files-path)）。
 
 | 查询参数 | 含义 |
 | --- | --- |
@@ -23,7 +23,7 @@
 { "file_id": "…", "blklist": ["…"], "encrypted": false, "enc_version": 0 }
 ```
 
-需要读权限与 `file.read`。加密资料库返回加密块，由客户端用库密码解密。
+需要读权限与 `file.read`。加密资料库返回加密块，由客户端用库密码解密。由于这是在 `GET` 上签发下载凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 **Seafile** —— 路由与操作相同。
 
@@ -31,7 +31,7 @@
 
 `POST /api2/repos/{repo_id}/file/?p=<path>&reloaddir=<true|false>`
 
-Seafile 重载的文件接口。请求体形状决定操作：
+Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择操作：
 
 - **`multipart/form-data` 带 `file` 字段** —— 直接上传字节（网页界面与 Android）。`parent_dir` 指定目标目录，`replace=1` 覆盖，`operation=rename` 配 `newname` 则重命名 `p`。
 - **URL 编码表单** —— 以下几种之一：
@@ -64,7 +64,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 **请求体**（表单）—— `{"operation": "lock"}`。
 
-**响应 `200`** —— `{"success": true}`。需要写权限与 `file.write`。锁是排他的：对他人持有的路径加锁返回 `403` 与纯文本 `File <path> is locked`，解锁他人持有的锁同样返回 `403`。没有锁记录时解锁成功：文件本来就未锁定。同步提交按树 diff 检查锁，创建、编辑、删除、重命名或移动他人持有的路径时以同样的 `403` 纯文本拒绝；不涉及该路径的提交不受影响。REST 与 WebDAV 删除也检查锁，返回 `423` 与 `{"error_msg": "File <path> is locked"}`。上传与覆盖不查锁，后写者胜。锁对应的文件已从资料库消失时会被清除，因此不会阻塞之后同路径的新文件。
+**响应 `200`** —— `{"success": true}`。需要写权限与 `file.write`。锁是排他的：对他人持有的路径加锁返回 `403` 与纯文本 `File <path> is locked`，解锁他人持有的锁同样返回 `403`。没有锁记录时解锁成功：文件本来就未锁定。同步提交按树 diff 检查锁，创建、编辑、删除、重命名或移动他人持有的路径时以同样的 `403` 纯文本拒绝；不涉及该路径的提交不受影响。REST 与 WebDAV 中删除、覆盖、重命名或移动被锁条目（包括带 `replace=1` 的上传）同样查锁，返回 `423` 与 `{"error_msg": "File <path> is locked"}`（WebDAV 可能只返回状态码、不带正文）；不覆盖被锁文件的上传会落到新名称上，碰不到该锁。锁对应的文件已从资料库消失时会被清除，因此不会阻塞之后同路径的新文件。
 
 ## 删除文件 {#delete-api2-repos-repo-id-file}
 
@@ -175,9 +175,9 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `GET /api2/repos/{repo_id}/thumbnail/?p=<path>&size=<px>`
 
-返回图片缩略图（不透明用 JPEG，带透明用 PNG）。`size` 默认 48，最大 1024。响应带强 `ETag` 与 `Cache-Control: private, max-age=604800`；`If-None-Match` 命中 ETag 时返回 `304`。
+返回图片缩略图（不透明的图片输出 JPEG，含透明通道的图片输出 PNG）。`size` 默认 48，最大 1024。响应带强 `ETag` 与 `Cache-Control: private, max-age=604800`；`If-None-Match` 命中 ETag 时返回 `304`。
 
-需要 `file.read`。加密资料库无法生成缩略图：存储的是密文，尝试会失败而不是泄露内容。
+需要 `file.read`。加密资料库无法生成缩略图：存储的是密文，生成缩略图的尝试会失败，而不会泄露内容。
 
 ## 删除多个文件 {#post-api2-repos-repo-id-fileops-delete}
 
@@ -187,6 +187,8 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 **请求体**（表单）—— `{"file_names": "one.txt:two.txt"}`。
 
+名称列表最多 1000 个；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
+
 **响应 `200`** —— 空正文；`reloaddir=true` 时返回目录列表。空名称列表是无操作，返回 `{}`。
 
 需要写权限与 `file.delete`。
@@ -195,7 +197,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api2/repos/{repo_id}/fileops/copy/?p=<src-dir>&reloaddir=<bool>`
 
-**请求体**（URL 编码表单）—— `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`：`file_names` 为冒号分隔的名称，`dst_repo` 必须同一资料库，`dst_dir` 是目标目录。
+**请求体**（URL 编码表单）—— `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`：`file_names` 为冒号分隔的名称，`dst_repo` 必须同一资料库，`dst_dir` 是目标目录。名称列表最多 1000 个；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 
 **响应 `200`** —— 新条目数组：
 
@@ -209,7 +211,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api2/repos/{repo_id}/fileops/move/?p=<src-dir>&reloaddir=<bool>`
 
-请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。
+请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。名称列表上限相同：最多 1000 个，重复名称只执行一次，超过上限返回 `400`。
 
 **请求体**（表单）—— `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`。
 
@@ -235,13 +237,13 @@ Seafile 重载的文件接口。请求体形状决定操作：
 }
 ```
 
-`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。**响应 `200`** —— `{"success": true}`。需要 `file.write`。
+`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。**响应 `200`** —— `{"success": true}`。需要 `file.write`。
 
 ## 批量复制（同步，v2.1） {#post-api-v2-1-repos-sync-batch-copy-item}
 
 `POST /api/v2.1/repos/sync-batch-copy-item/`
 
-请求体与限制同批量移动。
+请求体与限制同批量移动：最多 1000 个名称，重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 
 **请求体**（JSON）
 
@@ -261,7 +263,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api/v2.1/repos/batch-delete-item/`
 
-**请求体**（JSON）—— `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`。
+**请求体**（JSON）—— `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`。`dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 
 **响应 `200`** —— `{"success": true}`。
 
@@ -269,7 +271,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 两种方法都接受，请求体相同。
 
-**请求体**（JSON）—— `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`。
+**请求体**（JSON）—— `{"repo_id": "…", "parent_dir": "/a", "dirents": ["one.txt"]}`。名称上限与去重同上。
 
 **响应 `200`** —— `{"success": true}`。需要 `file.delete`。
 
@@ -279,7 +281,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api/v2.1/repos/async-batch-copy-item/`
 
-请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。
+请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 
 **请求体**（JSON）
 
@@ -299,7 +301,7 @@ Seafile 重载的文件接口。请求体形状决定操作：
 
 `POST /api/v2.1/repos/async-batch-move-item/`
 
-请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。
+请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 
 **请求体**（JSON）
 
@@ -334,7 +336,11 @@ Seafile 重载的文件接口。请求体形状决定操作：
 }
 ```
 
-请求体是批量请求体加 `"operation": "copy"`（默认）或 `"move"`。`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。
+请求体是批量请求体加 `"operation": "copy"`（默认）或 `"move"`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
+
+也接受 `application/x-www-form-urlencoded`，即官方桌面客户端发送的单条目字段：`src_repo_id`、`src_parent_dir`、`dst_repo_id`、`dst_parent_dir`、`src_dirent_name`（单个名称，代替 `src_dirents` 数组）、可选的 `dirent_type`（`file` 或 `dir`；其他值返回 `400`，服务端会自行判断类型）以及 `operation`。JSON 请求体同样可以用字符串 `src_dirent_name` 代替数组。
+
+`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。
 
 **响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。
 

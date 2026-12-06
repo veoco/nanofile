@@ -13,7 +13,7 @@ Lists one directory. The path is absolute; `/` is the root.
 | --- | --- |
 | `p` | Directory path, default `/`. |
 | `t` | `f` files only, `d` directories only. Any other value is a `400`. |
-| `recursive` | `1` walks the whole subtree level by level (breadth-first). `_Internal` is hidden. |
+| `recursive` | `1` walks the whole subtree level by level (breadth-first). `_Internal` is hidden. A listing that would exceed `server.max_propfind_entries` entries (default 100,000; `0` removes the cap) answers `400` instead of returning a truncated list. |
 | `reloaddir` | Ignored on this endpoint; the write operations are on the same route. |
 
 **Response `200`** — a bare JSON array of dirents:
@@ -127,8 +127,11 @@ The listing shape the mobile clients and the web interface use.
 shares). With `with_thumbnail=true` each file entry gains
 `encoded_thumbnail_src`, which is always the empty string; the clients treat
 that as "build the thumbnail URL yourself". The recursive shape is not
-identical: its entries carry no `starred`, and `with_thumbnail` has no effect on
-them. A locked file carries the same five lock keys as the legacy listing.
+identical to the plain one: its entries carry no `starred`, and `with_thumbnail`
+has no effect on them. A recursive listing that would exceed
+`server.max_propfind_entries` entries (default 100,000; `0` removes the cap)
+answers `400` instead of returning a truncated list; the whole tree is assembled
+in memory. A locked file carries the same five lock keys as the legacy listing.
 The `oid`/`dir_perm` headers are set here too, with `dir_id` falling back to the
 all-zero sentinel for a headless library.
 

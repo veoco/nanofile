@@ -78,8 +78,11 @@ is refused, as is the call when share downloads are disabled
 
 `GET /api/v2.1/share-links/?repo_id=<id>&path=<path>`
 
-Lists the caller's links. Both filters are optional; `path` is only meaningful
-together with `repo_id`, and then the caller must be able to read that library.
+Lists the caller's links. `repo_id` and `path` filter only when both are present:
+with both, only the caller's links for that library at that exact path are
+returned, the caller must be able to read the library (and a key must be bound to
+it). With either one missing, the filter is ignored and every link the caller
+created is returned.
 
 **Response `200`** — an array of the same items as the legacy list.
 
@@ -153,7 +156,10 @@ form).
 ```
 
 `repo_name`, `username` and `password` are always `null`; `permissions` is fixed
-(links are download-only). Requires `share_link.write`.
+(links are download-only). Requires `share_link.write` and, for an API key,
+write-level access to the library (a read-only `r` binding answers `403`).
+Encrypted libraries answer `400`, and the server-wide
+`server.share_download_enabled` switch must be on.
 
 ## Create multiple share links {#post-api-v2-1-multi-share-links}
 
@@ -274,7 +280,8 @@ delete is idempotent); a link outside the API key's library scope is hidden as
 
 `GET /api/v2.1/upload-links/?repo_id=<id>&path=<path>`
 
-Same optional filters as the share-link list.
+Same filters as the share-link list: they apply only when both `repo_id` and
+`path` are present; otherwise all of the caller's upload links are returned.
 
 **Response `200`** — an array of upload-link items:
 
@@ -320,7 +327,9 @@ Same fields and encodings as the share-link creation.
 }
 ```
 
-Requires `upload_link.write`.
+Requires `upload_link.write` and write permission on the library (a read-only
+member or a read-only API-key binding answers `403`). Encrypted libraries answer
+`400`, and the server-wide `server.share_upload_enabled` switch must be on.
 
 ## Get an upload link {#get-api-v2-1-upload-links-token}
 
@@ -377,7 +386,10 @@ a boolean). Requires `upload_link.write`.
 
 `DELETE /api/v2.1/upload-links/clean-invalid/`
 
-Deletes the caller's links whose library or path no longer exists.
+Deletes the caller's expired upload links and links whose library no longer
+exists, returning how many were removed; paths are not checked, so a link whose
+file or directory is gone is kept. A link in a library the credential may only
+read (a read-only API-key binding) is skipped and not counted.
 
 **Response `200`** — `{"success": true, "deleted": 2}`. Requires
 `upload_link.write`.
@@ -586,7 +598,7 @@ download-link listings; those links are now listed by
 
 `user_info.name` is the account's email (the desktop client uses it as the
 username); `nickname` is the display name. Requires `library.read`, and only an
-administrator owner may call it.
+administrator who owns the library may call it.
 
 ### Share a library with a user {#put-api2-repos-repo-id-dir-shared-items}
 
@@ -609,8 +621,8 @@ Sharing a `private` library makes it `shared`.
 
 A public library cannot also list users (`400`); clear its public visibility
 first. Encrypted libraries, the owner, unknown or inactive users, and any `p`
-other than `/` are rejected. Requires `library.update` and an administrator
-owner.
+other than `/` are rejected. Requires `library.update`, and the caller must be
+both an administrator and the library's owner.
 
 The envelope carries the added share item and an empty failure list.
 
@@ -645,8 +657,8 @@ The body carries `permission` (`r` or `rw`, form or JSON).
 **Body** (JSON) — `{"permission": "rw"}`.
 
 The user must already be shared; an unknown share is `404`. Requires
-`library.update` and an administrator owner. **Response `200`** —
-`{"success": true}`.
+`library.update`, and the caller must be both an administrator and the library's
+owner. **Response `200`** — `{"success": true}`.
 
 ### Remove a user share {#delete-api2-repos-repo-id-dir-shared-items}
 
@@ -654,7 +666,7 @@ The user must already be shared; an unknown share is `404`. Requires
 
 Removes the grant. Removing the last member of a `shared` library reverts it to
 `private`. The call is idempotent. Requires `library.update` and an
-administrator owner. **Response `200`** — `{"success": true}`.
+administrator who also owns the library. **Response `200`** — `{"success": true}`.
 
 ### Leave a shared library {#delete-api2-beshared-repos-repo-id}
 
@@ -687,7 +699,8 @@ The body sets `visibility` to `private`, `shared` or `public` (JSON or form).
 
 `private` and `public` clear the listed users in the same operation; `shared`
 keeps them (and an empty list is allowed). Encrypted libraries can only be
-`private`. Requires `library.update` and an administrator owner. This is a
+`private`. Requires `library.update`, and the caller must be both an administrator
+and the library's owner. This is a
 Nanofile extension; the official clients have no endpoint for it.
 
 **Response `200`** — `{"success": true}`.

@@ -14,12 +14,12 @@
   "deleted_files": [],
   "modified_files": [],
   "renamed_files": [],
-  "new_dirs": [{ "path": "/photos" }],
+  "new_dirs": [],
   "deleted_dirs": []
 }
 ```
 
-需要 `history.read`。
+这里只比较文件，因此 `renamed_files`、`new_dirs` 与 `deleted_dirs` 永远是空数组：重命名表现为一次删除加一次新增，目录变更完全不报告。需要 `history.read`。
 
 **Seafile** —— 这是 seahub 的内部历史接口（`ajax/repo/...`），不是官方参考的 `GET /api/v2.1/repos/{repo_id}/history/`，后者 Nanofile 没有实现。
 

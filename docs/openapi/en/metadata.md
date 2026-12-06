@@ -23,8 +23,8 @@ Source: `server/src/handler/metadata.rs`, `server/src/handler/search.rs`,
 }
 ```
 
-Face recognition, summaries and views are reported off and cannot be enabled.
-Requires `metadata.read`.
+Face recognition and summaries are reported off and cannot be enabled;
+`show_view` is always `true`. Requires `metadata.read`.
 
 ## Enable or disable metadata {#put-api-v2-1-repos-repo-id-metadata}
 
@@ -164,7 +164,9 @@ Files and folders tagged with `tag_id`, in the metadata record shape.
 }
 ```
 
-The offset and limit follow the tag list's caps. Requires `tag.read`.
+`start` and `limit` share the tag list's caps but have no defaults here: omit
+`limit` and every file carrying the tag is returned in one page, so pass an
+explicit `limit` (at most 1000). Requires `tag.read`.
 
 ## Set a file's tags {#put-api-v2-1-repos-repo-id-metadata-file-tags}
 
@@ -222,8 +224,11 @@ custom fields are merged into the record object. `file_name` may be sent as
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/record/`
 
-**Body** (JSON) — `{"record_id": "…", "data": {"field": "value"}}`. The `data`
-object replaces the stored custom fields.
+**Body** (JSON) — `{"record_id": "…", "data": {"field": "value"}}`. Each key in
+`data` writes one custom field: a `null` value removes that field, and fields
+missing from `data` keep their stored value (this is a merge, not a replacement).
+`_id` and `_tags` are ignored here; tags are changed through the file-tags
+endpoint.
 
 **Response `200`** — `{"success": true}`. Requires `metadata.write`.
 
@@ -256,7 +261,7 @@ The legacy, library-spanning search the desktop client uses.
 | `q` | Search text. Matches file names, and indexed content unless `search_filename_only` is true. |
 | `per_page` | Hits per page, default 10, maximum 100. |
 | `page` | Page number, default 1. |
-| `search_repo` | A library id, or a seahub scope keyword (`all`, `mine`, `shared`); empty searches everything visible. |
+| `search_repo` | A library id, or one of seahub's scope keywords (`all`, `mine`, `shared`, `group`, `public`, case-insensitive) — any keyword searches every library visible to the caller; empty does the same. |
 | `search_filename_only` | Skip the full-text index. |
 
 **Response `200`**
@@ -373,20 +378,23 @@ is rate limited per user per hour (`auth.reindex_max_per_hour`).
 
 ```json
 {
-  "state": "running",
+  "state": "failed",
   "repo_id": "…",
   "done_count": 4,
   "total": 10,
-  "indexed": 0,
+  "indexed": 4,
   "skipped": 0,
-  "error": null,
-  "finished_at": null,
+  "error": "reindex interrupted by a server restart",
+  "finished_at": 1760000000,
   "creator_id": 7
 }
 ```
 
-`state` is `running`, `completed` or `failed`. Only the task's creator or an
-administrator can read it; others get `404`. Requires `search.reindex`.
+`state` is `running`, `completed` or `failed`. `error` is `null` unless the task
+failed, and `finished_at` is `null` until it ends, so a `running` task shows both
+as `null`; when the task ended, `finished_at` is a Unix timestamp. Only the
+task's creator or an administrator can read it; others get `404`. Requires
+`search.reindex`.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 

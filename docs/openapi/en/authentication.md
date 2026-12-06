@@ -82,7 +82,7 @@ token to revoke.
 
 Mints a token for the desktop client's "open in browser" action. The client then
 opens `{site_url}/client-login/?token=…`, which shows a confirmation page; the
-browser is signed in only after the reader submits that form (a cross-site
+browser is signed in only after the user submits that form (a cross-site
 navigation can never silently replace an existing session). The token is
 single-use and expires after 30 seconds.
 
@@ -91,7 +91,7 @@ account token); API keys are rejected.
 
 ## Create a client SSO link {#post-api2-client-sso-link}
 
-`POST /api2/client-sso-link/`
+`POST /api2/client-sso-link/?shib_platform=&shib_device_id=&shib_device_name=&shib_client_version=`
 
 Starts the browser-based single sign-on flow used by the official clients. This
 endpoint is anonymous by protocol: the mobile clients post no body and no
@@ -126,12 +126,13 @@ Polls the state of an SSO link. Public, like the creation call.
 { "status": "success", "username": "user@example.com", "apiToken": "…" }
 ```
 
-Unfinished links answer `{"status": "waiting"}`; one whose 300-second completion
-window has passed answers `{"status": "error"}`.
-
-Unknown tokens answer `404`. Once the browser completes the flow, every poll
-during the following 300 seconds returns the same `success` and `apiToken`; the
-client stores `apiToken` as its account token.
+Unfinished links answer `{"status": "waiting"}`. The browser must confirm within
+300 seconds of first opening the link, or the confirmation is refused. The token
+itself expires one hour after creation; it is then deleted and every poll answers
+`404`, as polls for unknown tokens do. Once confirmed, polls answer the same
+`success` and `apiToken` until 300 seconds after the browser first opened the
+link; after that the same token answers `{"status": "error"}`. The client stores
+`apiToken` as its account token.
 
 ## Report a wiped device {#post-api2-device-wiped}
 

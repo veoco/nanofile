@@ -166,7 +166,7 @@ Administrator only. Accepts JSON or `application/x-www-form-urlencoded`
 | `password` | yes | Must satisfy `auth.password_min_length` and `require_strong_password`, like every other account-creation path. |
 | `is_staff` | no | Default `false`; stored as the account's administrator flag. |
 | `is_active` | no | Default `true`. |
-| `name` | no | Nickname, at most 64 characters and without `/`. |
+| `name` | no | Nickname, at most 64 bytes (UTF-8) and without `/`; a name in a multi-byte script can be well under 64 characters. |
 | `quota_total` | no | Megabytes; `0` means unlimited, omitted uses the server default. |
 | `role` | no | Only `""` or `default`; Nanofile has no custom roles. |
 
@@ -176,8 +176,11 @@ Administrator only. Accepts JSON or `application/x-www-form-urlencoded`
 {
   "email": "new.user@example.com",
   "password": "password123",
+  "is_staff": false,
+  "is_active": true,
   "name": "New User",
-  "quota_total": 100
+  "quota_total": 100,
+  "role": "default"
 }
 ```
 
@@ -255,7 +258,7 @@ fields keep their current values.
 | `is_staff` | Administrator flag. |
 | `is_active` | Deactivating revokes the account's sessions, sync tokens, API keys and outstanding capability URLs immediately. |
 | `quota_total` | Megabytes; `0` means unlimited. |
-| `name` | Nickname; an empty string clears it. |
+| `name` | Nickname, at most 64 bytes (UTF-8); an empty string clears it. |
 | `password` | New password, subject to the configured policy. |
 | `role` | Only `""` or `default`. |
 
@@ -263,9 +266,12 @@ fields keep their current values.
 
 ```json
 {
+  "is_staff": false,
   "is_active": false,
   "quota_total": 100,
-  "name": "Renamed"
+  "name": "Renamed",
+  "password": "password123",
+  "role": "default"
 }
 ```
 

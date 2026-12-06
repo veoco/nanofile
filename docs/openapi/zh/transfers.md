@@ -2,19 +2,22 @@
 
 ## 下载文件字节 {#get-repos-repo-id-files-path}
 
-`GET /repos/{repo_id}/files/{path}?dl=<0|1>`
+`GET /repos/{repo_id}/files/{path}?dl=<0|1>&op=<view|download>`
 
-用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 强制 `Content-Disposition: attachment`；默认内联，供预览使用。
+用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 是 Nanofile 强制附件的别名；`op` 沿用 seahub 的 `FILE_SERVER_ROOT` 约定：`download` 强制 `Content-Disposition: attachment`（官方前端的下载按钮），`view` 强制内联（官方前端的预览）。其他 `op` 返回 `400`。两个参数都不给时，响应不设置 `Content-Disposition`，由浏览器决定。
 
 支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。
 
 ## 已上传字节 {#get-api-v2-1-repos-repo-id-file-uploaded-bytes}
 
-`GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/?file_name=<name>&parent_dir=<dir>&blockids=<json>`
+`GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/?file_name=<name>&parent_dir=<dir>&blockids=<block_id>,<block_id>`
 
-断点续传状态：服务器已经持有该文件的多少字节。暂存临时文件的实际偏移优先于已上传块数。
+断点续传状态。该字段有两种含义，取两者中较大的值：
 
-**响应 `200`** —— `{"uploadedBytes": 1048576}`，带 `Accept-Ranges: bytes`。
+- 当 `parent_dir`/`file_name` 对应的暂存临时文件存在时，`uploadedBytes` 是该文件的当前长度（字节）。分块可能乱序到达，所以这个长度可能大于已连续收到的字节数；最终提交要求直到声明大小的每个字节都被覆盖，有缺口时返回 `400`（`resumable upload is incomplete: …`）。
+- 否则它不是字节数，而是 `blockids` 中本资料库已存储的块 id 个数。`blockids` 是逗号分隔的块 id 列表，不是 JSON；省略或空列表时为 `0`。
+
+**响应 `200`** —— `{"uploadedBytes": 3145728}`（暂存临时文件的长度），带 `Accept-Ranges: bytes`。
 
 需要 `file.write`。
 
@@ -28,4 +31,4 @@
 
 **响应 `200`** —— `{"zip_token": "…"}`。压缩包从 [`GET /zip/{token}`](#get-zip-token) 取。
 
-请求的名称会去重并限制数量；空列表返回 `400`，选不出文件返回 `404`，超过单包条目/字节上限返回 `429`。需要 `file.read`。
+请求的名称会去重，数量上限为 1000（与批量接口相同，超出返回 `400` `too many dirents`）；空列表返回 `400`，所选条目中没有任何文件时返回 `404`，超过单包条目/字节上限返回 `429`。需要 `file.read`。

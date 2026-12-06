@@ -67,7 +67,7 @@
 
 `GET /api/v2.1/share-links/?repo_id=<id>&path=<path>`
 
-列出调用者的链接。两个过滤参数都可选；`path` 只有在同时给 `repo_id` 时才有意义，且调用者必须能读该资料库。
+列出调用者的链接。`repo_id` 与 `path` 只有同时给出时才会过滤：两者都给出时，只返回该资料库中该精确路径下调用者创建的链接，且调用者必须能读该资料库（API 密钥还必须绑定该库）。只给其中一个时过滤条件会被忽略，返回调用者创建的全部链接。
 
 **响应 `200`** —— 与旧版列表相同的条目数组。
 
@@ -139,7 +139,7 @@
 }
 ```
 
-`repo_name`、`username`、`password` 永远是 `null`；`permissions` 固定（链接只读）。需要 `share_link.write`。
+`repo_name`、`username`、`password` 永远是 `null`；`permissions` 固定（链接只读）。需要 `share_link.write`；用 API 密钥调用时还要求对目标库有写级访问（只读 `r` 绑定返回 `403`）。加密资料库返回 `400`，且服务器级的 `server.share_download_enabled` 开关必须开启。
 
 ## 创建多条分享链接 {#post-api-v2-1-multi-share-links}
 
@@ -185,7 +185,7 @@
 
 `GET /api/v2.1/share-links/{token}/`
 
-调用者的一条链接，detail 形状：创建形状去掉 `s_type`。需要 `share_link.read`；别人的链接返回 `404`。
+调用者的一条链接，详情形状：创建形状去掉 `s_type`。需要 `share_link.read`；别人的链接返回 `404`。
 
 **响应 `200`**
 
@@ -255,7 +255,7 @@
 
 `GET /api/v2.1/upload-links/?repo_id=<id>&path=<path>`
 
-过滤参数同分享链接列表。
+过滤参数同分享链接列表：只有 `repo_id` 与 `path` 同时给出时才生效；否则返回调用者的全部上传链接。
 
 **响应 `200`** —— 上传链接条目数组：
 
@@ -301,7 +301,7 @@
 }
 ```
 
-需要 `upload_link.write`。
+需要 `upload_link.write` 与资料库写权限（只读成员或只读的 API 密钥绑定返回 `403`）。加密资料库返回 `400`，且服务器级的 `server.share_upload_enabled` 开关必须开启。
 
 ## 获取上传链接 {#get-api-v2-1-upload-links-token}
 
@@ -357,7 +357,7 @@
 
 `DELETE /api/v2.1/upload-links/clean-invalid/`
 
-删除调用者那些资料库或路径已不存在的链接。
+删除调用者已过期的上传链接，以及资料库已不存在的上传链接，返回删除的数量；这里从不检查路径，所以目标文件或目录已消失的链接会被保留。凭据对该链接所属资料库只有读权限（例如只读的 API 密钥绑定）时，该链接会被跳过、不计入数量。
 
 **响应 `200`** —— `{"success": true, "deleted": 2}`。需要 `upload_link.write`。
 
@@ -375,7 +375,7 @@
 
 `GET /api/v2.1/repos/{repo_id}/upload-links/`
 
-为一个资料库中调用者自己创建的上传链接；不返回其他用户创建的链接。
+列出调用者为某个资料库创建的上传链接；不返回其他用户创建的链接。
 
 **响应 `200`** —— 上传链接条目数组。
 
@@ -545,13 +545,13 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 ]
 ```
 
-`user_info.name` 是账号邮箱（桌面客户端把它当用户名），`nickname` 是显示名。需要 `library.read`，且只有管理员 owner 可以调用。
+`user_info.name` 是账号邮箱（桌面客户端把它当用户名），`nickname` 是显示名。需要 `library.read`，且只有同时是管理员和资料库所有者的账号可以调用。
 
 ### 把资料库共享给用户 {#put-api2-repos-repo-id-dir-shared-items}
 
 `PUT /api2/repos/{repo_id}/dir/shared_items/?p=/`
 
-新增用户共享；已存在则替换权限。body 可以是桌面客户端发送的表单（`share_type=user&username=…&permission=r|rw`），也可以是同名字段的 JSON。`permission` 默认 `r`。把 `private` 库共享出去会同时变成 `shared`。
+新增用户共享；已存在则替换权限。请求体可以是桌面客户端发送的表单（`share_type=user&username=…&permission=r|rw`），也可以是同名字段的 JSON。`permission` 默认 `r`。把 `private` 库共享出去会同时变成 `shared`。
 
 **请求体**（表单）—— 桌面客户端发送的字段。
 
@@ -563,7 +563,7 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 }
 ```
 
-公开库不能再列用户（`400`），需先取消公开；加密库、owner 自己、未知/停用用户、非 `/` 的 `p` 都会被拒。需要 `library.update` 与管理员的 owner 身份。
+公开库不能再列用户（`400`），需先取消公开；加密库、所有者自己、未知/停用用户、非 `/` 的 `p` 都会被拒。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。
 
 响应把新增的共享项放进信封，失败列表为空。
 
@@ -597,19 +597,19 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 **请求体**（JSON）—— `{"permission": "rw"}`。
 
-用户必须已在共享列表中，否则 `404`。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{"success": true}`。
+用户必须已在共享列表中，否则 `404`。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。**响应 `200`** —— `{"success": true}`。
 
 ### 移除用户共享 {#delete-api2-repos-repo-id-dir-shared-items}
 
 `DELETE /api2/repos/{repo_id}/dir/shared_items/?p=/&share_type=user&username=<email>`
 
-删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update` 与管理员的 owner 身份。**响应 `200`** —— `{"success": true}`。
+删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。**响应 `200`** —— `{"success": true}`。
 
 ### 退出共享 {#delete-api2-beshared-repos-repo-id}
 
 `DELETE /api2/beshared-repos/{repo_id}/?share_type=personal`
 
-被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。owner 不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。**响应 `200`** —— `{"success": true}`。
+被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。所有者不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。**响应 `200`** —— `{"success": true}`。
 
 ### 搜索用户 {#get-api2-search-user}
 
@@ -623,11 +623,11 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 `PUT /api/repos/{repo_id}/visibility/`
 
-body 把 `visibility` 设为 `private`、`shared` 或 `public`（JSON 或表单）。
+请求体把 `visibility` 设为 `private`、`shared` 或 `public`（JSON 或表单）。
 
 **请求体**（JSON）—— `{"visibility": "public"}`。
 
-`private` 与 `public` 会在同一操作中清空已列用户；`shared` 保留（允许空列表）。加密库只能是 `private`。需要 `library.update` 与管理员的 owner 身份。这是 Nanofile 扩展，官方客户端没有对应接口。
+`private` 与 `public` 会在同一操作中清空已列用户；`shared` 保留（允许空列表）。加密库只能是 `private`。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。这是 Nanofile 扩展，官方客户端没有对应接口。
 
 **响应 `200`** —— `{"success": true}`。
 
@@ -647,7 +647,7 @@ body 把 `visibility` 设为 `private`、`shared` 或 `public`（JSON 或表单�
 
 `GET /api/v2.1/groups/?with_repos=<0|1>`
 
-Android 的库列表加载链在列出资料库前会调用它；`404` 会让整条链失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。
+Android 客户端在加载资料库列表前会先调用它；一旦返回 `404`，整个加载流程就会失败。永远返回空数组。`with_repos` 只接受 `0` 或 `1`，其他值返回 `400`。
 
 **响应 `200`** —— `[]`。
 
@@ -657,8 +657,8 @@ Android 的库列表加载链在列出资料库前会调用它；`404` 会让整
 
 `GET /api/v2.1/smart-link/?repo_id=<id>&path=<path>`
 
-返回一个解析到文件当前下载接口的 URL，因此共享的「智能链接」总是指向最新版本。
+返回一个指向文件当前下载接口的 URL，因此共享的「智能链接」总是指向最新版本。
 
-**响应 `200`** —— `{"url": "https://files.example.com/api2/repos/<id>/file/?p=/notes.txt"}`。该 URL 需要读取者的凭据，不是公开链接。需要 `file.read`。
+**响应 `200`** —— `{"url": "https://files.example.com/api2/repos/<id>/file/?p=/notes.txt"}`。该 URL 需要调用者的凭据，不是公开链接。需要 `file.read`。
 
 **Seafile** —— 官方参考还有基于令牌的后续接口（`/api/v2.1/smart-links/{token}/`），Nanofile 没有实现。

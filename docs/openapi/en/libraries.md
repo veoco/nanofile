@@ -66,11 +66,15 @@ Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms
 | `name` | yes | Library name. |
 | `desc` | no | Description. |
 | `repo_id` | no | Client-chosen UUID for a cloned library. |
-| `encrypted` | no | `1` marks an encrypted library. `magic`, `random_key`, `pwd_hash` or an `enc_version` of `2` or more also make it encrypted. |
+| `encrypted` | no | `1` marks an encrypted library. `magic`, `random_key` or an `enc_version` of `2` or more also make it encrypted; a `pwd_hash` only counts as encryption material when `pwd_hash_algo` is also present. |
 | `enc_version` | for encrypted libraries | Encryption version; only `2` and `4` are accepted. A value of `2` or more forces an encrypted library, it is not ignored. |
-| `magic`, `random_key`, `salt` | no | Encryption material a client computes itself. |
-| `pwd_hash`, `pwd_hash_algo`, `pwd_hash_params` | no | The Seafile 11+ password verifier triple, sent when `/api2/server-info/` advertised an algorithm. |
+| `magic`, `random_key`, `salt` | no | Encryption material a client computes itself: `magic` must be 64 hex characters, `random_key` 96, and `enc_version` 4 also requires a non-empty `salt`. When the `pwd_hash` triple is present, `magic` is dropped and the verifier is used instead. |
+| `pwd_hash`, `pwd_hash_algo`, `pwd_hash_params` | no | The Seafile 11+ password verifier triple, sent when `/api2/server-info/` advertised an algorithm. The three fields must be sent together: without `pwd_hash_algo` the hash and params are silently discarded, so a lone `pwd_hash` creates a plain library unless `magic`/`random_key` or `enc_version >= 2` says otherwise — and if that request also sends `encrypted: 1` it answers `400` (`magic must be 64 hex chars`). |
 | `passwd` | no | A plaintext password the server hashes itself. |
+
+Encryption material is taken from the request, never guessed: send the whole
+`pwd_hash` triple, or the client-side `magic`/`random_key`/`salt`, or a plaintext
+`passwd` and let the server derive the rest.
 
 **Response `200`** — the created library in the `GET /api2/repos/{repo_id}/` shape.
 
@@ -318,21 +322,33 @@ fresh sync token.
   "repo_name": "Docs",
   "token": "…",
   "email": "user@example.com",
+  "permission": "rw",
   "relay_id": null,
   "relay_addr": null,
   "relay_port": null,
   "enc_version": 0,
   "encrypted": "",
+  "magic": null,
+  "random_key": null,
+  "salt": null,
   "repo_version": 1
 }
 ```
 
-For an encrypted library `encrypted` is `1` and `magic`, `random_key`, `salt`
-appear as applicable. Requires read permission and the `sync.token` capability;
-an API key also needs the library not to be a read-only binding. The token
-carries no permission: sync writes are checked against the caller's current
-membership. A read-only key cannot mint one for that binding, so it should
-present the key itself as `Seafile-Repo-Token` for the sync protocol.
+`permission` is always present (`"rw"` or `"r"`); `encrypted` is `1` for an
+encrypted library and the empty string otherwise. `magic`, `random_key` and
+`salt` are always present and `null` for a plain library; an encrypted library
+fills them (or the `pwd_hash` verifier) as applicable. A library whose password
+is checked with a `pwd_hash` verifier reports `magic: null` and adds the
+`pwd_hash`, `pwd_hash_algo` and `pwd_hash_params` keys. Requires read permission
+and the `sync.token` capability; an API key also needs the library not to be a
+read-only binding. The token carries no permission: sync writes are checked
+against the caller's current membership. A read-only key cannot mint one for that
+binding, so it should present the key itself as `Seafile-Repo-Token` for the sync
+protocol.
+
+Because this mints a credential on a `GET`, a browser session must send
+`X-CSRFToken`; bearer credentials need nothing extra.
 
 ## Upload link {#get-api2-repos-repo-id-upload-link}
 
@@ -352,7 +368,8 @@ permission and `file.write`. Unlike the anonymous upload links, this one is also
 minted for an encrypted library; the uploader must supply the library password
 first (`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload
 answers
-`440`.
+`440`. Because this mints a credential on a `GET`, a browser session must send
+`X-CSRFToken`; bearer credentials need nothing extra.
 
 The link's token is valid for one directory; see
 [Uploads and downloads](/reference/api/transfers#post-upload-api-token).
@@ -366,7 +383,9 @@ as for the upload link.
 
 **Response `200`** — `"https://files.example.com/update-api/<token>"`.
 
-Requires write permission and `file.write`.
+Requires write permission and `file.write`. Because this mints a credential on a
+`GET`, a browser session must send `X-CSRFToken`; bearer credentials need
+nothing extra.
 
 ## Upload blocks link {#get-api2-repos-repo-id-upload-blks-link}
 
@@ -377,7 +396,9 @@ clients (`/upload-blks-api/<token>`). Encrypted libraries refuse it.
 
 **Response `200`** — `"https://files.example.com/upload-blks-api/<token>"`.
 
-Requires write permission and `file.write`.
+Requires write permission and `file.write`. Because this mints a credential on a
+`GET`, a browser session must send `X-CSRFToken`; bearer credentials need
+nothing extra.
 
 ### Mobile block handshake {#post-api2-repos-repo-id-upload-blks-link}
 
@@ -407,12 +428,15 @@ with `400`.
 `GET /api2/repos/{repo_id}/update-blks-link/?p=<dir>`
 
 The update counterpart of the upload-blocks link, for updating an existing file
-block by block. Returns a URL on `/update-blks-api/<token>`, whose commit body
-names the target with `target_file`.
+block by block. Encrypted libraries refuse it. Returns a URL on
+`/update-blks-api/<token>`, whose commit body names the target with
+`target_file`.
 
 **Response `200`** — `"https://files.example.com/update-blks-api/<token>"`.
 
-Requires write permission and `file.write`.
+Requires write permission and `file.write`. Because this mints a credential on a
+`GET`, a browser session must send `X-CSRFToken`; bearer credentials need
+nothing extra.
 
 ## Block download link {#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link}
 
@@ -424,6 +448,8 @@ that download blocks individually.
 **Response `200`** — the URL as a JSON string, e.g.
 `"https://files.example.com/blks/<token>/<block_id>"`. Requires read permission
 and the `file.write` capability (the minted link is a transfer credential).
+Because this mints a credential on a `GET`, a browser session must send
+`X-CSRFToken`; bearer credentials need nothing extra.
 
 Unlike seahub, the link is issued even when the account is over its storage
 quota; quota is enforced on the write paths only.

@@ -31,7 +31,7 @@
 ]
 ```
 
-`type` 对调用者自己拥有的是 `repo`，共享给调用者的是 `srepo`，管理员公开给所有账号的是 `grepo`。`grepo` 条目没有 `groupid`，`owner` 为 `"Organization"`，并额外带发布者的 `share_from` / `share_from_name`；官方桌面客户端把这种组合显示在“Shared with all”分类。
+`type` 对调用者自己拥有的是 `repo`，共享给调用者的是 `srepo`，管理员公开给所有账号的是 `grepo`。`grepo` 条目没有 `groupid`，`owner` 为 `"Organization"`，并额外带发布者的 `share_from` / `share_from_name`；官方桌面客户端把这种组合显示在「Shared with all」分类。
 
 `permission` 是 `"rw"` 或 `"r"`。`version` 是资料库格式版本；SeaDrive 的 repo 列表解析器要求这个键，值为 0 的条目会被跳过。同一个值也会以 `repo_version` 出现，那是创建与 download-info 响应使用的字段名。加密资料库还会带 `enc_version`，以及调用者有权拿到的 `magic`/`random_key`/`salt`。谁能设置可见性见[分享](/zh/reference/api/sharing#library-sharing)。
 
@@ -48,11 +48,13 @@
 | `name` | 是 | 资料库名称。 |
 | `desc` | 否 | 描述。 |
 | `repo_id` | 否 | 克隆时客户端指定的 UUID。 |
-| `encrypted` | 否 | 加密资料库填 `1`；带 `magic`、`random_key`、`pwd_hash` 或 `enc_version` 为 `2` 及以上也会被视为加密。 |
-| `enc_version` | 加密库必填 | 加密版本，只接受 `2` 或 `4`。值为 `2` 及以上会强制创建加密资料库，而不是未加密时忽略。 |
-| `magic`、`random_key`、`salt` | 否 | 客户端自己计算的加密材料。 |
-| `pwd_hash`、`pwd_hash_algo`、`pwd_hash_params` | 否 | Seafile 11+ 的密码校验三元组，`/api2/server-info/` 声明算法时发送。 |
+| `encrypted` | 否 | 加密资料库填 `1`；带 `magic`、`random_key` 或 `enc_version` 为 `2` 及以上也会被视为加密；`pwd_hash` 只有同时带 `pwd_hash_algo` 才算加密材料。 |
+| `enc_version` | 加密库必填 | 加密版本，只接受 `2` 或 `4`。值为 `2` 及以上会强制创建加密资料库，而不会被当作未加密请求忽略。 |
+| `magic`、`random_key`、`salt` | 否 | 客户端自己计算的加密材料：`magic` 必须是 64 位十六进制，`random_key` 96 位；`enc_version` 为 `4` 时还要求非空的 `salt`。带 `pwd_hash` 三元组时 `magic` 会被丢弃，改用校验器。 |
+| `pwd_hash`、`pwd_hash_algo`、`pwd_hash_params` | 否 | Seafile 11+ 的密码校验三元组，`/api2/server-info/` 声明算法时发送。三个字段必须一起发送：没有 `pwd_hash_algo` 时哈希与参数会被静默丢弃，单独发 `pwd_hash` 会创建明文资料库（除非同时带 `magic`/`random_key` 或 `enc_version >= 2`）；若该请求还带 `encrypted: 1`，则返回 `400`（`magic must be 64 hex chars`）。 |
 | `passwd` | 否 | 明文密码，由服务器自行计算上述值。 |
+
+加密材料一律取自请求，不做猜测：要么发完整的 `pwd_hash` 三元组，要么发客户端计算的 `magic`/`random_key`/`salt`，要么只发明文 `passwd` 让服务器代算其余部分。
 
 **响应 `200`** —— 创建的资料库，形状同 `GET /api2/repos/{repo_id}/`。
 
@@ -117,7 +119,7 @@
 
 `POST /api2/repos/{repo_id}/?op=…`
 
-Seafile 重载了这个路径，查询参数 `op` 选择操作：
+Seafile 复用了这个路径，查询参数 `op` 选择操作：
 
 | `op` | 请求体 | 含义 |
 | --- | --- | --- |
@@ -142,7 +144,7 @@ Seafile 重载了这个路径，查询参数 `op` 选择操作：
 
 **响应 `200`** —— `rename`/`update` 返回 JSON 字符串 `"success"`；密码操作返回 `{"success": true}`。
 
-所有密码校验共用一个按（用户, 资料库）的限流器；连续失败返回 `429`。这条旧版路径上的 `rename`/`update` 需要 `library.update`，密码操作还需要 `library.password`；v2.1 的 `set-password/` 只要求 `library.password`。API 密钥还需要该库的写权限；账号令牌与浏览器会话不受能力限制，行为与 Seafile 一致。
+所有密码校验按用户与资料库共用一个限流器；连续失败返回 `429`。这条旧版路径上的 `rename`/`update` 需要 `library.update`，密码操作还需要 `library.password`；v2.1 的 `set-password/` 只要求 `library.password`。API 密钥还需要该库的写权限；账号令牌与浏览器会话不受能力限制，行为与 Seafile 一致。
 
 ## 删除资料库 {#delete-api2-repos-repo-id}
 
@@ -242,7 +244,7 @@ seahub 的主资料库查询。
 { "…": "…" }
 ```
 
-映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
+映射是 `repo_id → token`。令牌只在 `/seafhttp/`（`Seafile-Repo-Token`）被接受，有效期为 `auth.sync_token_ttl_days`，并随资料库一起失效。需要 `sync.token` 能力（同时隐含 `sync.write` 与 `sync.read`）。签发是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 **Seafile** —— 这是 seahub 的旧版 `/api2/repo-tokens/`；官方参考记录的是更新的 `/api/v2.1/repos/{repo_id}/repo-api-tokens/` 接口面，Nanofile 没有实现。需要长期、受限的 HTTP 凭据请用 API 密钥。
 
@@ -260,16 +262,22 @@ seahub 的主资料库查询。
   "repo_name": "Docs",
   "token": "…",
   "email": "user@example.com",
+  "permission": "rw",
   "relay_id": null,
   "relay_addr": null,
   "relay_port": null,
   "enc_version": 0,
   "encrypted": "",
+  "magic": null,
+  "random_key": null,
+  "salt": null,
   "repo_version": 1
 }
 ```
 
-加密资料库的 `encrypted` 为 `1`，并按需出现 `magic`、`random_key`、`salt`。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌本身不携带权限，同步写请求按调用者当前成员权限判断。只读密钥无法为该绑定签发令牌，应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。
+`permission` 恒存在（`"rw"` 或 `"r"`）；加密资料库的 `encrypted` 为 `1`，否则为空字符串。`magic`、`random_key` 与 `salt` 恒存在，明文资料库为 `null`，加密资料库按实际情况填值（或改用 `pwd_hash` 校验器）。用 `pwd_hash` 校验密码的资料库 `magic` 为 `null`，并额外带 `pwd_hash`、`pwd_hash_algo` 与 `pwd_hash_params` 键。需要读权限与 `sync.token` 能力；API 密钥还需要该库不是只读绑定。令牌本身不携带权限，同步写请求按调用者当前成员权限判断。只读密钥无法为该绑定签发令牌，应直接把密钥本身作为 `Seafile-Repo-Token` 调用同步协议。
+
+由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 ## 上传链接 {#get-api2-repos-repo-id-upload-link}
 
@@ -283,7 +291,7 @@ seahub 的主资料库查询。
 | `from` | `web` 返回浏览器表单接口（`/upload-aj/<token>`），否则返回客户端接口（`/upload-api/<token>`）。 |
 | `replace` | `1` 表示同名文件替换而不是失败。 |
 
-**响应 `200`** —— URL 的 JSON 字符串；`from=web` 时例如 `"https://files.example.com/upload-aj/<token>"`。需要写权限与 `file.write`。与匿名上传链接不同，加密资料库也会签发该链接；上传前必须先提供库密码（`?op=setpassword` 或 v2.1 `set-password/`），否则上传返回 `440`。
+**响应 `200`** —— URL 的 JSON 字符串；`from=web` 时例如 `"https://files.example.com/upload-aj/<token>"`。需要写权限与 `file.write`。与匿名上传链接不同，加密资料库也会签发该链接；上传前必须先提供库密码（`?op=setpassword` 或 v2.1 `set-password/`），否则上传返回 `440`。由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 链接令牌只对一个目录有效，见 [上传与下载](/zh/reference/api/transfers#post-upload-api-token)。
 
@@ -295,7 +303,7 @@ seahub 的主资料库查询。
 
 **响应 `200`** —— `"https://files.example.com/update-api/<token>"`。
 
-需要写权限与 `file.write`。
+需要写权限与 `file.write`。由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 ## 上传块链接 {#get-api2-repos-repo-id-upload-blks-link}
 
@@ -305,7 +313,7 @@ seahub 的主资料库查询。
 
 **响应 `200`** —— `"https://files.example.com/upload-blks-api/<token>"`。
 
-需要写权限与 `file.write`。
+需要写权限与 `file.write`。由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 ### 移动端块上传握手 {#post-api2-repos-repo-id-upload-blks-link}
 
@@ -331,11 +339,11 @@ iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 i
 
 `GET /api2/repos/{repo_id}/update-blks-link/?p=<dir>`
 
-更新块上传。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。
+更新块上传，用于逐块更新已有文件。加密资料库拒绝。返回 `/update-blks-api/<token>` 形式的 URL，提交时用 `target_file` 指定目标文件。
 
 **响应 `200`** —— `"https://files.example.com/update-blks-api/<token>"`。
 
-需要写权限与 `file.write`。
+需要写权限与 `file.write`。由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 ## 块下载链接 {#get-api2-repos-repo-id-files-file-id-blks-block-id-download-link}
 
@@ -343,7 +351,7 @@ iOS 大文件流程。请求是表单，字段 `blklist` 为逗号分隔的块 i
 
 返回逐块下载文件时使用的绝对 URL。
 
-**响应 `200`** —— URL 的 JSON 字符串，例如 `"https://files.example.com/blks/<token>/<block_id>"`。需要读权限与 `file.write` 能力（生成的链接是传输凭据）。
+**响应 `200`** —— URL 的 JSON 字符串，例如 `"https://files.example.com/blks/<token>/<block_id>"`。需要读权限与 `file.write` 能力（生成的链接是传输凭据）。由于这是在 `GET` 上签发凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 与 seahub 不同，账号超出存储配额时也能取得该链接；配额只在上传/写入路径强制。
 

@@ -64,13 +64,13 @@
 
 `POST /api2/client-login/`
 
-为桌面客户端的「在浏览器中打开」动作签发令牌。客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单，读者提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌一次性使用，30 秒后过期。
+为桌面客户端的「在浏览器中打开」动作签发令牌。客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单，用户提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌一次性使用，30 秒后过期。
 
 **响应 `200`** —— `{"token": "…"}`。要求账号凭据（会话或账号令牌）；不接受 API 密钥。
 
 ## 创建客户端 SSO 链接 {#post-api2-client-sso-link}
 
-`POST /api2/client-sso-link/`
+`POST /api2/client-sso-link/?shib_platform=&shib_device_id=&shib_device_name=&shib_client_version=`
 
 启动官方客户端使用的浏览器单点登录流程。该接口按协议匿名：移动端不带请求体和凭据，桌面端把设备信息放在查询参数里。
 
@@ -101,20 +101,18 @@
 { "status": "success", "username": "user@example.com", "apiToken": "…" }
 ```
 
-尚未完成的链接返回 `{"status": "waiting"}`；300 秒完成窗口已过的链接返回 `{"status": "error"}`。
-
-未知令牌返回 `404`。浏览器完成流程后的 300 秒窗口内，每次轮询都返回同一个 `success` 与 `apiToken`；客户端把 `apiToken` 存为账号令牌。
+尚未确认的链接返回 `{"status": "waiting"}`。浏览器必须在首次打开链接后的 300 秒内完成确认，否则确认会被拒绝。令牌本身在创建 1 小时后过期，届时会被删除，之后每次轮询都返回 `404`，未知令牌同样返回 `404`。确认之后，轮询返回同一个 `success` 与 `apiToken`，直到浏览器首次打开链接后的 300 秒为止；超过该窗口后，同一个令牌返回 `{"status": "error"}`。客户端把 `apiToken` 存为账号令牌。
 
 ## 上报已擦除的设备 {#post-api2-device-wiped}
 
 `POST /api2/device-wiped/`
 
-被远程擦除的客户端上报自己，让服务器丢弃它持有的凭据。按协议公开，用被吊销的令牌自身认证：`Authorization: Bearer <token>`/`Token <token>`，或 URL 编码表单里的 `token` 字段（桌面客户端发这种）。
+被远程擦除的客户端上报自己，让服务器丢弃它持有的凭据。按协议公开，由请求里携带的、即将被吊销的令牌自身完成认证：`Authorization: Bearer <token>`/`Token <token>`，或 URL 编码表单里的 `token` 字段（桌面客户端发这种）。
 
 **请求体**（表单）—— `{"token": "…"}`；改用 `Authorization` 头的客户端发空请求体。
 
 **响应 `200`** —— `{"success": true}`。
 
-令牌必须是登录时带设备信息（`device_id`）签发的完整、未过期账号令牌；用不带设备信息的 `POST /api2/auth-token/` 换来的令牌返回 `400` `token has no device`。处于两步验证等待状态的令牌会被拒绝。调用会吊销该设备的会话，以及该账号所有未使用的传输能力 URL（上传/下载链接）。
+令牌必须是登录时带设备信息（`device_id`）签发的完整、未过期账号令牌；用不带设备信息的 `POST /api2/auth-token/` 换来的令牌返回 `400` `token has no device`。处于两步验证等待状态的令牌会被拒绝。调用会吊销该设备的会话，以及该账号所有未使用的能力 URL（上传/下载链接）。
 
 **Seafile** —— 路由相同；桌面端的表单字段与 Android 的 Authorization 头两种形状都接受。

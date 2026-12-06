@@ -18,7 +18,7 @@
 }
 ```
 
-人脸识别、摘要与视图报告为关闭，且无法开启。需要 `metadata.read`。
+人脸识别与摘要报告为关闭，且无法开启；`show_view` 恒为 `true`。需要 `metadata.read`。
 
 ## 启用或停用元数据 {#put-api-v2-1-repos-repo-id-metadata}
 
@@ -152,7 +152,7 @@
 }
 ```
 
-偏移与上限同标签列表。需要 `tag.read`。
+`start` 与 `limit` 的上限同标签列表，但这里都没有默认值：省略 `limit` 会一页返回带该标签的全部文件，因此请显式传 `limit`（最大 1000）。需要 `tag.read`。
 
 ## 设置文件的标签 {#put-api-v2-1-repos-repo-id-metadata-file-tags}
 
@@ -161,6 +161,8 @@
 **请求体**（JSON）—— `{"file_tags_data": [{"record_id": "…", "tags": ["1", "2"]}]}`。record id 来自记录接口。
 
 **响应 `200`** —— `{"success": true}`。需要 `tag.write`。
+
+移除自动（`vision`）标签会记下一条按文件的纠正记录，之后扫描不会再加回；重新加回会清除该纠正。标签编辑器之所以能管理自动标签，靠的就是这一点。
 
 ## 获取文件的元数据记录 {#get-api-v2-1-repos-repo-id-metadata-record}
 
@@ -199,7 +201,7 @@
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/record/`
 
-**请求体**（JSON）—— `{"record_id": "…", "data": {"field": "value"}}`。`data` 替换已保存的自定义字段。
+**请求体**（JSON）—— `{"record_id": "…", "data": {"field": "value"}}`。`data` 中的每个键写入一个自定义字段：值为 `null` 会删除该字段，未出现在 `data` 中的字段保留原值（这是合并，不是整体替换）。`_id` 与 `_tags` 会被忽略；标签请通过文件标签接口修改。
 
 **响应 `200`** —— `{"success": true}`。需要 `metadata.write`。
 
@@ -232,7 +234,7 @@
 | `q` | 搜索文本。匹配文件名；`search_filename_only` 为真时只匹配文件名。 |
 | `per_page` | 每页条数，默认 10，最大 100。 |
 | `page` | 页码，默认 1。 |
-| `search_repo` | 资料库 id，或 seahub 的范围关键字（`all`、`mine`、`shared`）；空表示全部可见。 |
+| `search_repo` | 资料库 id，或 seahub 的范围关键字之一（`all`、`mine`、`shared`、`group`、`public`，不区分大小写）——任一关键字都会搜索调用者可见的全部资料库；留空同理。 |
 | `search_filename_only` | 跳过全文索引。 |
 
 **响应 `200`**
@@ -333,19 +335,19 @@
 
 ```json
 {
-  "state": "running",
+  "state": "failed",
   "repo_id": "…",
   "done_count": 4,
   "total": 10,
-  "indexed": 0,
+  "indexed": 4,
   "skipped": 0,
-  "error": null,
-  "finished_at": null,
+  "error": "reindex interrupted by a server restart",
+  "finished_at": 1760000000,
   "creator_id": 7
 }
 ```
 
-`state` 是 `running`、`completed` 或 `failed`。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。
+`state` 为 `running`、`completed` 或 `failed`。`error` 只在任务失败时非空，`finished_at` 在任务结束前为 `null`，因此 `running` 时两者都是 `null`；任务结束后 `finished_at` 是 Unix 时间戳。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 
