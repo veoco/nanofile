@@ -275,7 +275,10 @@ async fn replace_error(
     look_up_user: bool,
 ) -> Response {
     let status = response.status();
-    if !(status.is_client_error() || status.is_server_error()) || is_html(&response) {
+    if !(status.is_client_error() || status.is_server_error())
+        || is_html(&response)
+        || is_wire_response(&response)
+    {
         return response;
     }
 
@@ -289,6 +292,19 @@ async fn replace_error(
     };
     let page = ErrorPage::for_status(status, user.is_some(), retry);
     render(state, headers, page, user.as_ref()).await
+}
+
+/// Whether the response is a wire answer that must keep its headers, even as an
+/// error.
+///
+/// A download is served under the page routers too (`/d/<token>/?dl=1`), and a
+/// range request answered `416` must carry `Content-Range: bytes */<size>` so the
+/// client can resync — wrapping it in the HTML shell would both hide that header
+/// and lose the status the download client parses. The same applies to a `200`
+/// range response that an error page would otherwise never see.
+fn is_wire_response(response: &Response) -> bool {
+    let has = |name: header::HeaderName| response.headers().contains_key(name);
+    has(header::CONTENT_RANGE) || has(header::ACCEPT_RANGES) || has(header::CONTENT_DISPOSITION)
 }
 
 /// Whether a handler already produced a page — the link pages and the password
@@ -355,6 +371,22 @@ mod tests {
 
     fn labels(page: &ErrorPage) -> Vec<&'static str> {
         page.actions.iter().map(|a| a.label_key).collect()
+    }
+
+    /// A 416 from a download carries the size hint the client needs to resync;
+    /// rewriting it into the HTML shell would drop it.
+    #[test]
+    fn a_download_error_is_not_rewritten_into_a_page() {
+        let mut response = Response::new(axum::body::Body::empty());
+        *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+        response.headers_mut().insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes */12"),
+        );
+        assert!(is_wire_response(&response));
+
+        let plain = Response::new(axum::body::Body::empty());
+        assert!(!is_wire_response(&plain));
     }
 
     #[test]
