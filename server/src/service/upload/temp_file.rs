@@ -52,7 +52,10 @@ struct TempFileEntry {
     upload_id: Uuid,
     /// Total file size as declared in the first Content-Range header
     file_size: u64,
-    created_at: Instant,
+    /// Last time this upload made progress. The idle TTL is measured from here,
+    /// not from creation, so a slow but live resumable upload is not reaped
+    /// halfway through.
+    last_activity: Instant,
     /// Uploading user, once the caller binds it; used to release the block
     /// reservation when the upload is abandoned.
     owner: Option<i32>,
@@ -336,7 +339,7 @@ impl TempFileManager {
         let key = entry_key(scope, repo_id, file_path);
         let mut guard = self.inner.active.write().await;
 
-        if let Some(entry) = guard.entries.get(&key) {
+        if let Some(entry) = guard.entries.get_mut(&key) {
             // The declared size is fixed for the life of one temp file. A client
             // changing it mid-upload (a restarted transfer with a different
             // length) must start over instead of writing against the old bounds.
@@ -349,6 +352,7 @@ impl TempFileManager {
                     ),
                 ));
             }
+            entry.last_activity = Instant::now();
             return Ok(entry.tmp_path.clone());
         }
 
@@ -381,7 +385,7 @@ impl TempFileManager {
                 tmp_path: tmp_path.clone(),
                 upload_id,
                 file_size,
-                created_at: Instant::now(),
+                last_activity: Instant::now(),
                 owner: None,
                 new_block_ids: Vec::new(),
                 received: ReceivedRanges::default(),
@@ -543,6 +547,7 @@ impl TempFileManager {
         let added = entry.received.covered() - before;
         let refund = reserved.saturating_sub(added);
         entry.reserved_bytes = entry.reserved_bytes.saturating_sub(refund);
+        entry.last_activity = Instant::now();
         guard.reserved_bytes = guard.reserved_bytes.saturating_sub(refund);
 
         Ok(())
@@ -904,7 +909,7 @@ impl TempFileManager {
             let stale_keys: Vec<(String, String, String)> = guard
                 .entries
                 .iter()
-                .filter(|(_, e)| e.created_at < cutoff)
+                .filter(|(_, e)| e.last_activity < cutoff)
                 .map(|(k, _)| k.clone())
                 .collect();
             for key in stale_keys {
