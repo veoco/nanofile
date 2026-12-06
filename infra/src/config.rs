@@ -2105,6 +2105,11 @@ impl Config {
         if self.database.url.trim().is_empty() {
             return Err("database.url must not be empty".to_string());
         }
+        // A pool of zero has no connections to hand out: every query would wait
+        // forever instead of failing fast at startup.
+        if self.database.max_connections == 0 {
+            return Err("database.max_connections must be at least 1".to_string());
+        }
 
         for (field, dir) in [
             ("storage.block_dir", &self.storage.block_dir),
