@@ -625,6 +625,15 @@ async fn try_handle_chunked(
         return Ok(Some(ChunkResult::Intermediate));
     }
 
+    // The final chunk is only final for the *transfer*, not for the received
+    // ranges: an upload that started past 0 (temp file lost in a restart) or
+    // skipped a middle chunk is still sparse. Refuse to assemble it, or the
+    // missing prefix/suffix would commit as zeros.
+    temp_mgr
+        .check_complete(&scope, repo_id, &file_path)
+        .await
+        .map_err(map_temp_error)?;
+
     // Fast path: a fully in-order upload already has its block ids persisted,
     // so commit directly and skip the temp-file re-read.
     if let Some((block_ids, total_size, new_block_ids)) = temp_mgr

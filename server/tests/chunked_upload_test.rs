@@ -1328,3 +1328,69 @@ async fn a_zip_task_field_over_the_small_body_cap_is_refused() {
         );
     }
 }
+
+/// A resumable upload whose received chunks do not cover the file must not be
+/// assembled: the sparse temp file reads its holes back as zeros, so committing
+/// it would silently replace the missing bytes with NUL content.
+#[tokio::test]
+async fn test_resumable_upload_rejects_missing_prefix() {
+    let f = TestFixture::new().await;
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repos/{}/upload-link/?p=/", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "upload-link failed");
+    let upload_url: String = resp.json().await.unwrap();
+
+    // Only the final two bytes arrive, at their real offset: the temp file has
+    // the declared length, but `[0, 8)` is a hole.
+    let resp = f
+        .client
+        .post_upload_chunk(&upload_url, "/", "sparse.bin", b"89", 8, 10)
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "an upload with an uncovered prefix must be refused, got: {:?}",
+        resp.text().await
+    );
+
+    let resp = f.client.list_dir(&f.api_token, &f.repo_id, "/").await;
+    assert_eq!(resp.status(), 200, "listing the library failed");
+    let entries: Vec<serde_json::Value> = resp.json().await.unwrap();
+    assert!(
+        !entries.iter().any(|entry| entry["name"] == "sparse.bin"),
+        "the refused upload must not leave a file behind: {entries:?}"
+    );
+
+    // Filling the gap makes the retried final chunk complete the transfer.
+    let resp = f
+        .client
+        .post_upload_chunk(&upload_url, "/", "sparse.bin", b"01234567", 0, 10)
+        .await;
+    assert_eq!(resp.status(), 200, "filling the prefix must be accepted");
+    let resp = f
+        .client
+        .post_upload_chunk(&upload_url, "/", "sparse.bin", b"89", 8, 10)
+        .await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "the final chunk must commit once coverage is complete"
+    );
+
+    let resp = f
+        .client
+        .download_file(&f.api_token, &f.repo_id, "/sparse.bin")
+        .await;
+    assert_eq!(resp.status(), 200, "download of the assembled file failed");
+    assert_eq!(
+        &resp.bytes().await.unwrap()[..],
+        b"0123456789",
+        "the committed bytes must be the client's chunks, not NUL padding"
+    );
+}

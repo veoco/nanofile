@@ -3,7 +3,7 @@
 //! Entry map and reserved-byte total share one write lock, so the quota is
 //! enforced atomically with admission; leftover files are wiped on restart.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,8 +58,98 @@ struct TempFileEntry {
     /// Blocks written by this upload that no commit references yet, so
     /// `abort`/`cleanup_stale` can delete them instead of leaving orphans.
     new_block_ids: Vec<String>,
+    /// Byte ranges the client has written. A chunk may arrive at any offset, so
+    /// the temp file can be sparse until the gaps are filled; committing before
+    /// the ranges cover the declared size would turn the unknown prefix into
+    /// zeros.
+    received: ReceivedRanges,
     /// Per-upload CDC streaming state; see `feed_stream`.
     stream: Arc<Mutex<Option<UploadStream>>>,
+}
+
+/// The byte ranges written to one temp file, as a contiguous prefix plus the
+/// disjoint ranges above it.
+///
+/// Out-of-order chunks are allowed (the assembly path handles them), so
+/// completeness cannot be inferred from the file length: writing the last chunk
+/// of a fresh temp file produces a sparse file of the declared size whose holes
+/// read back as zeros. [`ReceivedRanges::is_complete`] is the check the commit
+/// path makes before assembling anything.
+#[derive(Default)]
+struct ReceivedRanges {
+    /// Every byte in `[0, prefix)` has been written.
+    prefix: u64,
+    /// Disjoint, non-adjacent ranges above `prefix`, keyed by start and holding
+    /// the exclusive end, so a fragmented upload stays `O(ranges)`.
+    pending: BTreeMap<u64, u64>,
+}
+
+/// Cap on non-contiguous received ranges. A client that fragments its upload
+/// beyond this is not following any real resumable-upload pattern; failing
+/// closed keeps the bookkeeping bounded.
+const MAX_PENDING_RANGES: usize = 4096;
+
+impl ReceivedRanges {
+    /// Record `[start, end)` as written. Overlapping retries merge, and a range
+    /// that fills the gap after `prefix` advances it.
+    fn insert(&mut self, start: u64, end: u64) -> Result<(), ()> {
+        if end <= start {
+            return Ok(());
+        }
+        if start <= self.prefix {
+            if end > self.prefix {
+                self.prefix = end;
+                self.advance_prefix();
+            }
+            return Ok(());
+        }
+
+        // Merge with a predecessor that overlaps or touches this range.
+        let mut merged_start = start;
+        let mut merged_end = end;
+        if let Some((&prev_start, &prev_end)) = self.pending.range(..=start).next_back()
+            && prev_end >= start
+        {
+            self.pending.remove(&prev_start);
+            merged_start = prev_start;
+            merged_end = merged_end.max(prev_end);
+        }
+        // Merge every successor the enlarged range now touches.
+        while let Some((&next_start, &next_end)) = self.pending.range(merged_start..).next() {
+            if next_start > merged_end {
+                break;
+            }
+            self.pending.remove(&next_start);
+            merged_end = merged_end.max(next_end);
+        }
+
+        if merged_start <= self.prefix {
+            self.prefix = self.prefix.max(merged_end);
+            self.advance_prefix();
+            return Ok(());
+        }
+        if self.pending.len() >= MAX_PENDING_RANGES {
+            return Err(());
+        }
+        self.pending.insert(merged_start, merged_end);
+        Ok(())
+    }
+
+    /// Pull pending ranges that have become contiguous with `prefix` into it.
+    fn advance_prefix(&mut self) {
+        while let Some((&start, &end)) = self.pending.first_key_value() {
+            if start > self.prefix {
+                break;
+            }
+            self.pending.remove(&start);
+            self.prefix = self.prefix.max(end);
+        }
+    }
+
+    /// Whether the client has written every byte up to `file_size`.
+    fn is_complete(&self, file_size: u64) -> bool {
+        self.prefix >= file_size
+    }
 }
 
 /// Incremental CDC state for one resumable upload. An out-of-order chunk or a
@@ -201,6 +291,18 @@ impl TempFileManager {
         let mut guard = self.inner.active.write().await;
 
         if let Some(entry) = guard.entries.get(&key) {
+            // The declared size is fixed for the life of one temp file. A client
+            // changing it mid-upload (a restarted transfer with a different
+            // length) must start over instead of writing against the old bounds.
+            if entry.file_size != file_size {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "resumable upload declares {} bytes but this upload is {} bytes",
+                        file_size, entry.file_size
+                    ),
+                ));
+            }
             return Ok(entry.tmp_path.clone());
         }
 
@@ -246,6 +348,7 @@ impl TempFileManager {
                 created_at: Instant::now(),
                 owner: None,
                 new_block_ids: Vec::new(),
+                received: ReceivedRanges::default(),
                 stream: Arc::new(Mutex::new(Some(UploadStream {
                     chunker: None,
                     next_offset: 0,
@@ -320,6 +423,7 @@ impl TempFileManager {
 
         // The blocking closure needs an owned value; `Bytes` makes that a
         // refcount bump rather than a second copy of the chunk.
+        let len = data.len() as u64;
         tokio::task::spawn_blocking(move || {
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
@@ -332,7 +436,62 @@ impl TempFileManager {
         .await
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Interrupted, e))??;
 
+        // Record coverage only after the bytes are on disk: an entry removed by
+        // `finish`/`cleanup_stale` while the write was in flight has no receiver
+        // for the range, and the handler must not go on to commit it.
+        let end = offset.saturating_add(len);
+        let mut guard = self.inner.active.write().await;
+        let entry = guard.entries.get_mut(&key).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no active temp file for this upload",
+            )
+        })?;
+        entry.received.insert(offset, end).map_err(|()| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "resumable upload is too fragmented (more than {} non-contiguous ranges)",
+                    MAX_PENDING_RANGES
+                ),
+            )
+        })?;
+
         Ok(())
+    }
+
+    /// Whether the bytes received so far cover the whole declared file.
+    ///
+    /// The commit path calls this before reading the assembled temp file: a
+    /// client that starts past offset 0 (an upload resumed after the temp file
+    /// was lost) or never sends a middle chunk leaves a sparse file whose holes
+    /// read back as zeros, and committing that would silently replace content
+    /// with NUL bytes.
+    pub async fn check_complete(
+        &self,
+        scope: &str,
+        repo_id: &str,
+        file_path: &str,
+    ) -> std::io::Result<()> {
+        let key = entry_key(scope, repo_id, file_path);
+        let guard = self.inner.active.read().await;
+        let entry = guard.entries.get(&key).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no active temp file for this upload",
+            )
+        })?;
+        if entry.received.is_complete(entry.file_size) {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "resumable upload is incomplete: {} of {} bytes received contiguously",
+                    entry.received.prefix, entry.file_size
+                ),
+            ))
+        }
     }
 
     /// Stream an in-order chunk through the upload's CDC chunker and persist any
@@ -784,6 +943,55 @@ mod tests {
 
         assert!(mgr.get_or_create(SCOPE, repo, "/b.txt", 100).await.is_ok());
         mgr.finish(SCOPE, repo, "/b.txt").await;
+    }
+
+    #[tokio::test]
+    async fn a_gap_blocks_completion_until_the_prefix_is_written() {
+        let mgr = capped_manager(0, 0).await;
+        let repo = "coverage-repo";
+        let path = "/sparse.bin";
+        mgr.get_or_create(SCOPE, repo, path, 10).await.unwrap();
+
+        // The last chunk first: the temp file already has its declared length,
+        // but completeness is about covered ranges, not file length.
+        mgr.write_chunk(SCOPE, repo, path, 8, chunk(b"89"))
+            .await
+            .unwrap();
+        assert!(
+            mgr.check_complete(SCOPE, repo, path).await.is_err(),
+            "a sparse prefix is not a complete upload"
+        );
+
+        // Filling the prefix makes the transfer committable, and an overlapping
+        // retry (the client re-sends a chunk after a lost response) keeps it so.
+        mgr.write_chunk(SCOPE, repo, path, 0, chunk(b"01234567"))
+            .await
+            .unwrap();
+        assert!(mgr.check_complete(SCOPE, repo, path).await.is_ok());
+        mgr.write_chunk(SCOPE, repo, path, 0, chunk(b"01234567"))
+            .await
+            .unwrap();
+        assert!(mgr.check_complete(SCOPE, repo, path).await.is_ok());
+
+        let data = mgr.read_complete(SCOPE, repo, path).await.unwrap();
+        assert_eq!(&data, b"0123456789");
+        mgr.finish(SCOPE, repo, path).await;
+    }
+
+    #[tokio::test]
+    async fn changing_the_declared_size_mid_upload_is_rejected() {
+        let mgr = capped_manager(0, 0).await;
+        let repo = "size-repo";
+        let path = "/file.bin";
+        mgr.get_or_create(SCOPE, repo, path, 10).await.unwrap();
+
+        let err = mgr
+            .get_or_create(SCOPE, repo, path, 11)
+            .await
+            .expect_err("one temp file cannot change its declared size");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(mgr.get_or_create(SCOPE, repo, path, 10).await.is_ok());
+        mgr.finish(SCOPE, repo, path).await;
     }
 
     #[tokio::test]
