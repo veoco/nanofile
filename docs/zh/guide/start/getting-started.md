@@ -18,7 +18,7 @@ description: 安装 Nanofile、创建第一个管理员、上传并分享文件�
 ## 前置条件
 
 - 一台 Linux、macOS 或 Windows 主机、虚拟机或容器主机。生产环境优先 Linux；发布归档覆盖这三个操作系统。
-- 一个存放数据库、块、缩略图和索引的目录。默认是二进制旁的 `data/`。
+- 一个存放数据库、块、缩略图和索引的目录。自己写配置时默认是二进制旁的 `data/`；首次初始化则选 `~/.nanofile/data`，除非二进制旁已存在 `data/`。
 - 可选：`ffmpeg`，用于媒体缩略图和 HEIC/HEIF/AVIF 解码。
 - 如果服务器会从公网访问，还需要 DNS 名称和 TLS 证书。可以先做本地测试再加 HTTPS；见 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy)。
 
@@ -96,7 +96,7 @@ printf '%s\n' 'secret123' | docker exec -i nanofile /nanofile adduser --email ad
 2. 在页面里创建第一个管理员，并决定监听地址、外部访问地址、数据目录，以及是否对文件块做静态加密。
 3. 提交后写出 `~/.nanofile/config.toml`（仅属主可读写），并在同一个端口上启动服务。
 
-之后每次启动都读这个文件；删掉它即可重新初始化。
+之后每次启动都读这个文件；删掉它即可重新初始化。但重新初始化会生成新的主密钥，只有不打算保留数据时才这样做：所有会话会被登出，旧主密钥加密的块将无法解密。
 
 页面**只接受本机（loopback）连接**，即使监听地址绑定在所有网卡上：初始化页面会携带管理员密码且没有 TLS，因此远程访问需要显式开启。控制台打印的地址是 `http://127.0.0.1:<port>/setup/<token>`。在远程主机上部署时，先通过 SSH 转发端口（例如 `ssh -L 8082:127.0.0.1:8082 user@host`）再在本机打开该地址，或以 `NANOFILE_SETUP_REMOTE=1` 启动一次，在 30 分钟窗口内允许远程初始化。对外服务前再按 [HTTPS 与反向代理](/zh/guide/deploy/https-and-reverse-proxy)配好 `site_url` 与反向代理。
 
@@ -124,7 +124,7 @@ printf '%s\n' 'secret123' | docker exec -i nanofile /nanofile adduser --email ad
 官方 Seafile 桌面端与移动端可以直接连接 Nanofile。
 
 1. 安装对应平台的官方 Seafile 客户端。
-2. 服务器地址填 `server.site_url` 里的地址。本地测试就是你打开的地址，例如 `http://localhost:8082`。
+2. 服务器地址填 `server.site_url` 里的地址。本地测试就是 `http://127.0.0.1:8082`（你打开的地址；`http://localhost:8082` 指向同一台服务器）。
 3. 用管理员邮箱和密码登录。开启两步验证时输入 6 位动态口令，并可以信任该设备。
 4. 添加刚创建的资料库，让客户端同步。
 5. 往同步文件夹里放一个文件；它应该出现在网页界面里。
@@ -146,8 +146,11 @@ printf '%s\n' 'secret123' | docker exec -i nanofile /nanofile adduser --email ad
 ```bash
 cp config.toml.example config.toml
 chmod 600 config.toml             # 文件里存有主密钥
+openssl rand -hex 32              # 把输出填入下面的 secret_key
 ./nanofile --config config.toml
 ```
+
+示例里的 `secret_key` 是空值，release 构建要求强主密钥，空着会拒绝启动：用 `openssl rand -hex 32` 生成后写入 `[server] secret_key`，或导出 `NANOFILE_SERVER_SECRET_KEY`。
 
 服务默认监听 `http://localhost:8082`。
 

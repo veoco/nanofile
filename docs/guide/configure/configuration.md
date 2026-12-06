@@ -3,7 +3,7 @@ description: How the configuration file, environment variables and settings page
 ---
 # Configuration
 
-**Who this is for:** administrators changing settings by file or environment variable.
+**Who this is for:** administrators changing settings by file or environment variable. **Before you start:** you can edit the configuration file, or the environment of the server process.
 
 Every setting has a built-in default. There are two places to change one:
 
@@ -14,10 +14,10 @@ Every setting has a built-in default. There are two places to change one:
 - **`config.toml` and `NANOFILE_*` environment variables.** Copy
   [`config.toml.example`](https://github.com/veoco/nanofile/blob/main/config.toml.example).
   The template deliberately holds only what a settings page cannot store at all
-  (the master secret, the database URL, the at-rest encryption mode, the
-  first-start admin, the log file) plus the few values that have to be decided
-  before the interface is reachable (external URL, listener, state directories,
-  language).
+  (the master secret, the database URL and connection-pool size, the block flush
+  policy, the at-rest encryption mode and its stand-alone key, the first-start
+  admin, the log file) plus the few values that have to be decided before the
+  interface is reachable (external URL, listener, state directories, language).
 
 The settings pages are the complete reference: every row says what the setting
 does, which `NANOFILE_*` variable overrides it, where the current value came
@@ -53,7 +53,16 @@ First match wins:
 Any `NANOFILE_*` environment variable counts as configuring the installation, so
 it suppresses the first-run setup even when no file exists. The exceptions are
 the variables that decide nothing about the configuration: `NANOFILE_DOTENV`,
-`NANOFILE_TEST_FFMPEG_PATH` and `NANOFILE_BUILD_TS`.
+`NANOFILE_SETUP_REMOTE`, `NANOFILE_TEST_FFMPEG_PATH` and `NANOFILE_BUILD_TS`.
+
+**The `.env` file.** Before that lookup, the process loads a `.env` file from the
+working directory or its nearest ancestor that has one. Its variables behave
+exactly like exported environment variables — an already-set variable wins — so
+the file can supply `NANOFILE_CONFIG` and every other setting. Set
+`NANOFILE_DOTENV=0` to skip it. On Unix a group- or world-writable `.env` is
+refused rather than loaded, because a `.env` in a shared directory could supply
+the master secret or the database URL; a group/world-readable one only logs a
+warning.
 
 Naming a config file that does not exist (with `--config` or `NANOFILE_CONFIG`) is
 a refused start, not a silent fall back to built-in defaults — which would have
@@ -63,14 +72,15 @@ quietly served a different database on a different port.
 
 | Key | Meaning |
 |---|---|
-| `server.site_url` | The external URL (HTTPS domain). Controls the `Secure` cookie attribute, enables HSTS and builds share links. |
+| `server.site_url` | The external URL (HTTPS domain). Controls the `Secure` cookie attribute, enables HSTS (HTTP Strict Transport
+Security) and builds share links. |
 | `server.addr` / `server.port` | Listener. Default `0.0.0.0:8082`. |
 | `server.secret_key` | The master key. File-only; see [Security](/guide/admin/security). |
 | `storage.block_dir`, `storage.temp_dir`, `storage.thumbnail_dir`, `storage.avatar_dir`, `index.index_dir` | State directories. Relative paths resolve against the binary's directory; absolute paths place state elsewhere. Compatibility exception: if a relative path in this group already exists under the current working directory, the whole relative group is kept as configured, so an older deployment keeps its data where it is. |
 | `storage.block_encryption_mode` | `off`, `on` or `lazy`. File-only. Turning it on converts the existing blocks once; `on` without the completion marker starts in that conversion window and finishes it in the background. See [At-rest block encryption](/guide/admin/security#at-rest-block-encryption). |
 | `storage.block_flush` | `os` (the default) leaves flushing to the OS, as Seafile does. `always` fsyncs every block, so each upload waits for a device-level flush and concurrent clients can stall for minutes. File-only. |
 | `server.cors_allowed_origins` | Origins allowed to call the REST API from a browser, for example a separate documentation site that embeds the [interactive reference](/reference/api/interactive). When empty, only the origin of `server.site_url` is allowed. Each entry must be `scheme://host[:port]`. |
-| `server.encrypted_library_pwd_hash_algo` / `_params` | Which password verifier a Seafile 11+ encrypted library uses (`pbkdf2_sha256` or `argon2id`) and at what cost. The KDF cost is replayed on every unlock, so it is capped by a server policy: at most 1,000,000 PBKDF2 iterations, or Argon2id `t,m,p` within `4,262144,8`. The official clients' defaults (1000 iterations, `2,102400,8`) are far below. A configuration above the cap fails at startup; a client-created library above it is refused at creation. |
+| `server.encrypted_library_pwd_hash_algo` / `_params` | Which password verifier a Seafile 11+ encrypted library uses (`pbkdf2_sha256` or `argon2id`) and at what cost. The key-derivation function (KDF) cost is replayed on every unlock, so it is capped by a server policy: at most 1,000,000 PBKDF2 iterations, or Argon2id `t,m,p` within `4,262144,8`. The official clients' defaults (1000 iterations, `2,102400,8`) are far below. A configuration above the cap fails at startup; a client-created library above it is refused at creation. |
 
 Storage caps: open resumable uploads may declare 32 GiB in total and one archive
 may build 8 GiB by default. Setting either limit to `0` on the Storage page (or in
@@ -107,8 +117,11 @@ setting means. It is not editable from the interface.
 - `config_policy = "bootstrap"` (the default) makes the file a first-start seed:
   a value in the file supplies a key with no saved value, and stops mattering for
   that key once an administrator saves one. Environment variables still win.
-- `config_policy = "override"` makes the file win for every key it sets (below
-  the environment).
+- `config_policy = "override"` makes the file win for every catalog key, not only
+  the keys it sets (environment variables still win). A key the file does not
+  mention falls back to its built-in default, and every value saved in the
+  interface stops applying. Write the current interface values into the file
+  before switching to this policy.
 - `config_override_keys` lists keys the file keeps winning for under
   `"bootstrap"`.
 - `refresh_interval_secs` re-reads the saved settings so a change made elsewhere

@@ -35,11 +35,13 @@ chmod +x nanofile
 ```
 
 A start with no configuration file and no `NANOFILE_*` variable runs the first-run
-setup: it serves a one-time page at `http://127.0.0.1:8082/setup/<token>`
-(reachable from this machine only; use an SSH tunnel or set
-`NANOFILE_SETUP_REMOTE=1` for a remote first run), creates the first
+setup. It serves a one-time page at `http://127.0.0.1:8082/setup/<token>`; the
+page is reachable from this machine only (use an SSH tunnel, or set
+`NANOFILE_SETUP_REMOTE=1` for a remote first run). The page creates the first
 administrator, writes `~/.nanofile/config.toml` and starts the server on the same
-port. Delete that file to run the setup again.
+port. Delete that file to run the setup again — a fresh setup generates a new
+master secret, so only do that when there is no data to keep (encrypted blocks
+written under the old secret would become unreadable).
 
 To manage the configuration yourself instead, a config file keeps the setup from
 running:
@@ -47,8 +49,13 @@ running:
 ```bash
 cp config.toml.example config.toml
 chmod 600 config.toml             # it holds the master secret
+openssl rand -hex 32              # paste the output into secret_key below
 ./nanofile --config config.toml
 ```
+
+The example leaves `secret_key` empty, and a release build refuses to start
+without a strong value: generate one with `openssl rand -hex 32` and write it to
+`[server] secret_key` (or export `NANOFILE_SERVER_SECRET_KEY`).
 
 The server listens on <http://localhost:8082>. Create an administrator (the setup
 page does this on a first run):
@@ -112,7 +119,8 @@ variant, the first-run caveat and upgrade permissions.
 The project is a Cargo workspace of five crates: `base` (domain types), `infra`
 (database, storage, crypto, config), `inference` (the embedded models' fixed-plan
 runtime), `server` (HTTP, sync protocol, WebDAV, web UI) and `migration`.
-Dependencies flow `base → infra → server`, with `inference` as a leaf crate.
+Dependencies flow `base → infra → server`; `migration` and `inference` are leaf
+crates consumed by `server`.
 
 Requirements: a stable Rust toolchain (edition 2024) and Node.js (CI uses 24) for
 the frontend bundler; `ffmpeg` is optional and enables media thumbnails.

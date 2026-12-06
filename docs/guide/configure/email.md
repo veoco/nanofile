@@ -3,7 +3,7 @@ description: Configure SMTP, watch the queue and troubleshoot delivery.
 ---
 # Email notifications
 
-**Who this is for:** administrators configuring password reset, verification or notifications.
+**Who this is for:** administrators configuring password reset, verification or notifications. **Before you start:** an SMTP server and the credentials for it.
 
 Mail is unavailable until SMTP is configured and switched on.
 
@@ -45,8 +45,9 @@ sign-in), `email.notify_new_device` (a new device) and
 
 Secret values such as the password can be read from a file through a `*_FILE`
 variable, for example `NANOFILE_EMAIL_PASSWORD_FILE`, which keeps them off the
-command line and out of `ps` output. The settings page marks which keys support
-it.
+command line and out of `ps` output. Only `storage.encryption_key`,
+`email.password` and `admin_init.password` have a file variant, and the settings
+page names the ordinary `NANOFILE_*` variable, not the `*_FILE` one.
 
 ## The queue, and where to look when mail does not go out
 

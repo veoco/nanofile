@@ -3,7 +3,7 @@ description: 配置 SMTP、观察队列并排查投递问题。
 ---
 # 邮件通知
 
-**适合谁：** 配置密码重置、验证或通知邮件的管理员。
+**适合谁：** 配置密码重置、验证或通知邮件的管理员。**前置条件：** 一个 SMTP 服务器及其凭据。
 
 邮件默认不可用，需先配置 SMTP 并开启。
 
@@ -18,7 +18,7 @@ SMTP 的每一项都是普通设置，在**系统设置 → 邮件**里改；页
 | `email.enabled` | 总开关。关着的时候不投递，依赖邮件的注册页也会返回 404。 |
 | `email.paused` | 暂停投递。暂停期间既不发送也不入队：密码重置与邮箱验证邮件发不出去，通知邮件直接被丢弃；已入队的消息保留在队列里。 |
 | `email.host`、`email.port` | SMTP 服务器地址与端口。 |
-| `email.tls` | `starttls`、`tls` 或 `none`。选 `none` 时管理页会给出明文警告。 |
+| `email.tls` | `starttls`、`tls` 或 `none`。选 `none` 时管理页会警告邮件将以明文传输。 |
 | `email.username`、`email.password` | SMTP 凭据。 |
 | `email.from_address`、`email.from_name` | 发件人地址与显示名。 |
 | `email.timeout_secs` | 单次连接超时。 |
@@ -36,7 +36,7 @@ SMTP 的每一项都是普通设置，在**系统设置 → 邮件**里改；页
 
 ## 让密钥不出现在进程列表里
 
-密码这类值可以用 `*_FILE` 变量从文件读取，例如 `NANOFILE_EMAIL_PASSWORD_FILE`。这样它们不出现在命令行与 `ps` 输出里。设置页会标明哪些键支持这种写法。
+密码这类值可以用 `*_FILE` 变量从文件读取，例如 `NANOFILE_EMAIL_PASSWORD_FILE`。这样它们不出现在命令行与 `ps` 输出里。只有 `storage.encryption_key`、`email.password` 与 `admin_init.password` 有文件变量；设置页显示的是普通的 `NANOFILE_*` 变量名，不是 `*_FILE` 那个。
 
 ## 发信队列与排障
 

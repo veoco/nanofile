@@ -21,8 +21,10 @@ either a release archive or the Docker image; pick one path and follow it throug
 
 - A Linux, macOS or Windows host, a VM or a container host. For production, prefer
   Linux; the release archives cover the three operating systems.
-- A directory for the database, blocks, thumbnails and index. The default is `data/`
-  next to the binary.
+- A directory for the database, blocks, thumbnails and index. When you write the
+  configuration yourself, the default is `data/` next to the binary; the first-run
+  setup instead picks `~/.nanofile/data` unless a `data/` already exists next to
+  the binary.
 - Optional: `ffmpeg` for media thumbnails and for HEIC/HEIF/AVIF decoding.
 - A DNS name and a TLS certificate if the server will be reachable from the
   internet. You can add HTTPS after the local test; see
@@ -120,7 +122,10 @@ server:
 3. Submitting the page writes `~/.nanofile/config.toml` (owner-only) and starts the
    server on the same port.
 
-Every later start reads that file. Delete it to run the setup again.
+Every later start reads that file. Delete it to run the setup again — a fresh
+setup generates a new master secret, so only do that when there is no data to
+keep: sessions are signed out and encrypted blocks written under the old secret
+become unreadable.
 
 The page accepts connections from **this machine only** (loopback), even though the
 listener may be bound to every interface: the setup carries an administrator
@@ -165,7 +170,8 @@ The official Seafile desktop and mobile clients connect to Nanofile directly.
 
 1. Install the official Seafile client for your platform.
 2. Use the address in `server.site_url` as the server address. For the local test
-   that is the address you opened, for example `http://localhost:8082`.
+   that is `http://127.0.0.1:8082` (what you opened; `http://localhost:8082` points
+   at the same server).
 3. Sign in with the administrator email and password. If two-factor authentication
    is on, enter the 6-digit code and optionally trust the device.
 4. Add the library you created and let the client sync it.
@@ -192,8 +198,13 @@ deployment kept in the source tree or provisioned non-interactively:
 ```bash
 cp config.toml.example config.toml
 chmod 600 config.toml             # it holds the master secret
+openssl rand -hex 32              # paste the output into secret_key below
 ./nanofile --config config.toml
 ```
+
+The example leaves `secret_key` empty and a release build refuses to start
+without a strong value: generate one with `openssl rand -hex 32` and write it to
+`[server] secret_key` (or export `NANOFILE_SERVER_SECRET_KEY`).
 
 The server listens on `http://localhost:8082` by default.
 

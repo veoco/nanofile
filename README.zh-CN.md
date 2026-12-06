@@ -28,15 +28,18 @@ chmod +x nanofile
 ./nanofile
 ```
 
-既没有配置文件、环境里也没有任何 `NANOFILE_*` 变量时，会进入首次初始化：起一个一次性页面 `http://127.0.0.1:8082/setup/<token>`（只接受本机连接；远程首次运行请用 SSH 隧道，或设置 `NANOFILE_SETUP_REMOTE=1`），创建第一个管理员，写出 `~/.nanofile/config.toml`，并在同一个端口上启动服务。删掉该文件即可重新初始化。
+既没有配置文件、环境里也没有任何 `NANOFILE_*` 变量时，会进入首次初始化。它会起一个一次性页面 `http://127.0.0.1:8082/setup/<token>`；该页面只接受本机连接（远程首次运行请用 SSH 隧道，或设置 `NANOFILE_SETUP_REMOTE=1`）。页面会创建第一个管理员，写出 `~/.nanofile/config.toml`，并在同一个端口上启动服务。删掉该文件即可重新初始化；但重新初始化会生成新的主密钥，只有不打算保留数据时才这样做（旧主密钥加密的块将无法解密）。
 
 如果想自己管理配置，只要存在配置文件就不会进入初始化：
 
 ```bash
 cp config.toml.example config.toml
 chmod 600 config.toml             # 文件里存有主密钥
+openssl rand -hex 32              # 把输出填入下面的 secret_key
 ./nanofile --config config.toml
 ```
+
+示例里的 `secret_key` 是空值，而 release 构建要求强主密钥，空着会拒绝启动：用 `openssl rand -hex 32` 生成后写入 `[server] secret_key`，或导出 `NANOFILE_SERVER_SECRET_KEY`。
 
 服务监听 <http://localhost:8082>。创建管理员（首次初始化时设置页会替你做）：
 
@@ -89,7 +92,7 @@ docker run -d --name nanofile \
 
 ## 开发
 
-项目是包含五个 crate 的 Cargo workspace：`base`（领域类型）、`infra`（数据库、存储、加密、配置）、`inference`（内嵌模型的固定执行计划运行时）、`server`（HTTP、同步协议、WebDAV、网页界面）与 `migration`。依赖方向 `base → infra → server`，`inference` 是叶子 crate。
+项目是包含五个 crate 的 Cargo workspace：`base`（领域类型）、`infra`（数据库、存储、加密、配置）、`inference`（内嵌模型的固定执行计划运行时）、`server`（HTTP、同步协议、WebDAV、网页界面）与 `migration`。依赖方向 `base → infra → server`；`migration` 与 `inference` 都是被 `server` 消费的叶子 crate。
 
 环境要求：稳定的 Rust 工具链（edition 2024）与 Node.js（CI 使用 24，用于前端打包工具）；`ffmpeg` 可选，用于媒体缩略图。
 

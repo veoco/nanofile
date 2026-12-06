@@ -3,12 +3,14 @@ description: Where the database, blocks, index and caches live, and how to move 
 ---
 # Data directory
 
-**Who this is for:** operators planning storage, backups or a move.
+**Who this is for:** operators planning storage, backups or a move. **Before you start:** you can stop the server and you know where its configuration file is.
 
-State lives under the binary's directory in `data/` by default, since relative
-paths resolve against that directory. The `[storage]`, `[index]` and `[database]`
-sections of `config.toml` can name absolute paths instead and put each part
-elsewhere.
+If you write a configuration file yourself, relative state paths resolve against
+the binary's directory, so state defaults to `data/` next to the binary. A start
+with no configuration file instead enters the first-run setup, which records
+absolute paths under `~/.nanofile/data` (see below). The `[storage]`, `[index]` and
+`[database]` sections of `config.toml` can name absolute paths instead and put each
+part elsewhere.
 
 ## What the first-run setup decides
 
@@ -20,11 +22,13 @@ The first-run setup decides this once:
   installation whose configuration file was deleted keeps its state,
 - it records the result as **absolute** paths in `~/.nanofile/config.toml`.
 
-Relative paths in a configuration file you write yourself keep resolving against
-the binary's directory. Compatibility exception: when one of those relative state
-paths already exists under the process's working directory, the whole group is
-kept as configured (relative to the working directory) so an older deployment does
-not move its data.
+Relative paths in a configuration file you write yourself resolve against the
+binary's directory. Compatibility exception: if **any** relative state path — the
+database file, `block_dir`, `temp_dir`, `thumbnail_dir` or `avatar_dir` under
+`[storage]`, or `index_dir` under `[index]` — already exists under the process's
+working directory, the whole set is kept as configured (relative to the working
+directory), so an older deployment does not move its data. Otherwise every one of
+them is resolved against the binary's directory.
 
 ## Layout
 
@@ -32,12 +36,19 @@ not move its data.
 data/
 ├── nanofile.db        # database (WAL mode, mode 0600)
 ├── nanofile.db-wal    # WAL journal
+├── nanofile.log       # log file written by the first-run setup (rotated to .1, .2, …)
 ├── blocks/            # file blocks: repos/{sha1(repo_id)}/{2-hex prefix}/{40-hex SHA-1}
 ├── temp/              # upload staging
 ├── thumbnails/        # thumbnail cache
 ├── avatars/           # avatars
 └── index/             # full-text search index
 ```
+
+The first-run setup puts the log file here too: it points `[logging] file` at
+`nanofile.log`, and rotated copies are kept as `nanofile.log.1`,
+`nanofile.log.2`, … up to `logging.max_backups`. A configuration file you write
+yourself leaves the log on stdout for a headless run; a desktop (tray) run writes
+`nanofile.log` next to the binary unless `[logging] file` says otherwise.
 
 `blocks/` also holds the bookkeeping dotfiles the encryption migration writes:
 `.encryption_converted` (the block conversion finished) plus, while it runs,
@@ -62,8 +73,10 @@ They are set by `block_dir`, `temp_dir`, `thumbnail_dir` and `avatar_dir` under
 
 ## Moving one
 
-**Stop the server first.** A directory location takes effect on the next start, so
+::: warning
+Stop the server first. A directory location takes effect on the next start, so
 moving it while the server runs only means it keeps writing to the old place.
+:::
 
 1. Stop the service.
 2. Move the directory (`mv /opt/nanofile/data /srv/nanofile-data`).

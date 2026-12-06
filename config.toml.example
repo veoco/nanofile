@@ -40,7 +40,8 @@ secret_key = ""
 
 [database]
 # file-only — SQLite URL. A relative path resolves against the binary's
-# directory (created if missing), never the working directory.
+# directory (created if missing); an existing deployment whose relative state
+# paths already exist under the working directory keeps them there.
 #url = "sqlite:data/nanofile.db?mode=rwc"
 # file-only — pooled connections (WAL readers); kept modest on purpose.
 #max_connections = 5
@@ -98,7 +99,8 @@ secret_key = ""
 #   3. the value saved at "System Settings"
 #   4. the built-in default
 # "bootstrap" (the default) makes this file a first-start seed; "override" makes
-# it win for every key it sets.
+# it win for every catalog key — a key the file does not mention falls back to
+# its built-in default, and every value saved in the interface stops applying.
 config_policy = "bootstrap"
 # Keys this file still wins for under "bootstrap", e.g. ["server.site_url"].
 #config_override_keys = []
