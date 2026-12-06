@@ -11,6 +11,14 @@ use std::time::Duration;
 
 const SECS_PER_DAY: i64 = 86_400;
 
+/// How long a commit HEAD cannot reach is still treated as an upload in progress.
+///
+/// A sync client uploads the commit object before its FS objects and the branch
+/// update; a crash in between leaves a commit no HEAD chain contains. Keeping it
+/// for a week covers a paused transfer without letting a dead row pin the
+/// library's garbage collection forever.
+const DANGLING_COMMIT_GRACE_SECS: i64 = 7 * SECS_PER_DAY;
+
 /// Returned when the pass stopped at a checkpoint on request; mapped back to a cancellation.
 pub const ABORTED: &str = "gc stopped at a checkpoint";
 
@@ -1048,15 +1056,24 @@ impl GcManager {
     }
 
     /// Compute the set of commit ids (by DB primary key) to retain.
-    /// `history_limit > 0` keeps the newest N; `history_ttl_days > 0` keeps
-    /// commits newer than the cutoff. With both at 0 the repo is unlimited, so
-    /// **every** commit is retained — otherwise its blocks would be
-    /// mis-identified as orphans.
     ///
-    /// The current head is always retained, even when it falls outside both
-    /// windows: `ctime` is client-supplied, so the head is not necessarily the
-    /// newest row, and a TTL can expire while the library sits idle. Dropping it
-    /// would delete the tree the library currently serves.
+    /// A commit is history when HEAD can reach it through `parent_id` /
+    /// `second_parent_id`. A row HEAD cannot reach was never adopted: the client
+    /// uploaded the commit object and then died before `update_branch`, and the
+    /// library would otherwise keep the commit (and its whole root) alive forever —
+    /// an incomplete one even makes every pass skip the library.
+    ///
+    /// Such an orphan is kept only while it is young enough to be an upload still
+    /// in progress (client-supplied `ctime` inside [`DANGLING_COMMIT_GRACE_SECS`]).
+    /// `ctime` is client input, but every retention window already trusts it, and a
+    /// future timestamp can only make the orphan look younger.
+    ///
+    /// `history_limit > 0` keeps the newest N reachable commits; `history_ttl_days`
+    /// keeps reachable commits newer than the cutoff; with both at 0 the repository
+    /// is unlimited. The head is always retained. A repository with no usable head
+    /// (an uninitialised library or a test fixture) falls back to the old
+    /// all-rows windowing: pruning against an unknown chain would be a guess in the
+    /// destructive direction.
     fn compute_keep_commits(
         commits: &[commit::Model],
         head_commit_id: Option<&str>,
@@ -1064,28 +1081,108 @@ impl GcManager {
         history_ttl_days: i32,
         now: i64,
     ) -> std::collections::HashSet<i64> {
+        use std::collections::{HashMap, HashSet};
+
+        let head = head_commit_id
+            .filter(|head| !head.is_empty() && *head != EMPTY_SHA1)
+            .and_then(|head| {
+                let by_commit_id: HashMap<&str, &commit::Model> = commits
+                    .iter()
+                    .map(|commit| (commit.commit_id.as_str(), commit))
+                    .collect();
+                if !by_commit_id.contains_key(head) {
+                    // A head row that is not in the table is corruption, not
+                    // evidence that everything else is garbage.
+                    return None;
+                }
+                let mut reachable: HashSet<i64> = HashSet::new();
+                let mut frontier = vec![head.to_string()];
+                while let Some(commit_id) = frontier.pop() {
+                    let Some(model) = by_commit_id.get(commit_id.as_str()) else {
+                        continue;
+                    };
+                    if !reachable.insert(model.id) {
+                        continue;
+                    }
+                    if let Some(parent) = &model.parent_id {
+                        frontier.push(parent.clone());
+                    }
+                    if let Some(parent) = &model.second_parent_id {
+                        frontier.push(parent.clone());
+                    }
+                }
+                Some((head.to_string(), reachable))
+            });
+
+        let Some((head_commit_id, reachable)) = head else {
+            return Self::keep_all_commits_by_window(
+                commits,
+                None,
+                None,
+                history_limit,
+                history_ttl_days,
+                now,
+            );
+        };
+        let mut keep = Self::keep_all_commits_by_window(
+            commits,
+            Some(&reachable),
+            Some(head_commit_id.as_str()),
+            history_limit,
+            history_ttl_days,
+            now,
+        );
+
+        // The orphan grace: young unreachable rows may still be an upload in
+        // progress, so they stay (and, being roots below, protect their objects).
+        let orphan_cutoff = now.saturating_sub(DANGLING_COMMIT_GRACE_SECS);
+        for commit in commits {
+            if !reachable.contains(&commit.id) && commit.ctime >= orphan_cutoff {
+                keep.insert(commit.id);
+            }
+        }
+        keep
+    }
+
+    /// Window the rows by retry limit and TTL, restricted to `reachable` when the
+    /// HEAD chain is known (`None` keeps every row, the legacy fallback).
+    fn keep_all_commits_by_window(
+        commits: &[commit::Model],
+        reachable: Option<&std::collections::HashSet<i64>>,
+        head_commit_id: Option<&str>,
+        history_limit: i32,
+        history_ttl_days: i32,
+        now: i64,
+    ) -> std::collections::HashSet<i64> {
         let mut keep = std::collections::HashSet::new();
+        let keeps = |commit: &commit::Model| {
+            reachable.is_none_or(|reachable| reachable.contains(&commit.id))
+        };
         if let Some(head_id) = head_commit_id
-            && let Some(head) = commits.iter().find(|c| c.commit_id.as_str() == head_id)
+            && let Some(head) = commits.iter().find(|c| c.commit_id == head_id)
         {
             keep.insert(head.id);
         }
         if history_limit > 0 {
-            for c in commits.iter().take(history_limit as usize) {
-                keep.insert(c.id);
+            for commit in commits
+                .iter()
+                .filter(|commit| keeps(commit))
+                .take(history_limit as usize)
+            {
+                keep.insert(commit.id);
             }
         }
         if history_ttl_days > 0 {
             let cutoff = now - i64::from(history_ttl_days) * SECS_PER_DAY;
-            for c in commits {
-                if c.ctime >= cutoff {
-                    keep.insert(c.id);
+            for commit in commits {
+                if keeps(commit) && commit.ctime >= cutoff {
+                    keep.insert(commit.id);
                 }
             }
         }
         if history_limit == 0 && history_ttl_days == 0 {
-            for c in commits {
-                keep.insert(c.id);
+            for commit in commits.iter().filter(|commit| keeps(commit)) {
+                keep.insert(commit.id);
             }
         }
         keep
@@ -1426,6 +1523,40 @@ mod tests {
                 "INSERT INTO commits (repo_id, commit_id, root_id, creator_name, ctime, version) \
                  VALUES ('{repo_id}', '{commit_id}', '{root_id}', 'u1', {ctime}, 1)"
             ),
+        ))
+        .await
+        .unwrap();
+    }
+
+    /// Insert a commit with an explicit parent link, so the HEAD chain is real.
+    async fn insert_parented_commit_for(
+        db: &sea_orm::DatabaseConnection,
+        repo_id: &str,
+        commit_id: &str,
+        root_id: &str,
+        parent_id: Option<&str>,
+        ctime: i64,
+    ) {
+        let parent = match parent_id {
+            Some(parent) => format!("'{parent}'"),
+            None => "NULL".to_string(),
+        };
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!(
+                "INSERT INTO commits (repo_id, commit_id, root_id, parent_id, creator_name, ctime, version) \
+                 VALUES ('{repo_id}', '{commit_id}', '{root_id}', {parent}, 'u1', {ctime}, 1)"
+            ),
+        ))
+        .await
+        .unwrap();
+    }
+
+    /// Point the test repository's HEAD at a commit row.
+    async fn set_head(db: &sea_orm::DatabaseConnection, repo_id: &str, head: &str) {
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!("UPDATE repos SET head_commit_id = '{head}' WHERE id = '{repo_id}'"),
         ))
         .await
         .unwrap();
@@ -3076,6 +3207,132 @@ mod tests {
             }
             other => panic!("expected the pass to abort, got {other:?}"),
         }
+    }
+
+    /// A commit HEAD never adopted is not history: once it is too old to be an
+    /// upload still in progress, a pass prunes it together with the objects only it
+    /// reached, instead of keeping them alive forever.
+    #[tokio::test]
+    async fn test_gc_prunes_a_dangling_commit_and_its_objects() {
+        let db = setup_gc_test_db(0, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+
+        let d1 = "d1".repeat(20);
+        let d2 = "d2".repeat(20);
+        let d3 = "d3".repeat(20);
+        insert_parented_commit_for(&db, REPO, "c1", &d1, None, 1000).await;
+        insert_parented_commit_for(&db, REPO, "c2", &d2, Some("c1"), 2000).await;
+        // Uploaded, but the branch update never happened; its ctime is far past the
+        // how-long-is-this-an-upload grace window.
+        insert_parented_commit_for(&db, REPO, "c3", &d3, Some("c2"), 3000).await;
+        set_head(&db, REPO, "c2").await;
+        for root in [&d1, &d2, &d3] {
+            insert_fs_object(&db, root, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+        }
+
+        let report = GcManager::garbage_collect_report(
+            &repos,
+            &store,
+            GcPolicy {
+                upload_activity_ttl: None,
+                verify_head: false,
+                ..GcPolicy::new(0)
+            },
+            None,
+        )
+        .await
+        .expect("gc succeeds");
+
+        assert_eq!(report.incomplete_repos, 0);
+        assert_eq!(count_rows(&db, "commits").await, 2);
+        assert_eq!(count_rows(&db, "fs_objects").await, 2);
+    }
+
+    /// A dangling commit whose root was never uploaded must not skip the library
+    /// forever once it is too old to be in-flight: the pass ignores it and sweeps
+    /// the rest.
+    #[tokio::test]
+    async fn an_old_dangling_commit_does_not_park_gc() {
+        let db = setup_gc_test_db(0, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+        let now = chrono::Utc::now().timestamp();
+
+        let d1 = "d1".repeat(20);
+        let d2 = "d2".repeat(20);
+        insert_parented_commit_for(&db, REPO, "c1", &d1, None, now - 7200).await;
+        insert_parented_commit_for(&db, REPO, "c2", &d2, Some("c1"), now - 3600).await;
+        // The dangling commit's root is not stored at all.
+        insert_parented_commit_for(
+            &db,
+            REPO,
+            "c3",
+            &"d3".repeat(20),
+            Some("c2"),
+            now - 8 * SECS_PER_DAY,
+        )
+        .await;
+        set_head(&db, REPO, "c2").await;
+        insert_fs_object(&db, &d1, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+        insert_fs_object(&db, &d2, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+
+        let report = GcManager::garbage_collect_report(
+            &repos,
+            &store,
+            GcPolicy {
+                upload_activity_ttl: None,
+                verify_head: false,
+                ..GcPolicy::new(0)
+            },
+            None,
+        )
+        .await
+        .expect("gc succeeds");
+
+        assert_eq!(
+            report.incomplete_repos, 0,
+            "an old dangling commit must not mark the library incomplete"
+        );
+        assert_eq!(count_rows(&db, "commits").await, 2);
+    }
+
+    /// A young dangling commit may still be an upload in progress: it is kept, and
+    /// an incomplete one protects its library from deletion for one more pass.
+    #[tokio::test]
+    async fn a_young_dangling_commit_still_protects_its_library() {
+        let db = setup_gc_test_db(0, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+        let now = chrono::Utc::now().timestamp();
+
+        let d1 = "d1".repeat(20);
+        let d2 = "d2".repeat(20);
+        insert_parented_commit_for(&db, REPO, "c1", &d1, None, now - 7200).await;
+        insert_parented_commit_for(&db, REPO, "c2", &d2, Some("c1"), now - 3600).await;
+        insert_parented_commit_for(&db, REPO, "c3", &"d3".repeat(20), Some("c2"), now).await;
+        set_head(&db, REPO, "c2").await;
+        insert_fs_object(&db, &d1, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+        insert_fs_object(&db, &d2, 3, r#"{"dirents":[],"type":3,"version":1}"#).await;
+
+        let report = GcManager::garbage_collect_report(
+            &repos,
+            &store,
+            GcPolicy {
+                upload_activity_ttl: None,
+                verify_head: false,
+                ..GcPolicy::new(0)
+            },
+            None,
+        )
+        .await
+        .expect("gc succeeds");
+
+        assert_eq!(
+            report.incomplete_repos, 1,
+            "a young dangling commit is still an upload in progress"
+        );
+        assert_eq!(count_rows(&db, "commits").await, 3);
     }
 
     /// The head re-check compares the live row against the snapshot and treats a
