@@ -421,7 +421,12 @@ pub fn open_block_store(config: &infra::config::Config) -> Result<DynBlockStorag
     use infra::storage::encrypting_block_store::{BlockEncryptionMode, EncryptingBlockStore};
 
     let mut store = infra::storage::new_block_store(&config.storage.block_dir);
-    let mode = config.storage.block_encryption_mode();
+    // The configured mode is not always what a running server uses: `on` without
+    // the conversion marker serves the migration window as `lazy`. The CLI must
+    // open the store the server would open, or `verify-blocks` reads every block
+    // through the wrong reader and reports a converted library as corrupt.
+    let mode =
+        crate::fs::core::block_encryption_convert::BlockEncryptionConverter::startup_mode(config);
     if mode != BlockEncryptionMode::Off {
         let key = config.storage.encryption_key.as_deref().ok_or_else(|| {
             AppError::Internal(
