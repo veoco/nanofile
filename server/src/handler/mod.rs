@@ -109,9 +109,16 @@ fn body_read_was_aborted(error: &axum::Error) -> bool {
 ///
 /// A client that disconnects or times out mid-upload is not a server fault: it is
 /// answered with a 400 ([`AppError::ClientClosed`]) so the request neither shows
-/// up as a 5xx in the log nor trips the trace layer's failure line. Everything
-/// else stays a 500.
+/// up as a 5xx in the log nor trips the trace layer's failure line. A body over
+/// the caller's cap is a client error too and answers 413, whichever helper the
+/// handler used — several sync handlers call `to_bytes` with their own limit and
+/// only route the error through this function. Everything else stays a 500.
 pub fn body_read_error(error: axum::Error) -> AppError {
+    let too_large = std::error::Error::source(&error)
+        .is_some_and(|src| src.is::<http_body_util::LengthLimitError>());
+    if too_large {
+        return AppError::ContentTooLarge;
+    }
     if body_read_was_aborted(&error) {
         AppError::ClientClosed
     } else {
@@ -125,15 +132,9 @@ pub async fn read_body_limited(
     body: axum::body::Body,
     limit: usize,
 ) -> Result<bytes::Bytes, AppError> {
-    axum::body::to_bytes(body, limit).await.map_err(|e| {
-        let too_large = std::error::Error::source(&e)
-            .is_some_and(|src| src.is::<http_body_util::LengthLimitError>());
-        if too_large {
-            AppError::ContentTooLarge
-        } else {
-            body_read_error(e)
-        }
-    })
+    axum::body::to_bytes(body, limit)
+        .await
+        .map_err(body_read_error)
 }
 
 pub mod account;
@@ -208,6 +209,18 @@ mod tests {
     async fn an_oversized_body_is_413() {
         let body = axum::body::Body::from(vec![0u8; 64]);
         let error = read_body_limited(body, 8).await.unwrap_err();
+        assert!(matches!(error, AppError::ContentTooLarge), "got {error:?}");
+    }
+
+    /// Handlers that call `to_bytes` with their own cap route the error through
+    /// `body_read_error`; an oversized body must be 413 there too, not a 500.
+    #[tokio::test]
+    async fn a_capped_to_bytes_body_is_413_through_body_read_error() {
+        let body = axum::body::Body::from(vec![0u8; 64]);
+        let error = axum::body::to_bytes(body, 8)
+            .await
+            .map_err(body_read_error)
+            .unwrap_err();
         assert!(matches!(error, AppError::ContentTooLarge), "got {error:?}");
     }
 
