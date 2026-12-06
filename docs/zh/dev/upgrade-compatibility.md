@@ -22,8 +22,8 @@ Nanofile 会读取自 0.1.0 起每个版本写入的数据：0.1.0 是最低支�
 | 锁路径以 `/` 开头存储（读取时规范化，惰性重写） | ≤0.1.22 | `server/src/fs/core/lock.rs`、`server/src/service/fs/file.rs` 与 `dir.rs` 中的查找逻辑 | 当最低来源版本为 0.1.23 或更新时可移除；锁记录是临时数据，因此做一次归一化也可以移除。 |
 | 活动详情回退到 `activities.detail` JSON（`item_count = 0`） | ≤0.1.22 | `server/src/service/activity/mod.rs` | 只有在 `activity_items` 的一次性补扫发布后才能移除；旧记录没有别的来源。 |
 | 明文 TOTP 种子（无 `totp1:` 前缀） | ≤0.1.14 | `infra/src/crypto/totp_encryption.rs` | 当存在对 `user_2fa.totp_secret` 的启动重写时可移除（种子记录本身就是数据，只靠版本下限没有用）。 |
-| 明文令牌值（无 `enc1:` 前缀） | ≤0.1.14 的同步令牌、瞬态 SSO 记录、队列邮件与已保存的密钥类设置 | `infra/src/crypto/token_encryption.rs` | 当所有值都在启动时被重写后可移除；同步令牌的启动扫描已经覆盖了它那一半。 |
-| `notification.accept_legacy_event_tokens` 开关（接受用未拆分根密钥签名的事件 JWT） | v0.1.0–v0.1.9 的外部发布者；该开关默认关闭 | `server/src/notification/handler.rs`、`infra/src/settings/catalog.rs`、`infra/src/config.rs` | 在发布一个宣布它、并让它默认保持关闭的版本之后移除。 |
+| 明文令牌值（无 `enc1:` 前缀） | ≤0.1.14 的同步令牌、瞬态 SSO（单点登录）记录、队列邮件与已保存的密钥类设置 | `infra/src/crypto/token_encryption.rs` | 当所有值都在启动时被重写后可移除；同步令牌的启动扫描已经覆盖了它那一半。 |
+| `notification.accept_legacy_event_tokens` 开关（接受用未拆分根密钥签名的事件 JSON Web Token（JWT）） | v0.1.0–v0.1.9 的外部发布者；该开关默认关闭 | `server/src/notification/handler.rs`、`infra/src/settings/catalog.rs`、`infra/src/config.rs` | 在发布一个宣布它、并让它默认保持关闭的版本之后移除。 |
 | 遗留默认配置路径 `./config.toml` | 0.1.18 及更早的部署 | `infra/src/config.rs` | 当最低来源版本为 0.1.19 或更新，且升级指南已告知运维人员移动该文件时可移除。 |
 | 改名的设置与配置键（配置文件键、环境变量、serde 别名、已保存的设置行） | ≤0.1.19 | `infra/src/config.rs`、`infra/src/settings/mod.rs`（`RENAMED_KEYS`）、各重命名迁移 | 当最低来源版本为 0.1.20 或更新时可移除（四个输入层各有自己的时间点）。 |
 | 会接管二进制旁边 `data/` 目录的首次运行探测 | 首次运行设置页（0.1.19）之前的部署 | `server/src/setup/plan.rs` | 当首次运行设置不再需要这一提示时可移除；两种选择风险都低。 |

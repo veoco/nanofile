@@ -6,18 +6,23 @@
 cargo nextest run --workspace
 ```
 
-本地等价命令是 `cargo nextest run --workspace`；CI 额外用 `--profile ci` 开启
-单测重试、OCR 并发上限和 JUnit 输出。nextest 让每个测试独立进程，一个测试的
-进程级沙箱状态不会影响另一个。`cargo test --workspace` 仍会跑同一套测试，但
-合并后的集成测试 group 每个 target 共享一个进程，所以全量套件的隔离契约以
-nextest 为准，而不是 libtest。nextest 不跑文档测试，另外用
-`cargo test --workspace --doc` 跑。OCR 用例单独放在 `ocr-tests` job 里跑
-（linux-amd64、macos-arm64 与 windows-amd64），与主套件并行，用来覆盖各平台的
-沙箱模型 profile；test profile 会给推理内核开优化（见根 `Cargo.toml`），所以这个
-job 的耗时由构建而不是模型前向决定。
+这就是本地跑法；CI 另外加 `--profile ci` 开启单测重试、OCR 并发上限与 JUnit
+输出。nextest 让每个测试独立进程，一个测试的进程级沙箱状态不会影响另一个。
+`cargo test --workspace` 仍会跑同一套测试，但合并后的集成测试 group 每个
+target 共享一个进程，所以全量套件的隔离契约以 nextest 为准，而不是 libtest。
 
-它会跑单元测试与 `server/tests/` 下的集成测试；文档测试用上面的
-`cargo test --workspace --doc`。workspace 套件是主门禁。`server/tests/docs_api_reference_test.rs` 把 API 参考与路由表、被链接的显式锚点钉在一起，见 [API 参考](/zh/reference/api/)。docs workflow 还会跑 `npm run --prefix docs check`，比较中英页面集合、指南标题层级、内部链接与锚点，以及 sidebar 覆盖，见[文档](/zh/dev/documentation)。
+nextest 不跑文档测试，另外用 `cargo test --workspace --doc` 跑。OCR 用例单独
+放在 `ocr-tests` job 里跑（linux-amd64、macos-arm64 与 windows-amd64），与主套件
+并行，用来覆盖各平台的沙箱模型 profile；test profile 会给推理内核开优化（见根
+`Cargo.toml`），所以这个 job 的耗时由构建而不是模型前向决定。
+
+`cargo nextest run --workspace` 会跑单元测试与 `server/tests/` 下的集成测试；
+文档测试用上面的 `cargo test --workspace --doc`。workspace 套件是主门禁。
+`server/tests/docs_api_reference_test.rs` 把 API 参考与路由表、被链接的显式锚点
+钉在一起，见 [API 参考](/zh/reference/api/)。
+
+docs workflow 还会跑 `npm run --prefix docs check`，比较中英页面集合、指南标题
+层级、内部链接与锚点，以及指南的 sidebar 覆盖，见[文档](/zh/dev/documentation)。
 
 可选的 tray feature 默认不编译，因此它的单元测试要显式开启：
 
@@ -70,13 +75,13 @@ NANOFILE_TEST_FFMPEG_PATH="$(command -v ffmpeg)" cargo nextest run --workspace
 
 没有 ffmpeg 时媒体测试会被跳过。CI 在每个 runner 上都安装 ffmpeg，因此媒体断言是在 CI 上真正测过的，而不是被静默跳过。
 
-## 沙盒 probe
+## 沙盒探针
 
 `server/tests/sandbox_probe_test.rs` 断言每个沙盒 profile 的类型化报告、平台机制 token、解析器的产物、整条媒体流水线，以及检测器的一次前向。它检查什么见[沙盒内部](/zh/dev/sandbox)。
 
 ## 性能探针
 
-`server/tests/perf_probe.rs` 测量存在性缓存、CDC 吞吐、PBKDF2 以及一个 HTTP 上传/列表/历史场景。每个用例都带 `#[ignore]`，保证测试套件仍然确定；用 release 模式跑，并对比 `perf ...` 行：
+`server/tests/perf_probe.rs` 测量存在性缓存、内容定义分块（CDC）吞吐、PBKDF2 以及一个 HTTP 上传/列表/历史场景。每个用例都带 `#[ignore]`，保证测试套件仍然确定；用 release 模式跑，并对比 `perf ...` 行：
 
 ```bash
 cargo test -p server --release --test index perf_probe -- --ignored --nocapture

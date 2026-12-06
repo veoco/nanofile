@@ -46,7 +46,8 @@ levels stable.
   of a paragraph.
 - Every task page has a **Verify** section and a **Related** list.
 - Tables are for options and comparisons, not for multi-step instructions.
-- Aim for 80–120 lines. Split a page past about 150 lines.
+- Aim for 80–120 lines. Split a page past about 200 lines, unless it is a
+  linear tutorial whose steps are easier to follow on one page.
 - One topic has one owner page. Link to it instead of repeating the same paragraph.
 
 ## Terminology
@@ -67,9 +68,12 @@ levels stable.
 | full-text index | 全文索引 |
 | backfill | 补扫 |
 | re-index | 重新索引 |
+| probe | 探针 |
 
 Use “library”, not “repo”, except when quoting a Seafile path or API. Use “task” for
-the user-facing Task Management entries; “job” only when quoting the code.
+the Task Management page and its queued and live entries; use “job” for one
+background run in its runs list (the UI’s “Job” and “All jobs”), and say
+“background job” on first use in a guide.
 
 ## UI labels
 
@@ -185,6 +189,13 @@ A section documents one operation, or several methods of one route. The file
 name is the tag (`files`, `sharing`, …); its description in
 `docs/scripts/openapi/config.mjs` renders at the top of the tag's group.
 
+- The English file starts with a `Source:` line naming the handler, service and
+  test paths the file documents; the Chinese mirror does not repeat it, because
+  the paths are the same in both locales. The generator ignores everything
+  outside the `##` sections — including this line — and `check` does not validate
+  it, so keep it current when one of those paths moves;
+  `docs_api_reference_test` only enforces that every English file has one and no
+  Chinese mirror repeats it.
 - The generator (`docs/scripts/openapi/lib.mjs`) uses the section's whole prose
   as the operation `description` — the marker, the response examples and the
   bare `**Response …**` labels are dropped, because the operation page renders
@@ -198,7 +209,7 @@ name is the tag (`files`, `sharing`, …); its description in
   generator derives the operation's JSON Schema from that example (object
   properties, scalar types, array items) and the operation page renders the
   example and the schema; the Playground starts from the request example.
-  Binary operations (file bytes, thumbnail, revision, block) declare
+  Binary operations (file bytes, thumbnail, revision) declare
   `application/octet-stream` instead, the routes in `BODYLESS_OPERATIONS`
   document no body at all, and `EMPTY_RESPONSE_OPERATIONS` answers with a bare
   status and documents no content.
@@ -235,12 +246,13 @@ cargo test -p server --test api openapi_spec
 ```
 
 The checker walks `docs/guide`, `docs/reference` and `docs/dev`; it compares the
-English and Chinese page sets, every internal link and anchor, the sidebar
-coverage and — on the guide only — the heading levels and the `description`
-frontmatter. It resolves links to the dynamic operation pages against the
-committed OpenAPI documents, and it requires a static redirect for every page
-that moved. A missing `description` is a warning, not an error. The checker also
-verifies the compatibility page's Summary counts against its operation rows.
+English and Chinese page sets, every internal link and anchor, and the **guide's**
+sidebar coverage, and — on the guide only — the heading levels and the
+`description` frontmatter. It resolves links to the dynamic operation pages
+against the committed OpenAPI documents, and it requires a static redirect for
+every page in its `MOVED` list: add the old URL there when you move a page. A
+missing `description` is a warning, not an error. The checker also verifies the
+compatibility page's Summary counts against its operation rows.
 
 ## Related
 

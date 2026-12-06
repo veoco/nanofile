@@ -38,7 +38,7 @@ description: 一句话说明本页解决什么问题。
 - 关键警告放在 `::: warning` 或 `::: danger` 块里，不要埋在段落中间。
 - 每个任务页都有 **Verify** 小节和 **Related** 列表。
 - 表格用于选项与对照，不用来写多步流程。
-- 目标 80–120 行；超过约 150 行就拆分。
+- 目标 80–120 行；超过约 200 行才拆分，线性教程如果拆开反而难跟可以留在一页。
 - 一个主题只有一个所有者页面。其他页面链接过去，不重复同一段话。
 
 ## 术语
@@ -59,8 +59,9 @@ description: 一句话说明本页解决什么问题。
 | full-text index | 全文索引 |
 | backfill | 补扫 |
 | re-index | 重新索引 |
+| probe | 探针 |
 
-用“资料库”，不要用“repo”，除非在引用 Seafile 路径或 API。用户可见的“任务管理”条目用“任务”（task）；引用代码时才用“作业”（job）。
+用“资料库”，不要用“repo”，除非在引用 Seafile 路径或 API。页面与侧栏名用“任务”（Task Management），排队中与运行中的条目也用“任务”；运行记录列表里的单次后台运行用“作业”（job，界面即 Job/All jobs），指南首次出现时写“后台作业”。
 
 ## UI 文案
 
@@ -142,8 +143,9 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 
 接口写在 `docs/openapi/<locale>/*.md`：每个接口一个 `##` 小节，含 marker、散文、示例与 Seafile 说明。一个小节可以记录一个接口，也可以记录同一路由的多个 method。文件名就是 tag（`files`、`sharing` 等）；它在 `docs/scripts/openapi/config.mjs` 里的描述会渲染在该 tag 分组的顶部。
 
+- 英文文件开头有一行 `Source:`，列出该文件记录的 handler、service 与测试路径；中文镜像不重复这一行，因为两种语言里的路径相同。生成器只解析 `##` 小节，忽略包括这一行在内的其余内容；`check` 不校验它，所以路径移动时要记得一起改；`docs_api_reference_test` 只保证每个英文文件都有这一行、中文镜像不重复。
 - 生成器（`docs/scripts/openapi/lib.mjs`）把小节的整段散文作为接口的 `description`——marker、响应示例与只有标签的 `**Response …**` 行会被去掉，因为接口页自己会渲染响应；查询参数取自 marker，成功状态与请求/响应示例取自小节，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
-- 每个接口都用 JSON 示例记录 wire 形状：成功响应写在 `**响应 \`NNN\`**` 下，请求体写在 `**请求体**` 下并标明媒体类型（`（JSON）`、`（表单）`、`（multipart/form-data）`）。生成器从示例反推接口的 JSON Schema（对象字段、标量类型、数组元素），接口页同时渲染示例与 schema，Playground 用请求示例作为初始 body。二进制接口（文件字节、缩略图、版本、块）改声明 `application/octet-stream`，`BODYLESS_OPERATIONS` 里的路由不记录请求体，`EMPTY_RESPONSE_OPERATIONS` 里的路由只返回状态码、不记录响应内容。
+- 每个接口都用 JSON 示例记录 wire 形状：成功响应写在 `**响应 \`NNN\`**` 下，请求体写在 `**请求体**` 下并标明媒体类型（`（JSON）`、`（表单）`、`（multipart/form-data）`）。生成器从示例反推接口的 JSON Schema（对象字段、标量类型、数组元素），接口页同时渲染示例与 schema，Playground 用请求示例作为初始 body。二进制接口（文件字节、缩略图、版本）改而声明为 `application/octet-stream`，`BODYLESS_OPERATIONS` 里的路由不记录请求体，`EMPTY_RESPONSE_OPERATIONS` 里的路由只返回状态码、不记录响应内容。
 - 这些示例是文档唯一的类型信息：服务端用 `serde_json` 值拼出 Seafile 的动态 JSON，没有可生成的 schema 元数据。因此示例必须是有效 JSON 且准确——从 handler 与测试里取。中英两份 payload 必须完全一致，`check` 会比较它们；生成器会把示例块与其标签从描述里去掉，不要写两遍。
 - `npm run --prefix docs openapi` 重写 `docs/public/openapi.json` 与 `docs/public/openapi.zh.json`；已提交文件过期时 `npm run --prefix docs check` 失败。
 - operation 集合由两道守卫锁定：`openapi_spec_test` 把文档与 `capability::route_inventory()` 比较，`docs_api_reference` 把源目录与同一张表比较。新增接口时，能力表与源小节必须在同一个改动里。
@@ -161,7 +163,7 @@ cargo test -p server --test api docs_api_reference
 cargo test -p server --test api openapi_spec
 ```
 
-checker 会遍历 `docs/guide`、`docs/reference` 与 `docs/dev`，比较中英页面集合、所有内部链接与锚点、sidebar 覆盖，并且在指南上比较标题层级与 `description` frontmatter。它把指向动态接口页的链接对照已提交的 OpenAPI 文档解析，并要求每个移动过的页面都有静态重定向。缺少 `description` 只是 warning，不是 error。checker 还会校验 compatibility 页的 Summary 计数与它的操作行是否一致。
+checker 会遍历 `docs/guide`、`docs/reference` 与 `docs/dev`，比较中英页面集合、所有内部链接与锚点，以及**指南的** sidebar 覆盖；标题层级与 `description` frontmatter 只在指南上比较。它把指向动态接口页的链接对照已提交的 OpenAPI 文档解析，并要求 `MOVED` 清单里的每个页面都有静态重定向：移动页面时把旧 URL 加进那份清单。缺少 `description` 只是 warning，不是 error。checker 还会校验 compatibility 页的 Summary 计数与它的操作行是否一致。
 
 ## 相关
 

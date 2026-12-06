@@ -13,7 +13,7 @@
 - 源模块在 `server/frontend/`（`core/`、`browser/`、`pages/`）。
 - 入口是 `server/frontend/entries/*.js`。
 - `server/build.rs` 用 esbuild 把每个入口打包成 `server/static/js/*.bundle.js`，并把结果嵌进二进制。
-- esbuild 必需。Tailwind 可选；缺少它时构建回退到占位样式表，界面无样式。
+- esbuild 必需。Tailwind 之所以说可选，只是说完全找不到 Tailwind 二进制的机器会回退到占位样式表、界面没有样式；找到了 Tailwind 但执行失败时，构建会失败，因此坏掉的工具链不能静默发布无样式界面。
 
 bundle 被编译进二进制，因此只改前端文件、不跑 `cargo build` 不会生效。
 

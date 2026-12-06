@@ -1,12 +1,12 @@
 # 沙盒内部
 
-每个读取攻击者所选字节的解析器都在独立进程中运行：同一个二进制被重新执行为 `nanofile extract-worker`。子进程先自我约束，然后才从 stdin 读取请求。没有进程内路径：如果子进程起不来，或拒绝在没有约束的情况下运行，文档就是一次**失败**——稍后重试，绝不由服务器解析。
+每个读取攻击者所选字节的解析器都在独立进程中运行：同一个二进制被重新执行为 `nanofile extract-worker`。子进程先自我约束，然后才从 stdin 读取请求。没有进程内路径：如果子进程起不来，或拒绝在没有约束的情况下运行，这份文档的提取就算一次**失败**——稍后重试，绝不由服务器进程解析。
 
 面向运维的行为与管理页见[沙盒](/zh/guide/admin/sandbox)。
 
 ## Profile
 
-profile 决定子进程可以建立哪些保护：
+profile（沙盒配置档）决定子进程可以建立哪些保护：
 
 - `documents` —— 搜索索引的正文提取。
 - `images` —— 图片解码与 EXIF/头像处理。
@@ -16,10 +16,10 @@ profile 决定子进程可以建立哪些保护：
 
 ## worker 协议
 
-- **请求**（stdin）：`NFX1`，一个字节命名 plan，随后是文件字节直到 EOF。模型任务有自己的帧：faces 在图片前多一个操作字节与 little-endian `u32` 选项字；OCR 的图片请求相同，PDF 请求再在 PDF 字节前加 `u32` 页数与每页 `u32` 页号。
+- **请求**（stdin）：`NFX1`，一个字节命名 plan（预先生成的算子计划），随后是文件字节直到 EOF。模型任务有自己的帧：faces 在图片前多一个操作字节与 little-endian `u32` 选项字；OCR 的图片请求相同，PDF 请求再在 PDF 字节前加 `u32` 页数与每页 `u32` 页号。
 - **回复**（stdout）：一个 tag 字节、一个 little-endian `u32` 长度，然后是同样长度的 body——每个 job 的帧相同，tag 集合按 profile 不同。`documents` 用 `T`（正文）或 `U`（不可索引）；`ocr` 同样用 `T`/`U`，另用 `E` 表示环境/模型失败，父进程把它记为可重试，而不是对输入内容的结论；`images` 用 `P`/`J`（PNG/JPEG 缩略图）、`X`（EXIF 文本）或 `U`；`faces` 用 `J`（JSON 摘要）、`R`（拒绝）或 `U`（重试）；`media` 用 `P`/`J`、`E` 或 `U`。PDF OCR 的 `T` 用 `\u{1e}` 分隔每个请求页的文字。
 - `--selftest` 用一行报告替代请求，不回复。
-- `--probe` 运行服务进程启动时运行的 probe，worker 不可用时以非 0 退出。
+- `--probe` 运行服务进程启动时的那项探针，worker 不可用时以非 0 退出。
 
 父进程的 `accept` 在把子进程当作已约束之前检查报告。报告携带的是子进程**实际建立**的内容，而不是父进程要求的内容。对 `media` 这一项检查更严：它还要求 `files` 与 `network` 两项，因为这个 profile 会启动外部程序。
 
@@ -32,12 +32,12 @@ profile 决定子进程可以建立哪些保护：
 | network | 创建 socket | seccomp 拒绝列表、Landlock TCP 权限 | Seatbelt profile | 无能力的 AppContainer |
 | process | `exec`、`fork`、额外进程 | seccomp 拒绝列表（只对媒体 helper 与其加载器放行 `exec`） | Seatbelt profile：仅媒体 profile 放行 `exec`，解析器拒绝 `fork` 与 `exec` | Job 活动进程上限，加上内核的子进程策略 |
 
-`limits` 是硬不变量。建立不了它的子进程会被父子两侧同时拒绝——父进程的 `accept` 与子进程读取请求前的自检。
+`limits` 是硬不变量。建立不了它的子进程会被父子两侧同时拒绝——父进程的 `accept` 与子进程读取请求前的自检。报告按状态列出每一项：`limits=on|off`；`files`、`network` 与 `process` 为 `denied`（能力被拒绝，保护已就位）或 `open`（未生效——防护缺失，而不是子进程获得了更多自由）。
 
 其余各层取决于该 profile 的本职工作：
 
 - `documents`、`images`、`faces`、`ocr` 这些解析器 profile 只靠 `limits` 就运行。`files`、`network` 与 `process` 对它们是纵深防御：平台给不了某一项时，功能照常运行，报告会说明。
-- `media` 只有在 **`files` 与 `network` 都就位**时才运行。它是唯一执行外部程序的 profile：没有把那个程序收窄到 helper 与源文件的层，也没有让它不至于变成通用程序的网络拒绝，这个 profile 就会被拒绝，而不是不带约束地运行。主机给不了这两层时（例如容器建不起来的受限 Windows 主机），媒体缩略图关闭，而解析器 profile 仍靠资源边界照常工作。
+- `media` 只有在 **`files` 与 `network` 都就位**时才运行。它是唯一会启动外部程序的 profile。如果没有文件层把这个程序收窄到 helper 及其源文件，也没有网络层阻止它变成通用程序，它就会被拒绝，而不是不加约束地运行。主机给不了这两层时（例如容器建不起来的受限 Windows 主机），媒体缩略图关闭，而解析器 profile 仍靠资源边界照常工作。
 
 媒体 profile 不可能有 process 项：它的存在意义就是启动程序，而每个平台启动程序都要先复制进程。约束 helper 的是文件层与父进程的超时。
 
@@ -57,9 +57,15 @@ Windows 的约束是：子进程外层一个 Job Object，其下用一个受限�
 
 Windows 没有 `RLIMIT_AS`，也没有非特权的 Landlock，因此约束由若干层组成，父进程在创建时一次性施加：令牌、Job 与容器都是进程的属性，运行中的进程无法再采用。
 
-* **Job Object**（父进程作为创建属性命名）：限制已提交内存、CPU 时间和进程数；父进程持有的句柄上的 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 会把子进程启动的东西一并带走。子进程读回限制而不是相信它们，自己也不持有句柄，因此内部无法提高限额。它不包含窗口站、剪贴板或句柄限制：这些从第一条指令起就生效，而 `JOB_OBJECT_UILIMIT_HANDLES` 会在加载器打印之前将其杀死。这里完全没有描述符或文件大小的边界。
-* **受限令牌**（父进程在创建时施加）无法应用到运行中的进程，因此父进程用 `CreateProcessAsUser` 以自身令牌的受限版本启动子进程；这是 Windows 在无需 `SeAssignPrimaryToken` 时允许的唯一情形。特权被移除，管理 SID 变成 deny-only，写入按 restricting SID 检查。此处不设置完整性标签：低完整性是容器自身的属性，子进程报告它读回的级别（`il=`）。
-* **AppContainer**（父进程在创建时施加）是进程创建属性：带 AppContainer SID 且 *没有能力* 的 `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`。能力决定能否联网以及能否访问包外对象，因此空能力列表不会打开任何 socket，也不会读取 ACL 只写用户 SID 的文件。这是 Chromium 的零能力配置。
+* **Job Object**（父进程作为创建属性命名）：限制已提交内存、CPU 时间和进程数；父进程持有的句柄上的 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 会把子进程启动的东西一并带走。
+  - 子进程读回限制而不是相信它们，自己也不持有句柄，因此内部无法提高限额。
+  - 它不包含窗口站、剪贴板或句柄限制：这些从第一条指令起就生效，而 `JOB_OBJECT_UILIMIT_HANDLES` 会在加载器打印之前将其杀死。
+  - 这里完全没有描述符或文件大小的边界。
+* **受限令牌**（父进程在创建时施加）无法应用到运行中的进程，因此父进程用 `CreateProcessAsUser` 以自身令牌的受限版本启动子进程；这是 Windows 在无需 `SeAssignPrimaryToken` 时允许的唯一情形。
+  - 特权被移除，管理 SID 变成 deny-only，写入按 restricting SID 检查。
+  - 此处不设置完整性标签：低完整性是容器自身的属性，子进程报告它读回的级别（`il=`）。
+* **AppContainer**（父进程在创建时施加）是进程创建属性：带 AppContainer SID 且 *没有能力* 的 `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`。
+  - 能力决定能否联网以及能否访问包外对象，因此空能力列表不会打开任何 socket，也不会读取 ACL 只写用户 SID 的文件。这是 Chromium 的零能力配置。
 
 在此基础上，子进程设置它能接受的进程缓解策略——win32k 锁定、任意代码防护、无扩展点、无字体、无远程或低完整性镜像、ASLR 系列、严格句柄检查，以及除 media 外所有 profile 的子进程策略——并用 `GetProcessMitigationPolicy` 逐项读回。它们是 *运行时* 策略而非创建属性，因为 media profile 必须启动它的 helper。从创建到 `confine` 之间，Job 的活动进程上限是唯一限制子进程创建的因素，这段时间没有任何不受信内容运行。
 
@@ -73,7 +79,7 @@ restricting SID 是本进程自身身份：登录会话、用户，以及 Window
 
 创建容器需要注册表 profile 以及 worker 自身镜像上的包 SID 访问权限，而一个约束自身所有命令的主机沙箱（开发或 agent 环境）恰好拒绝这些。失败表现为子进程死在加载器中且没有诊断，或 ACL 无法写入。因此启动先尝试容器，失败则退回 Job Object，并报告缺失的项。
 
-如果连受限令牌都建不出来——部分 CI runner 与 Windows Server SKU 两者都拒绝——worker 会退到最后一档：本进程自己的令牌，仍在 Job Object 内。Job 保住了资源边界，但子进程会报告 `rung=unrestricted`，files、network 与 process 三项均为 open；状态页因此显示主机实际给出的东西，而不是一个笼统的「沙盒已开」，媒体 profile 在该主机上保持关闭，因为它是唯一会启动外部程序的 profile。这一档没有任何假设：由子进程报告自己是在哪一档启动的，那份报告就是测量结果。
+如果连受限令牌都建不出来——部分 CI runner 与 Windows Server SKU 两者都拒绝——worker 会退到最后一档（`rung`，回退层级）：本进程自己的令牌，仍在 Job Object 内。Job 保住了资源边界，但子进程会报告 `rung=unrestricted`，files、network 与 process 三项均为 open；状态页因此显示主机实际给出的东西，而不是一个笼统的「沙盒已开」，媒体 profile 在该主机上保持关闭，因为它是唯一会启动外部程序的 profile。这一档没有任何假设：由子进程报告自己是在哪一档启动的，那份报告就是测量结果。
 
 ### 受限能力容器（LPAC）
 
@@ -106,12 +112,12 @@ helper 无法运行时，stdio 是首要嫌疑：`NUL` 是容器可能拒绝打�
 沙盒是在使用它的地方被测的，而不只是在描述它的地方。
 
 - `server/tests/sandbox_probe_test.rs` 断言每个 profile 的类型化报告，以及平台自身的机制 token。
-- 每个 profile 还必须在它声称的约束下完成本职工作，判定依据是**产物**：probe 解析它携带的每一种结构化格式并比对解析器返回的全文；图片子进程的回复会对照交给它的像素；媒体子进程读取父进程写下的文件、解码一帧并交回编码后的缩略图；faces 子进程加载模型并完整跑一次检测，报告 `faces-ok(0)`（检测到人脸的正确性由内置人像单测覆盖）；OCR 子进程加载全部四个模型，运行空页与文本行方向分类、空检测与空识别，并报告 `ocr-ok(0)`（真实文本识别由 OCR 引擎单测与索引集成测试覆盖）。
-- 文本接近上限的文档会在受限子进程里被完整抽出，因此资源限制是按"够用"来测的，而不只是"装上了"。
+- 每个 profile 还必须在它声称的约束下完成本职工作，判定依据是**产物**。探针会解析它携带的每一种结构化格式，并比对解析器返回的全文；图片子进程的回复会对照交给它的像素；媒体子进程读取父进程写下的文件、解码一帧并交回编码后的缩略图。faces 子进程加载模型并完整跑一次检测，报告 `faces-ok(0)`（检测到人脸的正确性由内置人像单测覆盖）。OCR 子进程加载全部四个模型，运行空页与文本行方向分类、空检测与空识别，并报告 `ocr-ok(0)`（真实文本识别由 OCR 引擎单测与索引集成测试覆盖）。
+- 文本接近上限的文档会在受限子进程里被完整抽出，因此资源限制是按“够用”来测的，而不只是“装上了”。
 - worker 完全起不来的机器上，头像上传、EXIF 读取与缩略图都必须拒绝，而不是退回服务器进程内解码。
 - 媒体 profile 的额外要求从两侧测试：缺少 `files` 或 `network` 的合成报告会被拒绝并点名缺失的层；给不了这些层的主机会让媒体相关测试按该原因跳过而不是失败。同一主机上的解析器 profile 仍会被测量并照常运行。
 
-发布出去的二进制与镜像也会跑同一份 probe，那也是沙盒唯一一次在 `FROM scratch` 里运行。见[CI 与发布](/zh/dev/ci-releases)。
+发布出去的二进制与镜像也会跑同一份探针，那也是沙盒唯一一次在 `FROM scratch` 里运行。见[CI 与发布](/zh/dev/ci-releases)。
 
 ## 限制
 

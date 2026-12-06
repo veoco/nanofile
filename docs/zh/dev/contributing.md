@@ -21,9 +21,13 @@ NANOFILE_TEST_FFMPEG_PATH="$(command -v ffmpeg)" cargo test --workspace --no-fai
 cargo test --workspace --doc
 node tools/check-comments.mjs
 node tools/check-readme.mjs
+node tools/check-layering.mjs
+python3 tools/models/export_plan.py --check
 node --test "server/frontend/**/*.test.js"
 cargo audit
 ```
+
+`lint` job 还会拒绝注释里悬空的 audit-item 标记：`C`、`H`、`M` 或 `L` 之一，加连字符和数字（如 `H-12`）。把标记替换成它所指向的不变量。
 
 浏览器套件见[测试](/zh/dev/testing)。CI 是权威；它还会跑单机无法覆盖的平台 lint 与交叉目标构建。
 
@@ -32,8 +36,8 @@ cargo audit
 注释的价值在于说出代码说不出的东西。具体来说：
 
 - **保留**不变量、安全依据、`unsafe` 前置条件、并发与生命周期推理、错误/panic 契约、Seafile 客户端怪癖、迁移与线格式说明、`#[allow(...)]` 的理由以及 doctest。
-- **删除**复述名字或控制流的注释、历史叙述（"used to"、"before this existed"）、测试的逐步旁白与装饰横幅。
-- **压缩**模块文档到"目的 + 关键不变量 + 本站相关页面的链接"。多段设计说明放 `docs/dev/`。
+- **删除**复述名字或控制流的注释、历史叙述（“used to”“before this existed”）、测试的逐步旁白与装饰横幅。
+- **压缩**模块文档到“目的 + 关键不变量 + 本站相关页面的链接”。多段设计说明放 `docs/dev/`。
 - 模块文档用 `//!`：写在 import 上方的 `///` 会挂到该 import 上，永远不渲染。注释必须保持合法 UTF-8——编码往返把破折号或箭头弄坏是缺陷，不是外观问题。
 - 不把本机路径、作者名或日期写进注释。
 
@@ -69,7 +73,7 @@ npm run --prefix docs preview   # http://localhost:4173/nanofile/
 
 ## 提交信息
 
-主题行用英文，保持祈使语气。一句主题加几条"做了什么"的要点即可。主题行与要点之间必须空一行：Git 把第一个空行之前的所有内容都算作主题，release notes 只引用它的第一行；没有这个空行时，要点会被并进主题，changelog 会把整段当作一行引出来。
+主题行用英文，保持祈使语气。一句主题加几条“做了什么”的要点即可。主题行与要点之间必须空一行：Git 把第一个空行之前的所有内容都算作主题，release notes 只引用它的第一行；没有这个空行时，要点会被并进主题，changelog 会把整段当作一行引出来。
 
 不要在提交信息里记录本地测试结果、数量或耗时；那些留在对话或 PR 里。
 

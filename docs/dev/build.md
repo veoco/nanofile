@@ -54,12 +54,19 @@ cargo build --bin nanofile        # the binary is target/debug/nanofile
 ```
 
 The two profiles differ at startup: a release build **refuses to start** without
-a strong `server.secret_key`, while a debug build generates an ephemeral one. The
-ephemeral key is regenerated on every start, so everything derived from it becomes
-unreadable after a restart — the encrypted sync tokens, TOTP seeds, queued mail
-bodies and saved secrets — and the start-up fingerprint check clears every stored
-session, so sessions do not survive the restart. See
-[Security](/guide/admin/security).
+a strong `server.secret_key` (set
+`NANOFILE_SERVER_ALLOW_EPHEMERAL_SECRET_KEY=1` for local or CI use to allow an
+ephemeral one instead), while a debug build generates an ephemeral one. Block
+encryption overrides both: with at-rest block encryption enabled
+(`storage.block_encryption_mode` other than `off`), the server refuses to start
+without a strong key rather than generate an ephemeral one, because that key
+would make every stored block permanently unreadable.
+
+The ephemeral key is regenerated on every start, so everything derived from it
+becomes unreadable after a restart — the encrypted sync tokens, TOTP (time-based
+one-time password) seeds, queued mail bodies and saved secrets — and the start-up
+fingerprint check clears every stored session, so sessions do not survive the
+restart. See [Security](/guide/admin/security).
 
 ## Binary size and the performance probe
 

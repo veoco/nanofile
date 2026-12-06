@@ -17,11 +17,11 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 | `handler` | HTTP 端点：同步 API、REST API、上传、下载。对 service 的薄适配；协议/页面适配器可以直接使用文件系统引擎。 |
 | `ui` | Askama 渲染的网页及其表单处理，包括管理后台。 |
 | `http` | `handler`、`ui`、`webdav` 共享的表现层支持：文件下载响应构造（Range、ETag、Content-Disposition）与有界 multipart 读取。 |
-| `service` | 业务逻辑与用例：认证、同步、文件、分享、动态、邮件、搜索、通知、权限、上传状态。负责一个用例的事务边界。 |
+| `service` | 业务逻辑与用例：认证、同步、文件、分享、动态、邮件、搜索、通知、权限、上传状态。它编排一个用例；跨表的原子操作由拥有事务的单个 repository 或 `fs` 方法完成——service 从不自己开事务（见「持久化与事务」）。 |
 | `repository` | 账号、令牌、提交、文件与分享的数据库访问：trait 接口、SeaORM 实现、缓存装饰器、窄事务聚合，以及活动日志写入。 |
-| `domain` | 共享授权模型：能力、凭据、资料库范围、令牌过期、提交/fs_id 计算。不持有数据库或 HTTP 句柄。 |
+| `domain` | 共享授权模型：能力、凭据、资料库范围、令牌过期、提交/`fs_id` 计算（`fs_id` 是目录对象的 SHA-1 标识）。不持有数据库或 HTTP 句柄。 |
 | `fs` | Seafile 文件系统引擎：树操作、提交、合并、回收站、垃圾回收、块校验与迁移；也拥有跨提交/文件对象的多表事务操作。 |
-| `middleware` | 认证与能力执行、CSP、CSRF、请求上限、路由审计。 |
+| `middleware` | 认证与能力执行、CSP（Content-Security-Policy）、CSRF（跨站请求伪造）、请求上限、路由审计。 |
 | `webdav` | 建立在同一套资料库与文件服务之上的 WebDAV 接口。 |
 | `indexer` | 全文索引（Tantivy）与喂给它的沙盒提取器。 |
 | `ocr` | 全文索引所用的 PP-OCRv6 tiny 推理、页面与文本行方向分类器及 DB/CTC 后处理。 |
@@ -37,7 +37,7 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 
 ## 依赖规则
 
-分层是目录约定，不是编译器错误。以下方向是错的，由 CI 里的 `tools/check-layering.mjs` 检查：
+分层是目录约定；下表中的 repository 边界另有编译器强制，其余方向由 CI 里的 `tools/check-layering.mjs` 检查：
 
 | 模块 | 不得引用 |
 |---|---|
@@ -60,7 +60,11 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 - `handler/async_batch.rs` 与 `handler/reindex.rs` 提交并读取后台作业。
 - `service/{face_tags,index,mail}` 是作业体与索引调度器；任务系统是 service 层的执行器。
 
-`node tools/check-layering.mjs --report` 会打印已知债务基线；新违规即使旧问题还没清完也会让门禁失败。基线按「方向 + 文件」登记：`ui → repository`（管理页与页面处理直接读取要渲染的行）、`ui → tasks`（`ui/admintasks.rs`）、`ui → fs`（文件页与回收站页）、`ui → sandbox`（设置页的沙箱探针）以及 `webdav → repository`（树辅助函数）。基线之外的文件会失败，因此债务无法增长；`--report` 还会列出不再命中的基线项，可以直接删除。
+守卫检查的是**类型路径**：不允许引用 `repository` 的模块里出现 `crate::repository::...` 引用即失败。仓储聚合本身已不在 `AppState` 的公开形状里：`AppState` 按 facade 暴露 service 工厂（`state.file_service()`、`state.repo_service()` 等），而 `Arc<Repositories>` 放在 `service::registry::Services`，其访问器是 `pub(in crate::service)`。因此适配器根本叫不出这个句柄——适配器侧新增一条查询是编译错误，而不是评审意见。守卫保留句柄探测作为第二道防线，以防将来又出现裸字段。
+
+`node tools/check-layering.mjs --report` 会打印 `DEBT` 基线（类型路径；为空），并检查 `service` 之外的模块没有调用 registry 访问器。新的违规会让门禁失败。基线按「方向 + 文件」登记，基线之外的文件会失败，因此债务无法增长；`--report` 还会列出不再命中的条目，可以直接删除。
+
+两套基线都为空。handlers、Web UI、WebDAV 与 middleware 只通过工厂与 facade 访问仓储：文件浏览器、管理端任务控制台、同步与 Web 协议适配器、设置、认证、分享、回收站与账号页面现在都走 service（`service::fs::{browse,tree}`、`service::admin::{tasks,sandbox_page}`、`service::sharing::page`、`service::activity`、`service::mail::admin`、`service::auth::{session,client_login,two_factor,request}`、`service::permission`，以及 `service::facades` 里面向适配器的 facade）。保持这个做法：新查询放进拥有它的 service，并给适配器加工厂或 facade 方法，而不是把聚合传来传去。
 
 ## 请求流
 
@@ -101,3 +105,7 @@ Nanofile 是一个包含五个 crate 的 Cargo workspace。依赖方向是单向
 - [测试](/zh/dev/testing) — 测试套件与平台矩阵。
 - [CI 与发布](/zh/dev/ci-releases) — 工作流。
 - [升级兼容性](/zh/dev/upgrade-compatibility) —— 本服务仍会读取的旧版本数据。
+
+## 部署假设：每个状态目录一个服务进程
+
+服务按「一个进程独占自己的数据库与数据目录」来设计。后台工作在进程内协调，并依赖该数据库里持久化的作业日志，而作业日志假定自己只有一个执行者：两个进程指向同一个 SQLite 文件与块存储时，会各自恢复并运行同一批作业、争抢设置缓存、重复调度 tick。每个数据库/数据目录只跑一个 `nanofile` 进程（要扩容就给每个部署独立的数据目录），重启用 restart 接口替换该进程，而不是再起一个。

@@ -4,13 +4,13 @@
 
 ## `ci.yml`
 
-在每次 push/PR 到 `main`、`master` 或 `develop` 时运行，也可以手动"Run workflow"。路径过滤器决定哪些 job 运行：
+在每次 push/PR 到 `main`、`master` 或 `develop` 时运行，也可以手动“Run workflow”。路径过滤器决定哪些 job 运行：
 
 - **`lint`**（Linux）—— `cargo fmt --check`、整个 workspace 的 clippy、rustdoc 与依赖守卫。
 - **`comment-hygiene`**（Linux）—— 用 `node tools/check-comments.mjs` 检查错位的模块文档与 mojibake。
 - **`commit-messages`**（Linux）—— 用 `node tools/check-commits.mjs` 拒绝主题后没有空行、正文从第二行开始的提交；release changelog 只读每条提交信息的第一行。
 - **`readme`**（Linux）—— 用 `node tools/check-readme.mjs` 让 README 的特性列表与站内链接跟站点保持一致。
-- **`layering`**（Linux）—— 用 `node tools/check-layering.mjs` 把 `docs/dev/architecture.md` 里的模块依赖方向变成门禁。
+- **`layering`**（Linux）—— 用 `node tools/check-layering.mjs` 把 `docs/dev/architecture.md` 里的模块依赖方向变成门禁；它先跑自身的 `--selftest`，防止扫描器回归漏掉 import。
 - **`lint-platforms`**（macOS、Windows）—— 针对 Linux runner 永远不会编译的 `cfg` 代码跑 clippy 与 rustdoc。
 - **`tray-check`**（Linux、macOS、Windows）—— 可选 tray feature 的 clippy 与单元测试。
 - **`tests`**（Linux x86_64 与 arm64、macOS arm64、Windows amd64）—— Rust 套件（不含 OCR）。
@@ -45,12 +45,12 @@ Rust 构建通过 `Swatinem/rust-cache` 共享，分成三个 `shared-key` 家�
 
 ## `release.yml`
 
-在 `v*.*.*` tag 上运行，或手动指定版本。它构建每个平台与架构，对原生构建的产物跑同一份沙盒 probe，构建多架构容器镜像并发布：
+在 `v*.*.*` tag 上运行，或手动指定版本。它的第一个 job 是 `gate`：查该 tag 指向的提交最近一次 `ci.yml` 运行，结论不是 `success` 就拒绝构建，因此过早打 tag——或在红色构建之后打 tag——都发不出未经验证的二进制。只在 CI 绿后再打 tag。之后工作流才构建每个平台与架构，对原生构建的产物跑同一份沙盒探针，构建多架构容器镜像并发布：
 
 - 带版本号的镜像（`v<version>`、`v<major>.<minor>`，默认分支上还有 `latest`），
 - 带归档与发布说明的 GitHub Release。
 
-交叉构建的产物（musl、arm64 与 loong64）不会在 runner 上实际运行，镜像 probe 也只跑 runner 自身的架构。发布归档包含 README。changelog 取每条提交信息的第一行，因此正文从第二行开始也不会被并进发布说明。
+交叉构建的产物（musl、arm64 与 loong64）不会在 runner 上实际运行，镜像探针也只跑 runner 自身的架构。发布归档包含 README。changelog 取每条提交信息的第一行，因此正文从第二行开始也不会被并进发布说明。
 
 ## `docs.yml`
 

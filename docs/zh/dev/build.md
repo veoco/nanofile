@@ -6,14 +6,14 @@
 
 - **稳定的 Rust 工具链。** workspace 使用 edition 2024。
 - **Node.js 与 npm。** 只为提供 `esbuild` 与 Tailwind，见下节。CI 使用 Node 24。
-- **可选：`ffmpeg`。** 除了视频缩略图，helper 还负责解码 `image` crate 读不了的 HEIC/HEIF/AVIF 静帧，因此这些格式的缩略图、人物标签扫描与 OCR 也依赖它。缺少它时这些功能不可用；媒体测试在开发机上跳过，而 CI 会在每个 runner 上安装 helper，缺失时测试直接失败而不是跳过。
+- **可选：`ffmpeg`。** 除了视频缩略图，helper（媒体辅助程序，默认指 `ffmpeg`）还负责解码 `image` crate 读不了的 HEIC/HEIF/AVIF 静帧，因此这些格式的缩略图、人物标签扫描与 OCR 也依赖它。缺少它时这些功能不可用；媒体测试在开发机上跳过，而 CI 会在每个 runner 上安装 helper，缺失时测试直接失败而不是跳过。
 - **仅 `tray` 构建：** Windows 需要资源编译器；Linux 不需要额外系统包。见下面「可选 feature：`tray`」一节。
 
 ## 前端资源怎么进二进制
 
 `server/build.rs` 在每次构建前做三件事：
 
-1. **Tailwind CSS**（可选）—— 把 `static/css/input.css` 编译成 `static/css/app.css`。找不到 Tailwind 时写入一张占位样式表，构建照常通过，但界面没有样式。
+1. **Tailwind CSS**（可选）—— 把 `static/css/input.css` 编译成 `static/css/app.css`。完全找不到 Tailwind 时写入一张占位样式表：构建照常通过，但界面没有样式。找到了 Tailwind 但执行失败时，构建**直接失败**——坏掉的工具链不能静默产出无样式界面。
 2. **esbuild**（必需）—— 把 `frontend/entries/` 下的入口打包成 `static/js/*.bundle.js`。找不到 esbuild 时构建**直接失败**（内联在模板里的脚本依赖这些产物）。
 3. **托盘图标**（仅 `tray` feature）—— 从 `static/img/favicon.svg` 光栅化出各尺寸图标，在 Windows 上再嵌入 exe 资源。
 
@@ -35,7 +35,9 @@ cargo build --release -p server   # 产物是 target/release/nanofile
 cargo build --bin nanofile        # 产物是 target/debug/nanofile
 ```
 
-两种 profile 在启动行为上有差别：release 构建在没有强 `server.secret_key` 时**拒绝启动**，debug 构建则会临时生成一个。临时密钥每次启动都重新生成，因此由它派生的数据在重启后不可读：加密的同步令牌、TOTP 种子、队列邮件正文与已保存的 secret；启动时的指纹校验还会清掉所有已存会话，因此会话不会跨重启保留。见[安全](/zh/guide/admin/security)。
+两种 profile 在启动行为上有差别：release 构建在没有强 `server.secret_key` 时**拒绝启动**（本地或 CI 可设 `NANOFILE_SERVER_ALLOW_EPHEMERAL_SECRET_KEY=1`，允许它改用临时密钥），debug 构建则会临时生成一个。静态块加密会盖过这两种默认行为：启用静态块加密（`storage.block_encryption_mode` 不为 `off`）时，服务器在没有强密钥的情况下宁可拒绝启动，也不生成临时密钥——临时密钥会让存储的每个块永久不可读。
+
+临时密钥每次启动都会重新生成，因此由它派生的数据在重启后不可读：加密的同步令牌、TOTP（基于时间的一次性密码）种子、队列邮件正文与已保存的 secret；启动时的指纹校验还会清掉所有已存会话，因此会话不会跨重启保留。见[安全](/zh/guide/admin/security)。
 
 ## 二进制体积与性能探针
 

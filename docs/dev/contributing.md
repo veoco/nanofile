@@ -21,9 +21,15 @@ NANOFILE_TEST_FFMPEG_PATH="$(command -v ffmpeg)" cargo test --workspace --no-fai
 cargo test --workspace --doc
 node tools/check-comments.mjs
 node tools/check-readme.mjs
+node tools/check-layering.mjs
+python3 tools/models/export_plan.py --check
 node --test "server/frontend/**/*.test.js"
 cargo audit
 ```
+
+The `lint` job also rejects dangling audit-item markers in comments: a `C`, `H`,
+`M` or `L`, a dash and a number (such as `H-12`). Replace a marker with the
+invariant it refers to.
 
 The browser suite is described in [Testing](/dev/testing). CI is the authority;
 it also runs the platform-specific lint and cross-target builds that a single

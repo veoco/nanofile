@@ -58,6 +58,9 @@ items, because that profile starts an external program.
 
 `limits` is the hard invariant. A child that cannot establish it is refused by both
 sides — the parent's `accept` and the child's own check before it reads a request.
+The report names each item by its state: `limits=on|off`, and `files`, `network`
+and `process` as `denied` (the capability is denied, so the protection is in
+place) or `open` (not enforced — the protection is missing, not extra freedom).
 
 The layers above it are what each profile's job needs:
 
@@ -119,25 +122,27 @@ each a property of the process, not something a running one can adopt.
 
 * **The Job Object** (the parent, named as a creation attribute) caps committed
   memory, CPU time and the process count, and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
-  on a handle the parent holds takes whatever the child started with it. The
-  child reads the limits back instead of trusting them and holds no handle of
-  its own, so nothing inside can raise them. It carries no window-station,
-  clipboard or handle restrictions: those apply from the first instruction and
-  `JOB_OBJECT_UILIMIT_HANDLES` kills the loader before it can print. There is no
-  descriptor or file-size bound here at all.
+  on a handle the parent holds takes whatever the child started with it.
+  - The child reads the limits back instead of trusting them and holds no handle
+    of its own, so nothing inside can raise them.
+  - It carries no window-station, clipboard or handle restrictions: those apply
+    from the first instruction, and `JOB_OBJECT_UILIMIT_HANDLES` kills the loader
+    before it can print.
+  - There is no descriptor or file-size bound here at all.
 * **The restricted token** (the parent, at creation) cannot be applied to a
   running process, so the parent starts the child with it: `CreateProcessAsUser`
   with a restricted version of its own token, the one case Windows allows
-  without `SeAssignPrimaryToken`. Privileges are gone, the administrative SIDs
-  are deny-only, and writes are checked against the restricting SIDs. No
-  integrity label is set: low integrity is the container's own property, and the
-  child reports the level it reads back (`il=`).
+  without `SeAssignPrimaryToken`.
+  - Privileges are gone, the administrative SIDs are deny-only, and writes are
+    checked against the restricting SIDs.
+  - No integrity label is set: low integrity is the container's own property,
+    and the child reports the level it reads back (`il=`).
 * **The AppContainer** (the parent, at creation) is a process-creation
   attribute: `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` with an AppContainer
-  SID and *no capabilities*. Capabilities are what grant network access and
-  access outside the package, so an empty list opens no socket and reads no file
-  whose ACL names only the user. This is Chromium's zero-capability
-  configuration.
+  SID and *no capabilities*.
+  - Capabilities are what grant network access and access outside the package,
+    so an empty list opens no socket and reads no file whose ACL names only the
+    user. This is Chromium's zero-capability configuration.
 
 On top, the child sets the process mitigations it can live with — win32k
 lockdown, arbitrary code guard, no extension points, no fonts, no remote or
@@ -181,13 +186,13 @@ A launch therefore attempts the container first and falls back to the job
 object, reporting the missing item.
 
 If even the restricted token cannot be created — some CI runners and Windows
-Server SKUs refuse both — the worker drops to the last rung: this process's own
-token, still inside the job object. The job keeps the resource bound in place,
-but the child reports `rung=unrestricted` with the files, network and process
-items open, so the status page shows what the host gave rather than a bare
-"sandbox on", and the media profile stays disabled there because it is the one
-profile that starts an external program. Nothing is assumed about the rung: the
-child reports which creation started it, and that report is the measurement.
+Server SKUs refuse both — the worker drops to the last rung (fallback level):
+this process's own token, still inside the job object. The job keeps the resource
+bound in place, but the child reports `rung=unrestricted` with the files, network
+and process items open, so the status page shows what the host gave rather than a
+bare "sandbox on", and the media profile stays disabled there because it is the
+one profile that starts an external program. Nothing is assumed about the rung:
+the child reports which creation started it, and that report is the measurement.
 
 ### The less privileged container
 
@@ -198,7 +203,8 @@ is dropped and the plain container kept. The attribute is accepted at creation,
 so a container the loader cannot start in fails *after* `CreateProcess` returns
 success; the parent then stops asking and starts over in the plain container.
 
-The opt-out does not close the note below. It is the security attribute
+The opt-out does not close the
+[less privileged container note](#the-less-privileged-container) below. It is the security attribute
 `WIN://NOALLAPPPKG`, which makes the low-box check *ignore* `ALL APPLICATION
 PACKAGES` without removing it from the token, and the process stays an
 AppContainer. What keeps the system tree readable is another principal,

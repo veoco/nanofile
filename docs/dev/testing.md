@@ -11,19 +11,23 @@ for per-test retries, the OCR concurrency cap and JUnit output. nextest gives
 every test its own process, so one test's process-global sandbox state cannot
 reach another. `cargo test --workspace` still runs the same tests, but the
 grouped integration targets share one process per target, so the full-suite
-isolation contract is nextest's, not libtest's. nextest does not run doctests,
-so run `cargo test --workspace --doc` too. The OCR cases run in their own
-`ocr-tests` job on linux-amd64, macos-arm64 and windows-amd64, in parallel with
-the main rows: they exercise each platform's sandboxed model profile. The test
-profile optimizes the inference kernels (see the root `Cargo.toml`), so the job
-is build-bound rather than model-bound.
+isolation contract is nextest's, not libtest's.
 
-This runs the unit tests and the integration tests under `server/tests/`; the
-doctest command above covers the documentation tests. The workspace suite is the main gate. `server/tests/docs_api_reference_test.rs`
+nextest does not run doctests, so run `cargo test --workspace --doc` too. The OCR
+cases run in their own `ocr-tests` job on linux-amd64, macos-arm64 and
+windows-amd64, in parallel with the main rows: they exercise each platform's
+sandboxed model profile. The test profile optimizes the inference kernels (see
+the root `Cargo.toml`), so the job is build-bound rather than model-bound.
+
+`cargo nextest run --workspace` runs the unit tests and the integration tests
+under `server/tests/`; the doctest command above covers the documentation tests.
+The workspace suite is the main gate. `server/tests/docs_api_reference_test.rs`
 keeps the API reference tied to the route table and the explicit anchors it links
-to; see [API reference](/reference/api/). The docs workflow also runs
-`npm run --prefix docs check`, which compares the English and Chinese page sets, the
-guide heading levels, internal links and anchors, and the sidebar coverage; see
+to; see [API reference](/reference/api/).
+
+The docs workflow also runs `npm run --prefix docs check`, which compares the
+English and Chinese page sets, the guide heading levels, internal links and
+anchors, and the guide's sidebar coverage; see
 [Documentation](/dev/documentation).
 
 The optional tray feature is compiled out by default, so its unit tests need the
@@ -96,9 +100,10 @@ it checks.
 
 ## Performance probe
 
-`server/tests/perf_probe.rs` measures the block-existence cache, CDC throughput,
-PBKDF2 and an HTTP upload/list/history scenario. Every case is `#[ignore]`d so the
-suite stays deterministic; run it in release mode and diff the `perf ...` lines:
+`server/tests/perf_probe.rs` measures the block-existence cache, content-defined
+chunking (CDC) throughput, PBKDF2 and an HTTP upload/list/history scenario. Every
+case is `#[ignore]`d so the suite stays deterministic; run it in release mode and
+diff the `perf ...` lines:
 
 ```bash
 cargo test -p server --release --test index perf_probe -- --ignored --nocapture

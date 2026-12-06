@@ -19,11 +19,11 @@ and `inference` itself depends only on its two numeric kernels.
 | `handler` | HTTP endpoints: sync API, REST API, uploads, downloads. Thin adapters over services; protocol/page adapters may use the file-system engine directly. |
 | `ui` | Askama-rendered web pages and their form handlers, including the admin console. |
 | `http` | Presentation support shared by `handler`, `ui` and `webdav`: file-download response construction (Range, ETag, Content-Disposition) and bounded multipart readers. |
-| `service` | Business logic and use cases: auth, sync, files, shares, activity, mail, search, notifications, permissions, upload state. Owns the transaction boundary of a use case. |
+| `service` | Business logic and use cases: auth, sync, files, shares, activity, mail, search, notifications, permissions, upload state. Orchestrates a use case; an atomic multi-table step is one repository or `fs` method that owns its transaction — services never begin one (see Persistence and transactions). |
 | `repository` | Database access for accounts, tokens, commits, files and shares: trait interfaces, SeaORM implementations, caching decorators, narrow transactional aggregates, and the activity-log writer. |
-| `domain` | Shared authorization model: capabilities, credentials, repository scope, token expiry, commit/fs_id computation. No database or HTTP handles. |
+| `domain` | Shared authorization model: capabilities, credentials, repository scope, token expiry, commit/`fs_id` computation (`fs_id` is a directory object's SHA-1 id). No database or HTTP handles. |
 | `fs` | Seafile file-system engine: tree operations, commits, merge, trash, garbage collection, block verification and migration. Also the multi-table transactional operations over commits and file objects. |
-| `middleware` | Authentication and capability enforcement, CSP, CSRF, request limits, route audit. |
+| `middleware` | Authentication and capability enforcement, CSP (Content-Security-Policy), CSRF (cross-site request forgery), request limits, route audit. |
 | `webdav` | WebDAV surface over the same library and file services. |
 | `indexer` | Full-text index (Tantivy) and the sandboxed extractors that feed it. |
 | `ocr` | PP-OCRv6 tiny inference, the page and text-line orientation classifiers and the DB/CTC post-processing for the full-text index. |
