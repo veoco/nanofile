@@ -386,6 +386,12 @@ pub async fn restore_trash_items(
     let mut items: Vec<Item> = Vec::new();
     for (commit_id, paths) in &restore_map {
         for full_path in paths {
+            // Normalise before it becomes a tree key: a `.`/`..` segment or a
+            // trailing separator must not address a different row than the one
+            // the client saw, and the stored `(parent_dir, name)` keys are
+            // canonical.
+            let full_path = base::sanitize::safe_normalize_path(full_path)
+                .map_err(|e| AppError::BadRequest(format!("invalid trash path: {e}")))?;
             let full_path = full_path.trim_end_matches('/');
             let (parent_dir, obj_name) = infra::common::util::parent_and_name(full_path);
             items.push(Item {

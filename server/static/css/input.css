@@ -516,6 +516,18 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   .nf-name  { @apply flex items-center min-w-0 gap-2 text-[13px]; }
   .nf-name .base { @apply truncate; }
   .nf-name .ext  { @apply shrink-0 text-ink-3; }
+  /* User-chosen names can mix scripts. Isolating each rendered name keeps a
+     right-to-left component from reordering the rest of the row (extension,
+     size, row actions); the stored name and copied text are untouched, and the
+     bidi control characters themselves are already shown escaped. */
+  .nf-name,
+  .nf-tile-name,
+  .nf-gal-cap,
+  .nf-prow-name,
+  .nf-lib-nm,
+  .d-name {
+    unicode-bidi: isolate;
+  }
   .nf-star  { @apply shrink-0 w-3 h-3 border-0 bg-transparent p-0 cursor-pointer text-ink-3; }
   .nf-star:hover   { color: var(--color-warn); }
   .nf-star.on      { color: var(--color-warn); }
