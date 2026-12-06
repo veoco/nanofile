@@ -348,20 +348,22 @@ impl EmailMessageRepository for DbEmailMessageRepository {
                 .rows_affected;
         }
 
-        // Cap the table as a whole, oldest first, so a mail loop cannot grow it without bound.
-        let finished = email_message::Entity::find()
+        // Cap the table as a whole, oldest first, so a mail loop cannot grow it
+        // without bound. The boundary row is found in the database rather than by
+        // reading the table into memory: the bound exists for the pathological case,
+        // and a table that has outgrown it can hold more rows than SQLite accepts in
+        // one `IN (...)` list.
+        let boundary = email_message::Entity::find()
             .filter(Self::finished_filter())
             .order_by_desc(email_message::Column::Id)
-            .all(self.db.as_ref())
+            .offset(max_finished)
+            .limit(1)
+            .one(self.db.as_ref())
             .await?;
-        if finished.len() as u64 > max_finished {
-            let victims: Vec<i32> = finished
-                .into_iter()
-                .skip(max_finished as usize)
-                .map(|row| row.id)
-                .collect();
+        if let Some(boundary) = boundary {
             deleted += email_message::Entity::delete_many()
-                .filter(email_message::Column::Id.is_in(victims))
+                .filter(Self::finished_filter())
+                .filter(email_message::Column::Id.lte(boundary.id))
                 .exec(self.db.as_ref())
                 .await?
                 .rows_affected;
