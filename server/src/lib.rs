@@ -37,7 +37,6 @@ pub mod thumbnail_util;
 pub mod ui;
 pub mod webdav;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -144,11 +143,6 @@ pub struct AppState {
     ///
     /// Process-lifetime, so a run submitted before an in-place restart is still there.
     pub tasks: Arc<TaskSystem>,
-    /// In-memory progress of background full-text reindex tasks, keyed by task_id. Stored here
-    /// because `admin_service()` builds a new `AdminService` per request.
-    pub reindex_tasks: Arc<std::sync::Mutex<HashMap<String, ReindexProgress>>>,
-    /// Repos with a running reindex task, keyed by repo_id, to prevent concurrent reindex.
-    pub reindex_running: Arc<std::sync::Mutex<HashMap<String, ()>>>,
     /// Per-user TTL cache of the left-panel repo list (web UI).
     pub left_panel_cache: Arc<crate::service::repo::LeftPanelRepoCache>,
     /// Outbound mail: settings, queue and transport. Always present; whether it
@@ -160,23 +154,6 @@ pub struct AppState {
     /// Set by an administrator asking for a restart at `/sysadmin/settings/`;
     /// the run loop in `main.rs` waits on it and rebuilds the server in place.
     pub restart: Arc<crate::restart::RestartSignal>,
-}
-
-/// Progress of a background reindex task (`POST /api/reindex/`).
-#[derive(Clone, Default, serde::Serialize)]
-pub struct ReindexProgress {
-    /// `"running"` | `"completed"` | `"failed"`.
-    pub state: String,
-    pub repo_id: String,
-    pub done_count: u64,
-    pub total: u64,
-    pub indexed: u64,
-    pub skipped: u64,
-    pub error: Option<String>,
-    /// Unix timestamp when the task reached a terminal state. None while running.
-    pub finished_at: Option<i64>,
-    /// User ID of the task creator (for progress query authorization).
-    pub creator_id: i32,
 }
 
 /// Where this generation's full-text indexer comes from.
@@ -547,8 +524,6 @@ impl AppState {
             shutdown_token,
             password_manager,
             tasks,
-            reindex_tasks: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            reindex_running: Arc::new(std::sync::Mutex::new(HashMap::new())),
             left_panel_cache: Arc::new(crate::service::repo::LeftPanelRepoCache::default()),
             mail,
             restart: Arc::new(crate::restart::RestartSignal::new()),
