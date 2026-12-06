@@ -10,7 +10,7 @@ Nanofile 讲 Seafile 的线上格式——Seafile 客户端所理解的请求与
 - Nanofile 自有的 **`/api/` 命名空间**，Seafile 没有这部分：API 密钥、凭据清单、EXIF 元数据与搜索索引控制；
 - **同步协议**、**WebDAV**、**通知 WebSocket** 与**传输 URL**，它们各自单独成页，因为它们是协议而不是 REST 资源。
 
-REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参考](/zh/reference/api/interactive) 渲染这份文档：按主题分组，每个接口都带一个向自选服务器发真实请求的 Playground。每个接口还各自有一页——侧边栏里的 **API 接口** 分组——承载同样的描述、所需能力、参数、响应与 Playground。文档本身可以从 [`openapi.json`](/nanofile/openapi.json)（英文）与 [`openapi.zh.json`](/nanofile/openapi.zh.json)（中文）下载。
+REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参考](/zh/reference/api/interactive) 渲染这份文档：按主题分组，每个接口都带一个向自选服务器发真实请求的 Playground。每个接口还各自有一页——侧边栏里的 **API 接口** 分组——承载同样的描述、所需能力、参数、响应与 Playground。文档本身可以从 [`openapi.json`](/openapi.json)（英文）与 [`openapi.zh.json`](/openapi.zh.json)（中文）下载。
 
 [与 Seafile 的兼容性](/zh/reference/api/compatibility) 是与官方 Seafile API 参考的逐接口对照：哪些一致、哪些有差异、哪些上游接口本服务器没有实现。
 

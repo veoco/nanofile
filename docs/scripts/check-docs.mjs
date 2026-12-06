@@ -21,6 +21,7 @@ import {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../..')
 const docsDir = path.join(repoRoot, 'docs')
+const configFile = path.join(docsDir, '.vitepress/config.mts')
 
 const errors = []
 const warnings = []
@@ -79,6 +80,21 @@ function urlAliases(url) {
   if (url === '/index') aliases.add('/')
   return aliases
 }
+
+/**
+ * The VitePress deployment base as an absolute path with a trailing slash.
+ *
+ * Internal links are written without it: VitePress prepends the base when it
+ * renders a page. A link that spells the base out again is served one directory
+ * too deep, which a rendered-page check would catch but a source check would
+ * not.
+ */
+function readSiteBase() {
+  if (!fs.existsSync(configFile)) return '/'
+  const match = /^\s*base:\s*'([^']+)'/m.exec(read(configFile))
+  return match ? match[1].replace(/\/?$/, '/') : '/'
+}
+const siteBase = readSiteBase()
 
 function normalizeUrl(url) {
   const parsed = new URL(url, 'https://nanofile.invalid')
@@ -189,17 +205,30 @@ for (const section of SECTIONS) {
       const baseDir = path.posix.dirname(page.url)
       for (let href of parseLinks(page.body)) {
         if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue
-        if (/\.(?:png|jpe?g|webp|svg|gif|ico|pdf|zip|txt|css|js|json|toml)$/i.test(href.split('#')[0].split('?')[0])) continue
+        if (siteBase !== '/' && href.startsWith(siteBase)) {
+          report(
+            page.file,
+            `internal link ${href} must not spell out the deployment base (${siteBase}); ` +
+              'write the base-less path and let VitePress prepend it'
+          )
+          continue
+        }
+        const asset = href.split('#')[0].split('?')[0]
+        if (/\.(?:png|jpe?g|webp|svg|gif|ico|pdf|zip|txt|css|js|json|toml)$/i.test(asset)) {
+          // An asset is not a page: check the file it points at. Absolute paths
+          // resolve under docs/public, relative ones from the page's directory.
+          const file = asset.startsWith('/')
+            ? path.join(docsDir, 'public', decodeURIComponent(asset.slice(1)))
+            : path.resolve(path.dirname(page.file), decodeURIComponent(asset))
+          if (!fs.existsSync(file)) report(page.file, `linked asset does not exist: ${href}`)
+          continue
+        }
         if (href.startsWith('#')) {
           const anchor = decodeURIComponent(href.slice(1))
           if (anchor && !page.anchors.has(anchor) && !page.anchors.has(anchor.toLowerCase())) {
             report(page.file, `missing same-page anchor #${anchor}`)
           }
           continue
-        }
-        if (href.startsWith('/nanofile/')) {
-          // A hand-written absolute link to this site; normalize the deployment base.
-          href = href.slice('/nanofile'.length)
         }
         if (!href.startsWith('/')) {
           const resolved = new URL(href, `https://nanofile.invalid${baseDir}/`).pathname
@@ -228,7 +257,6 @@ for (const section of SECTIONS) {
 }
 
 // 4. Sidebar coverage.
-const configFile = path.join(docsDir, '.vitepress/config.mts')
 if (!fs.existsSync(configFile)) {
   report('docs/.vitepress/config.mts', 'file is missing')
 } else {

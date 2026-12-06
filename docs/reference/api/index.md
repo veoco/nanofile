@@ -23,8 +23,8 @@ request to a server you choose. Every operation also has its own page — the
 **API operations** group in the sidebar — carrying the same description, the
 capability it needs, its parameters, its responses and the Playground. The
 document itself is downloadable from
-[`openapi.json`](/nanofile/openapi.json) (English) and
-[`openapi.zh.json`](/nanofile/openapi.zh.json) (Chinese).
+[`openapi.json`](/openapi.json) (English) and
+[`openapi.zh.json`](/openapi.zh.json) (Chinese).
 
 [Seafile API compatibility](/reference/api/compatibility) is the
 endpoint-by-endpoint comparison with the official Seafile API reference: which

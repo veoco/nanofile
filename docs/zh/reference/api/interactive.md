@@ -36,8 +36,8 @@ WebSocket 与传输 URL 是协议而不是 REST 资源，它们在 **协议** �
 
 ## 完整规范
 
-- [OpenAPI 3.1 文档（英文，JSON）](/nanofile/openapi.json)
-- [OpenAPI 3.1 文档（中文，JSON）](/nanofile/openapi.zh.json)
+- [OpenAPI 3.1 文档（英文，JSON）](/openapi.json)
+- [OpenAPI 3.1 文档（中文，JSON）](/openapi.zh.json)
 
 <script setup lang="ts">
 import { useData } from 'vitepress'

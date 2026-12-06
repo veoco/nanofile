@@ -42,8 +42,8 @@ A few operations cannot be used from this page:
 
 ## Full specification
 
-- [OpenAPI 3.1 document (English, JSON)](/nanofile/openapi.json)
-- [OpenAPI 3.1 document (Chinese, JSON)](/nanofile/openapi.zh.json)
+- [OpenAPI 3.1 document (English, JSON)](/openapi.json)
+- [OpenAPI 3.1 document (Chinese, JSON)](/openapi.zh.json)
 
 <script setup lang="ts">
 import { useData } from 'vitepress'
