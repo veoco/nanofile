@@ -294,7 +294,9 @@ async fn test_recv_fs_rejects_oversized_body() {
         .client
         .recv_fs(&f.sync_token, &f.repo_id, vec![0u8; 32 * 1024 * 1024 + 1])
         .await;
-    assert_eq!(resp.status(), 500);
+    // A body over the cap is a client error: the shared body-error mapping answers
+    // 413 rather than the 500 a bare `to_bytes` limit used to surface.
+    assert_eq!(resp.status(), 413);
 }
 
 /// Security: put_commit must reject bodies larger than the 4 MiB cap.
