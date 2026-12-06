@@ -23,8 +23,8 @@ pub struct TempFileManager {
     inner: Arc<Inner>,
 }
 
-/// Active temp uploads plus their declared sizes, both under one write lock so
-/// the reserved-bytes quota is enforced atomically with the entry map.
+/// Active temp uploads and the bytes they have written, both under one write
+/// lock so the temp-budget charge is enforced atomically with the entry map.
 struct ActiveUploads {
     /// Keyed by `(scope, repo_id, file_path)`: two credentials uploading the same
     /// path in the same library must never share a temp file or an entry.
@@ -37,7 +37,8 @@ struct Inner {
     temp_dir: PathBuf,
     /// Cap on concurrent active uploads (0 = unlimited).
     max_uploads: u64,
-    /// Cap on total reserved bytes across active uploads (0 = unlimited).
+    /// Cap on bytes written across active uploads (0 = unlimited). A sparse
+    /// temp file's holes are not charged; they consume no disk.
     max_bytes: u64,
 }
 
@@ -63,6 +64,10 @@ struct TempFileEntry {
     /// the ranges cover the declared size would turn the unknown prefix into
     /// zeros.
     received: ReceivedRanges,
+    /// Bytes this entry has charged against the manager's `max_bytes` budget,
+    /// i.e. the bytes actually written (a sparse temp file occupies only its
+    /// written ranges on disk).
+    reserved_bytes: u64,
     /// Per-upload CDC streaming state; see `feed_stream`.
     stream: Arc<Mutex<Option<UploadStream>>>,
 }
@@ -149,6 +154,45 @@ impl ReceivedRanges {
     /// Whether the client has written every byte up to `file_size`.
     fn is_complete(&self, file_size: u64) -> bool {
         self.prefix >= file_size
+    }
+
+    /// Bytes this range set already covers.
+    fn covered(&self) -> u64 {
+        self.prefix
+            + self
+                .pending
+                .iter()
+                .map(|(start, end)| end - start)
+                .sum::<u64>()
+    }
+
+    /// How many more bytes `[start, end)` would add to the covered set.
+    ///
+    /// The temp-file budget charges written bytes, not the size a client
+    /// declares: a sparse file's holes consume no disk, and a client must not be
+    /// able to reserve the whole budget with a one-byte chunk.
+    fn additional_coverage(&self, start: u64, end: u64) -> u64 {
+        if end <= start {
+            return 0;
+        }
+        let covered = self.coverage_in(start, end);
+        (end - start).saturating_sub(covered)
+    }
+
+    /// Overlap between `[start, end)` and the ranges already covered.
+    fn coverage_in(&self, start: u64, end: u64) -> u64 {
+        let mut covered = self.prefix.min(end).saturating_sub(start);
+        for (&range_start, &range_end) in &self.pending {
+            if range_start >= end {
+                break;
+            }
+            let overlap_start = range_start.max(start);
+            let overlap_end = range_end.min(end);
+            if overlap_end > overlap_start {
+                covered += overlap_end - overlap_start;
+            }
+        }
+        covered
     }
 }
 
@@ -278,8 +322,10 @@ impl TempFileManager {
     /// Return or create the temp file path for a given upload.
     ///
     /// Rejects with `ErrorKind::QuotaExceeded` past the configured active-upload
-    /// count or reserved-bytes cap, so an attacker (e.g. an anonymous upload link)
-    /// cannot pile up unbounded temp files or entries by starting abandoned uploads.
+    /// count, so an attacker (e.g. an anonymous upload link) cannot pile up
+    /// unbounded temp entries by starting abandoned uploads. The byte budget is
+    /// charged by [`Self::write_chunk`] as bytes are actually written, not by the
+    /// size a client declares here.
     pub async fn get_or_create(
         &self,
         scope: &str,
@@ -312,15 +358,6 @@ impl TempFileManager {
                 "too many concurrent uploads",
             ));
         }
-        if self.inner.max_bytes > 0
-            && guard.reserved_bytes.saturating_add(file_size) > self.inner.max_bytes
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::QuotaExceeded,
-                "temp upload byte quota exceeded",
-            ));
-        }
-
         let dir = self
             .inner
             .temp_dir
@@ -337,7 +374,6 @@ impl TempFileManager {
         );
         fs::write(&tmp_path, &[]).await?;
 
-        guard.reserved_bytes += file_size;
         let upload_id = Uuid::new_v4();
         guard.entries.insert(
             key,
@@ -349,6 +385,7 @@ impl TempFileManager {
                 owner: None,
                 new_block_ids: Vec::new(),
                 received: ReceivedRanges::default(),
+                reserved_bytes: 0,
                 stream: Arc::new(Mutex::new(Some(UploadStream {
                     chunker: None,
                     next_offset: 0,
@@ -389,12 +426,31 @@ impl TempFileManager {
         }
     }
 
+    /// Give back temp-budget bytes a failed write charged.
+    async fn refund_temp_bytes(&self, key: &(String, String, String), bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let mut guard = self.inner.active.write().await;
+        if let Some(entry) = guard.entries.get_mut(key) {
+            let refund = entry.reserved_bytes.min(bytes);
+            entry.reserved_bytes -= refund;
+            guard.reserved_bytes = guard.reserved_bytes.saturating_sub(refund);
+        }
+    }
+
     /// Write `data` at `offset` into the temp file for (repo_id, file_path); the
     /// file must already exist (via `get_or_create`).
     ///
     /// Rejects with `ErrorKind::InvalidInput` when the chunk would extend past the
     /// declared size — otherwise a client could create a huge sparse file at an
     /// arbitrary offset.
+    ///
+    /// Charges the manager's temp-file byte budget for the bytes this chunk
+    /// newly covers, not for the size the client declared: a sparse file's holes
+    /// occupy no disk, and a one-byte chunk must not reserve a multi-gigabyte
+    /// declaration (which would let a handful of requests exhaust the global
+    /// budget and block every other resumable upload).
     pub async fn write_chunk(
         &self,
         scope: &str,
@@ -404,27 +460,45 @@ impl TempFileManager {
         data: bytes::Bytes,
     ) -> std::io::Result<()> {
         let key = entry_key(scope, repo_id, file_path);
-        let tmp_path = {
-            let guard = self.inner.active.read().await;
-            let entry = guard.entries.get(&key).ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no active temp file for this upload",
-                )
-            })?;
-            if offset.saturating_add(data.len() as u64) > entry.file_size {
+        let len = data.len() as u64;
+        let end = offset.saturating_add(len);
+
+        let (tmp_path, reserved) = {
+            let mut guard = self.inner.active.write().await;
+            let (tmp_path, additional) = {
+                let entry = guard.entries.get_mut(&key).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no active temp file for this upload",
+                    )
+                })?;
+                if end > entry.file_size {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "chunk extends beyond the declared file size",
+                    ));
+                }
+                let additional = entry.received.additional_coverage(offset, end);
+                (entry.tmp_path.clone(), additional)
+            };
+            if self.inner.max_bytes > 0
+                && guard.reserved_bytes.saturating_add(additional) > self.inner.max_bytes
+            {
                 return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "chunk extends beyond the declared file size",
+                    std::io::ErrorKind::QuotaExceeded,
+                    "temp upload byte quota exceeded",
                 ));
             }
-            entry.tmp_path.clone()
+            guard.reserved_bytes += additional;
+            if let Some(entry) = guard.entries.get_mut(&key) {
+                entry.reserved_bytes += additional;
+            }
+            (tmp_path, additional)
         };
 
         // The blocking closure needs an owned value; `Bytes` makes that a
         // refcount bump rather than a second copy of the chunk.
-        let len = data.len() as u64;
-        tokio::task::spawn_blocking(move || {
+        let written = tokio::task::spawn_blocking(move || {
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create(false)
@@ -434,28 +508,42 @@ impl TempFileManager {
             Ok::<_, std::io::Error>(())
         })
         .await
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Interrupted, e))??;
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Interrupted, e))
+        .and_then(|result| result);
+        if let Err(e) = written {
+            self.refund_temp_bytes(&key, reserved).await;
+            return Err(e);
+        }
 
         // Record coverage only after the bytes are on disk: an entry removed by
         // `finish`/`cleanup_stale` while the write was in flight has no receiver
         // for the range, and the handler must not go on to commit it.
-        let end = offset.saturating_add(len);
         let mut guard = self.inner.active.write().await;
-        let entry = guard.entries.get_mut(&key).ok_or_else(|| {
-            std::io::Error::new(
+        let Some(entry) = guard.entries.get_mut(&key) else {
+            // Reaping already released everything the entry had charged.
+            return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "no active temp file for this upload",
-            )
-        })?;
-        entry.received.insert(offset, end).map_err(|()| {
-            std::io::Error::new(
+            ));
+        };
+        let before = entry.received.covered();
+        if entry.received.insert(offset, end).is_err() {
+            entry.reserved_bytes = entry.reserved_bytes.saturating_sub(reserved);
+            guard.reserved_bytes = guard.reserved_bytes.saturating_sub(reserved);
+            return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!(
                     "resumable upload is too fragmented (more than {} non-contiguous ranges)",
                     MAX_PENDING_RANGES
                 ),
-            )
-        })?;
+            ));
+        }
+        // A concurrent chunk may have covered part of this range in the meantime;
+        // only the coverage this write actually added stays charged.
+        let added = entry.received.covered() - before;
+        let refund = reserved.saturating_sub(added);
+        entry.reserved_bytes = entry.reserved_bytes.saturating_sub(refund);
+        guard.reserved_bytes = guard.reserved_bytes.saturating_sub(refund);
 
         Ok(())
     }
@@ -735,7 +823,7 @@ impl TempFileManager {
             let mut guard = self.inner.active.write().await;
             let removed = guard.entries.remove(&key);
             if let Some(e) = &removed {
-                guard.reserved_bytes -= e.file_size;
+                guard.reserved_bytes = guard.reserved_bytes.saturating_sub(e.reserved_bytes);
             }
             match removed {
                 Some(e) => (Some(e.tmp_path), Some((e.owner, e.upload_id))),
@@ -774,7 +862,7 @@ impl TempFileManager {
             let mut guard = self.inner.active.write().await;
             let removed = guard.entries.remove(&key);
             if let Some(e) = &removed {
-                guard.reserved_bytes -= e.file_size;
+                guard.reserved_bytes = guard.reserved_bytes.saturating_sub(e.reserved_bytes);
             }
             match removed {
                 Some(e) => (
@@ -821,7 +909,7 @@ impl TempFileManager {
                 .collect();
             for key in stale_keys {
                 if let Some(e) = guard.entries.remove(&key) {
-                    guard.reserved_bytes -= e.file_size;
+                    guard.reserved_bytes = guard.reserved_bytes.saturating_sub(e.reserved_bytes);
                     // The key carries the repo id; the on-disk dir name is only a
                     // hash of it, so it cannot be recovered from the path. The
                     // scope is not needed once the entry is reaped.
@@ -922,26 +1010,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_or_create_rejects_when_bytes_quota_full() {
-        let mgr = capped_manager(0, 100).await;
-        let repo = "bytes-repo";
-        mgr.get_or_create(SCOPE, repo, "/a.txt", 100).await.unwrap();
+    async fn a_declared_size_does_not_consume_the_temp_budget() {
+        let mgr = capped_manager(0, 20).await;
+        let repo = "declared-size-repo";
+        let declared = 4 * 1024 * 1024 * 1024;
 
-        let result = mgr.get_or_create(SCOPE, repo, "/b.txt", 1).await;
+        // A 4 GiB declaration with one byte written costs one byte of the temp
+        // budget: otherwise eight one-byte requests would exhaust the global cap.
+        mgr.get_or_create(SCOPE, repo, "/small.bin", declared)
+            .await
+            .unwrap();
+        mgr.write_chunk(SCOPE, repo, "/small.bin", 0, chunk(b"x"))
+            .await
+            .unwrap();
+        mgr.get_or_create(SCOPE, repo, "/other.bin", declared)
+            .await
+            .unwrap();
+        mgr.write_chunk(SCOPE, repo, "/other.bin", 0, chunk(b"y"))
+            .await
+            .unwrap();
+
+        mgr.finish(SCOPE, repo, "/small.bin").await;
+        mgr.finish(SCOPE, repo, "/other.bin").await;
+    }
+
+    #[tokio::test]
+    async fn written_bytes_consume_the_temp_budget() {
+        let mgr = capped_manager(0, 10).await;
+        let repo = "written-bytes-repo";
+        let path = "/a.txt";
+        mgr.get_or_create(SCOPE, repo, path, 100).await.unwrap();
+
+        mgr.write_chunk(SCOPE, repo, path, 0, chunk(b"0123456789"))
+            .await
+            .unwrap();
+        let result = mgr.write_chunk(SCOPE, repo, path, 10, chunk(b"x")).await;
         assert_eq!(
             result.err().map(|e| e.kind()),
             Some(std::io::ErrorKind::QuotaExceeded)
         );
+        mgr.finish(SCOPE, repo, path).await;
     }
 
     #[tokio::test]
-    async fn finish_releases_reserved_bytes() {
-        let mgr = capped_manager(0, 100).await;
+    async fn finish_releases_written_bytes() {
+        let mgr = capped_manager(0, 10).await;
         let repo = "release-repo";
-        mgr.get_or_create(SCOPE, repo, "/a.txt", 100).await.unwrap();
+        mgr.get_or_create(SCOPE, repo, "/a.txt", 10).await.unwrap();
+        mgr.write_chunk(SCOPE, repo, "/a.txt", 0, chunk(b"0123456789"))
+            .await
+            .unwrap();
         mgr.finish(SCOPE, repo, "/a.txt").await;
 
-        assert!(mgr.get_or_create(SCOPE, repo, "/b.txt", 100).await.is_ok());
+        // The released budget is usable by the next upload.
+        assert!(mgr.get_or_create(SCOPE, repo, "/b.txt", 10).await.is_ok());
+        mgr.write_chunk(SCOPE, repo, "/b.txt", 0, chunk(b"0123456789"))
+            .await
+            .unwrap();
         mgr.finish(SCOPE, repo, "/b.txt").await;
     }
 

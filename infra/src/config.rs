@@ -999,9 +999,9 @@ pub struct StorageConfig {
     /// anonymous upload-link ones. Env: NANOFILE_STORAGE_MAX_TEMP_UPLOADS
     #[serde(default = "default_max_temp_uploads")]
     pub max_temp_uploads: u64,
-    /// Max declared bytes across active temp uploads (default 32 GiB), so a client
-    /// cannot declare a disk-filling set of resumable uploads; 0 = unlimited.
-    /// Env: NANOFILE_STORAGE_MAX_TEMP_UPLOAD_BYTES
+    /// Max bytes written across active temp uploads (default 32 GiB), so a client
+    /// cannot fill the disk with a set of resumable uploads; a sparse hole is not
+    /// charged; 0 = unlimited. Env: NANOFILE_STORAGE_MAX_TEMP_UPLOAD_BYTES
     #[serde(default = "default_max_temp_upload_bytes")]
     pub max_temp_upload_bytes: u64,
     /// Hours an abandoned resumable-upload temp file is kept before cleanup (0 =
