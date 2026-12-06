@@ -185,3 +185,29 @@ async fn test_head_commits_multi_rejects_oversized_array() {
     let resp = f.client.head_commits_multi(&refs).await;
     assert_eq!(resp.status(), 400);
 }
+
+/// A repository-scoped sync token must not enumerate the account's other
+/// libraries: `accessible-repos` has no repo segment, so the binding has to be
+/// enforced from the credential itself.
+#[tokio::test]
+async fn test_accessible_repos_narrows_a_sync_token_to_its_library() {
+    let f = TestFixture::new().await;
+
+    // A second library owned by the same account.
+    let resp = f.client.create_repo(&f.api_token, "second-repo").await;
+    assert_eq!(resp.status(), 200, "creating the second library failed");
+
+    let resp = f
+        .client
+        .get_sync("/seafhttp/accessible-repos", &f.sync_token)
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let repos = body.as_array().unwrap();
+    assert_eq!(
+        repos.len(),
+        1,
+        "a library-scoped sync token may only list its own library"
+    );
+    assert_eq!(repos[0]["id"].as_str().unwrap(), f.repo_id.as_str());
+}

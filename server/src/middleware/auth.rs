@@ -9,7 +9,7 @@ use crate::AppState;
 use crate::domain::capability::{Capability, RouteAccess, required_access};
 use crate::domain::credential::Credential;
 use crate::domain::device::DeviceIdentity;
-use crate::domain::permission::RepoScope;
+use crate::domain::permission::{RepoCeiling, RepoScope};
 use crate::domain::repo_path;
 use base::error::AppError;
 
@@ -118,6 +118,21 @@ pub struct SyncAuth {
 impl SyncAuth {
     pub fn repo_scope(&self) -> RepoScope {
         self.credential.repo_scope()
+    }
+
+    /// Scope for an account-wide listing.
+    ///
+    /// A sync token is bound to one library by construction, but the extractor
+    /// only checks that binding when the URL names a repo; the account-wide sync
+    /// endpoints (`accessible-repos`) have no repo segment, so the binding has to
+    /// narrow the listing here rather than fall through to "everything".
+    pub fn account_repo_scope(&self) -> RepoScope {
+        match &self.credential {
+            Credential::SyncToken => {
+                RepoScope::from_bindings([(self.repo_id.clone(), RepoCeiling::Write)])
+            }
+            other => other.repo_scope(),
+        }
     }
 }
 

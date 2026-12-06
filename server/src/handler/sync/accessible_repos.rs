@@ -15,7 +15,7 @@ pub async fn accessible_repos(
 ) -> Result<Json<Vec<crate::service::sync::AccessibleRepo>>, AppError> {
     let repos = state
         .sync_service()
-        .accessible_repos(auth.user_id, &auth.repo_scope())
+        .accessible_repos(auth.user_id, &auth.account_repo_scope())
         .await?;
     Ok(Json(repos))
 }
