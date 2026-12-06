@@ -186,28 +186,43 @@ async fn test_head_commits_multi_rejects_oversized_array() {
     assert_eq!(resp.status(), 400);
 }
 
-/// A repository-scoped sync token must not enumerate the account's other
-/// libraries: `accessible-repos` has no repo segment, so the binding has to be
-/// enforced from the credential itself.
+/// `accessible-repos` answers the **user's** accessible list, not the presenting
+/// token's library: SeaDrive presents a repository token there and removes every
+/// local library missing from the answer, so narrowing it would make it drop all
+/// other libraries. Upstream's fileserver walks personal, shared, group and
+/// public libraries for the token's user (`get_accessible_repo_list_cb`).
 #[tokio::test]
-async fn test_accessible_repos_narrows_a_sync_token_to_its_library() {
+async fn test_accessible_repos_lists_every_library_for_a_repo_token() {
     let f = TestFixture::new().await;
 
-    // A second library owned by the same account.
+    // A second library owned by the same account: a repository token bound to the
+    // fixture library must still see it.
     let resp = f.client.create_repo(&f.api_token, "second-repo").await;
     assert_eq!(resp.status(), 200, "creating the second library failed");
+    let created: serde_json::Value = resp.json().await.unwrap();
+    let second_id = created["id"].as_str().unwrap().to_string();
 
-    let resp = f
-        .client
-        .get_sync("/seafhttp/accessible-repos", &f.sync_token)
-        .await;
-    assert_eq!(resp.status(), 200);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    let repos = body.as_array().unwrap();
-    assert_eq!(
-        repos.len(),
-        1,
-        "a library-scoped sync token may only list its own library"
-    );
-    assert_eq!(repos[0]["id"].as_str().unwrap(), f.repo_id.as_str());
+    for url in [
+        format!("/seafhttp/accessible-repos/?repo_id={}", f.repo_id.as_str()),
+        "/seafhttp/accessible-repos".to_string(),
+    ] {
+        let resp = f.client.get_sync(&url, &f.sync_token).await;
+        assert_eq!(resp.status(), 200, "{url}");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        let ids: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|repo| repo["id"].as_str().unwrap())
+            .collect();
+        assert!(
+            ids.contains(&f.repo_id.as_str()),
+            "the fixture library must be listed by {url}: {ids:?}"
+        );
+        assert!(
+            ids.contains(&second_id.as_str()),
+            "a token bound to one library must still see the account's other \
+             libraries, as SeaDrive expects: {ids:?}"
+        );
+    }
 }

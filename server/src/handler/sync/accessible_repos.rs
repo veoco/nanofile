@@ -13,9 +13,17 @@ pub async fn accessible_repos(
     auth: SyncAuth,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<crate::service::sync::AccessibleRepo>>, AppError> {
+    // The answer is the presenting token *user's* accessible list, including
+    // libraries the token itself is not bound to. That is what the fileserver
+    // answers (`server/http-server.c`, `get_accessible_repo_list_cb` walks the
+    // user's personal, shared, group and public libraries), and SeaDrive depends
+    // on it: it deliberately presents a repository token here
+    // (`seadrive-fuse/src/sync-mgr.c`, `update_account_repo_list`) and treats
+    // every local library missing from the answer as deleted on the server.
+    // Narrowing this to the token's own library would hide every other library.
     let repos = state
         .sync_service()
-        .accessible_repos(auth.user_id, &auth.account_repo_scope())
+        .accessible_repos(auth.user_id, &auth.repo_scope())
         .await?;
     Ok(Json(repos))
 }
