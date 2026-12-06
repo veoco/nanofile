@@ -164,7 +164,10 @@ pub async fn load_preview(
     repo_id: &str,
     path: &str,
 ) -> Result<PreviewMeta, AppError> {
-    let size = file_size(repos, repo_id, path).await.ok();
+    // A missing file is a 404 page, not a preview page whose embedded content
+    // request fails afterwards: the page would claim a size of "?" and only the
+    // download link would say what is wrong.
+    let size = Some(file_size(repos, repo_id, path).await?);
     let repo_name = repo_name(repos, repo_id).await?;
     Ok(PreviewMeta { repo_name, size })
 }
@@ -189,9 +192,19 @@ pub async fn file_size(repos: &Repositories, repo_id: &str, path: &str) -> Resul
             .ok_or_else(|| AppError::NotFound("File not found".to_string()));
     }
 
-    let parent_fs_id = crate::fs::core::resolve_fs_id(repos, repo_id, &head_root_id, parent_path)
-        .await
-        .map_err(|e| AppError::Internal(format!("resolve parent failed: {e}")))?;
+    let parent_fs_id =
+        match crate::fs::core::resolve_fs_id(repos, repo_id, &head_root_id, parent_path).await {
+            Ok(id) => id,
+            // Match the variant, not its `Display` text: `AppError::NotFound`
+            // renders with a "not found: " prefix, so a prefix test on the string
+            // turns every missing parent into a 500.
+            Err(AppError::NotFound(_)) => {
+                return Err(AppError::NotFound("File not found".to_string()));
+            }
+            Err(e) => {
+                return Err(AppError::Internal(format!("resolve parent failed: {e}")));
+            }
+        };
 
     let dir_data = crate::fs::core::read_fs_dir_data(repos, repo_id, &parent_fs_id)
         .await

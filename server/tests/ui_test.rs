@@ -1940,3 +1940,70 @@ async fn test_search_page_and_api_report_the_same_hits() {
         "both surfaces must report the uploaded files"
     );
 }
+
+/// A browser URL for a missing file must be a 404 page: the preview page used to
+/// render with an unknown size and point its content URL at a file that is not
+/// there.
+#[tokio::test]
+async fn test_missing_file_preview_is_404() {
+    let fixture = TestFixture::new().await;
+    // A library with no commit lists as empty for any path; create a commit first
+    // so the missing name has to be resolved against a real tree.
+    let _ = fixture
+        .client
+        .upload_file(
+            &fixture.api_token,
+            &fixture.repo_id,
+            "/",
+            "present.txt",
+            b"hi",
+        )
+        .await;
+    let client = login_client(&fixture).await;
+
+    let resp = client
+        .get(format!(
+            "{}/libraries/{}/files/missing.txt",
+            fixture.server.base_url, fixture.repo_id
+        ))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert_eq!(
+        status,
+        404,
+        "a preview page for a missing file must be a 404; body: {}",
+        body.chars().take(200).collect::<String>()
+    );
+}
+
+/// A browser URL for a missing directory must be a 404 page, not a 500: the tree
+/// resolver returns `AppError::NotFound`, and its `Display` prefix used to defeat
+/// the prefix test the handlers used to classify it.
+#[tokio::test]
+async fn test_missing_directory_page_is_404() {
+    let fixture = TestFixture::new().await;
+    let _ = fixture
+        .client
+        .upload_file(
+            &fixture.api_token,
+            &fixture.repo_id,
+            "/",
+            "present.txt",
+            b"hi",
+        )
+        .await;
+    let client = login_client(&fixture).await;
+
+    let resp = client
+        .get(format!(
+            "{}/libraries/{}/files/no-such-dir",
+            fixture.server.base_url, fixture.repo_id
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "a missing directory must be a 404 page");
+}

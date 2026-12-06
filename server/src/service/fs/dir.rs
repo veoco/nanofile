@@ -189,13 +189,11 @@ pub(crate) async fn list_dir_from_root(
 ) -> Result<(String, Vec<DirEntry>), AppError> {
     let dir_id = match crate::fs::core::resolve_fs_id(repos, repo_id, root_id, path).await {
         Ok(id) => id,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.starts_with("path segment not found") {
-                return Err(AppError::NotFound(msg.to_string()));
-            }
-            return Err(AppError::internal(format!("resolve_fs_id failed: {e}")));
-        }
+        // A missing path is a 404, not a 500: match the error variant rather than
+        // its `Display` text, which prefixes the message ("not found: ...") and
+        // defeats a prefix test.
+        Err(e @ AppError::NotFound(_)) => return Err(e),
+        Err(e) => return Err(AppError::internal(format!("resolve_fs_id failed: {e}"))),
     };
 
     let dir_data = read_fs_dir_data(repos, repo_id, &dir_id)
@@ -252,13 +250,11 @@ pub(crate) async fn list_dir_recursive_from_root(
 ) -> Result<(String, Vec<DirEntry>, bool), AppError> {
     let dir_id = match crate::fs::core::resolve_fs_id(repos, repo_id, root_id, path).await {
         Ok(id) => id,
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.starts_with("path segment not found") {
-                return Err(AppError::NotFound(msg.to_string()));
-            }
-            return Err(AppError::internal(format!("resolve_fs_id failed: {e}")));
-        }
+        // A missing path is a 404, not a 500: match the error variant rather than
+        // its `Display` text, which prefixes the message ("not found: ...") and
+        // defeats a prefix test.
+        Err(e @ AppError::NotFound(_)) => return Err(e),
+        Err(e) => return Err(AppError::internal(format!("resolve_fs_id failed: {e}"))),
     };
 
     // Level frontier: each level reads all its directories with one batched `IN` query.

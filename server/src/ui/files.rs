@@ -627,6 +627,7 @@ async fn file_browser_inner(
     path: String,
     query: FileBrowserQuery,
 ) -> Result<impl IntoResponse, AppError> {
+    eprintln!("DBG file_browser_inner path={path}");
     let t = I18n::get(user.language.as_deref());
 
     // Pagination/view/sort are pure query state, so they are decided before the
@@ -650,8 +651,18 @@ async fn file_browser_inner(
         "all"
     };
 
-    let sort_field = query.sort.as_deref().unwrap_or("name");
-    let sort_order = query.sort_order.as_deref().unwrap_or("asc");
+    // Query-string values are reflected into the toolbar links and the sort
+    // direction; an unknown field or order falls back to the default instead of
+    // travelling through the page.
+    let sort_field = match query.sort.as_deref() {
+        Some("mtime") => "mtime",
+        Some("size") => "size",
+        _ => "name",
+    };
+    let sort_order = match query.sort_order.as_deref() {
+        Some("desc") => "desc",
+        _ => "asc",
+    };
 
     let has_tag_filter = query.tag.as_deref().map(|t| !t.is_empty()).unwrap_or(false);
 
@@ -669,12 +680,16 @@ async fn file_browser_inner(
     {
         Ok(page) => page,
         Err(browse::LoadPageError::NotADirectory) => {
+            eprintln!("DBG file_browser: NotADirectory path={path}");
             return serve_file(user, state, repo_id, path, query)
                 .await
                 .map(IntoResponse::into_response);
         }
         // Database errors, I/O errors — do NOT mask these as 500 Internal.
-        Err(browse::LoadPageError::Failed(e)) => return Err(e),
+        Err(browse::LoadPageError::Failed(e)) => {
+            eprintln!("DBG load_page failed: {e:?}");
+            return Err(e);
+        }
     };
     let repo_name = browser_page.repo_name;
 
@@ -918,11 +933,15 @@ async fn serve_file(
     if !is_video && !is_audio && !is_image && !is_text {
         // Non-preview binary files redirect to the unified content endpoint: the
         // browser inlines/downloads per Content-Type, `/libraries/` serves no bytes.
+        // Resolve the name first: a missing file would otherwise redirect to a wire
+        // 404 that a browser cannot render as a page.
+        state.browse_service().file_size(&repo_id, &path).await?;
         return Ok(Redirect::to(&content_url(&repo_id, &path, false)).into_response());
     }
 
     // Page context shared by the three preview pages, which render inside the app shell.
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
+    eprintln!("DBG serve_file: rendering preview for {path}");
     let preview = state.browse_service().load_preview(&repo_id, &path).await?;
     let size_display = preview
         .size
