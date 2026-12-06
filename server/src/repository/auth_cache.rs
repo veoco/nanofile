@@ -39,39 +39,67 @@ struct CachedEntry<T> {
     cached_at: Instant,
 }
 
+/// The entry map plus its invalidation epoch, under one lock.
+struct CacheInner<T> {
+    entries: HashMap<String, CachedEntry<T>>,
+    /// Bumped by every invalidation. A read that missed the cache records this
+    /// before its database lookup and only inserts when it is unchanged, so a
+    /// revoke that cleared the cache in between cannot be undone by the slower
+    /// reader's pre-revoke row.
+    epoch: u64,
+}
+
 struct TokenCache<T> {
-    entries: Mutex<HashMap<String, CachedEntry<T>>>,
+    inner: Mutex<CacheInner<T>>,
     ttl: Duration,
 }
 
 impl<T: Clone> TokenCache<T> {
     fn new(ttl: Duration) -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            inner: Mutex::new(CacheInner {
+                entries: HashMap::new(),
+                epoch: 0,
+            }),
             ttl,
         }
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, CacheInner<T>> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Fresh cached value for `key`, or `None`; a value failing `is_valid` is evicted.
     fn get(&self, key: &str, is_valid: impl Fn(&T) -> bool) -> Option<T> {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = entries.get(key)?;
+        let mut inner = self.lock();
+        let entry = inner.entries.get(key)?;
         if entry.cached_at.elapsed() > self.ttl || !is_valid(&entry.value) {
-            entries.remove(key);
+            inner.entries.remove(key);
             return None;
         }
         Some(entry.value.clone())
     }
 
-    fn insert(&self, key: &str, value: T) {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        if entries.len() >= TOKEN_CACHE_MAX_ENTRIES {
-            entries.retain(|_, entry| entry.cached_at.elapsed() <= self.ttl);
-            if entries.len() >= TOKEN_CACHE_MAX_ENTRIES {
-                entries.clear();
+    /// The current invalidation epoch; record it before a database lookup.
+    fn epoch(&self) -> u64 {
+        self.lock().epoch
+    }
+
+    /// Insert a value only when no invalidation happened since `epoch` was read.
+    fn insert_if_epoch(&self, key: &str, value: T, epoch: u64) {
+        let mut inner = self.lock();
+        if inner.epoch != epoch {
+            return;
+        }
+        if inner.entries.len() >= TOKEN_CACHE_MAX_ENTRIES {
+            inner
+                .entries
+                .retain(|_, entry| entry.cached_at.elapsed() <= self.ttl);
+            if inner.entries.len() >= TOKEN_CACHE_MAX_ENTRIES {
+                inner.entries.clear();
             }
         }
-        entries.insert(
+        inner.entries.insert(
             key.to_string(),
             CachedEntry {
                 value,
@@ -81,9 +109,9 @@ impl<T: Clone> TokenCache<T> {
     }
 
     fn clear(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.clear();
-        }
+        let mut inner = self.lock();
+        inner.epoch = inner.epoch.wrapping_add(1);
+        inner.entries.clear();
     }
 }
 
@@ -134,9 +162,10 @@ impl SyncTokenRepository for CachingSyncTokenRepository {
         if let Some(model) = self.cache.get(token, |m| !token_expired(m.expires_at)) {
             return Ok(Some(model));
         }
+        let epoch = self.cache.epoch();
         let result = self.inner.find_by_token(token).await?;
         if let Some(model) = &result {
-            self.cache.insert(token, model.clone());
+            self.cache.insert_if_epoch(token, model.clone(), epoch);
         }
         Ok(result)
     }
@@ -258,9 +287,10 @@ impl ApiTokenRepository for CachingApiTokenRepository {
         if let Some(model) = self.cache.get(token, |m| !token_expired(m.expires_at)) {
             return Ok(Some(model));
         }
+        let epoch = self.cache.epoch();
         let result = self.inner.find_by_token(token).await?;
         if let Some(model) = &result {
-            self.cache.insert(token, model.clone());
+            self.cache.insert_if_epoch(token, model.clone(), epoch);
         }
         Ok(result)
     }
@@ -413,9 +443,10 @@ impl ApiKeyRepository for CachingApiKeyRepository {
         {
             return Ok(Some(lookup));
         }
+        let epoch = self.cache.epoch();
         let result = self.inner.find_by_presented(raw).await?;
         if let Some(lookup) = &result {
-            self.cache.insert(raw, lookup.clone());
+            self.cache.insert_if_epoch(raw, lookup.clone(), epoch);
         }
         Ok(result)
     }
@@ -706,5 +737,22 @@ mod tests {
             3,
             "create must clear the cache"
         );
+    }
+
+    /// A revoke that clears the cache while a reader is still in its database
+    /// lookup must not let that reader put the pre-revoke row back afterwards.
+    #[test]
+    fn a_clear_during_a_miss_discards_the_returning_value() {
+        let cache: TokenCache<u32> = TokenCache::new(Duration::from_secs(300));
+        let epoch = cache.epoch();
+        // The reader missed, the token was revoked, then its old row arrived.
+        cache.clear();
+        cache.insert_if_epoch("token", 7, epoch);
+        assert!(cache.get("token", |_| true).is_none());
+
+        // Without an intervening clear the same read caches normally.
+        let epoch = cache.epoch();
+        cache.insert_if_epoch("token", 7, epoch);
+        assert_eq!(cache.get("token", |_| true), Some(7));
     }
 }
