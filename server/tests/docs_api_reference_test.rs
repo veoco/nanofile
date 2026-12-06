@@ -382,3 +382,30 @@ fn both_capability_tables_match_the_catalog() {
         );
     }
 }
+
+/// Every English operation source names the code it documents in a `Source:`
+/// line above the first `##` section. The generator ignores that line, so only
+/// this test keeps the convention from rotting when handlers move; the Chinese
+/// mirror must not repeat it, because the paths are identical in both locales.
+#[test]
+fn english_sources_name_the_code_they_document() {
+    let english = sources("en");
+    for (name, text) in &english {
+        assert!(
+            text.lines()
+                .take_while(|line| !line.starts_with("## "))
+                .any(|line| line.trim_start().starts_with("Source:")),
+            "docs/openapi/en/{name}.md has no `Source:` line above its first section"
+        );
+    }
+    let chinese = sources("zh");
+    for (name, text) in &chinese {
+        assert!(
+            !text
+                .lines()
+                .take_while(|line| !line.starts_with("## "))
+                .any(|line| line.trim_start().starts_with("Source:")),
+            "docs/openapi/zh/{name}.md repeats the English `Source:` line"
+        );
+    }
+}
