@@ -425,6 +425,9 @@ impl AppState {
         crate::service::sync::configure_fs_object_verification(&config.sync.verify_fs_objects);
         // Upload-route body limit; the JSON default is applied in main.rs.
         crate::body_limit::configure(config.server.max_upload_size_mb);
+        // A streaming response is not covered by the request timeout once the
+        // handler returns; bound how long the client may stop consuming it.
+        crate::http::download::configure_body_idle_timeout(config.server.request_timeout_secs);
 
         // The sandbox requirement and the media helper are process-global: resolve them
         // once, before any request is handed to a child. The parser limits are set inside

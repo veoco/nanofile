@@ -287,13 +287,17 @@ pub fn stream_zip(
     block_store: infra::storage::DynBlockStorage,
     files: Vec<ZipFileEntry>,
     enc_key: Option<(Vec<u8>, Vec<u8>)>,
-    _permit: OwnedSemaphorePermit,
+    permit: OwnedSemaphorePermit,
 ) -> impl futures::Stream<Item = Result<bytes::Bytes, std::io::Error>> {
     let (duplex_writer, duplex_reader) = tokio::io::duplex(64 * 1024);
 
     tokio::spawn(async move {
-        // The permit is moved in here, so the writer task holds it for the
-        // full lifecycle, including error paths.
+        // Holding the permit inside the writer task is what keeps
+        // `MAX_CONCURRENT_ZIPS` honest: the deflate work and every block read run
+        // here, after the handler's tree walk has released the semaphore permit it
+        // took. Naming it here (rather than in the parameter list) is the whole
+        // point: an unused `_permit` is dropped when this function returns.
+        let _permit = permit;
         let mut zip = ZipFileWriter::with_tokio(duplex_writer);
 
         for entry in &files {
@@ -335,5 +339,112 @@ pub fn stream_zip(
         Ok::<(), std::io::Error>(())
     });
 
-    ReaderStream::new(duplex_reader)
+    crate::http::download::with_body_idle_timeout(ReaderStream::new(duplex_reader))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::StreamExt;
+    use infra::storage::{BlockStorageBackend, DynBlockStorage};
+
+    /// In-memory store holding one incompressible block, so the zip writer cannot
+    /// finish into a 64 KiB pipe before the reader consumes it.
+    #[derive(Debug)]
+    struct MockStore {
+        data: Vec<u8>,
+    }
+
+    #[async_trait::async_trait]
+    impl BlockStorageBackend for MockStore {
+        async fn has_block(&self, _repo_id: &str, _block_id: &str) -> bool {
+            true
+        }
+        async fn read_block(
+            &self,
+            _repo_id: &str,
+            _block_id: &str,
+        ) -> Result<Vec<u8>, std::io::Error> {
+            Ok(self.data.clone())
+        }
+        async fn write_block(
+            &self,
+            _repo_id: &str,
+            _data: &[u8],
+        ) -> Result<String, std::io::Error> {
+            unimplemented!()
+        }
+        async fn remove_block(
+            &self,
+            _repo_id: &str,
+            _block_id: &str,
+        ) -> Result<(), std::io::Error> {
+            unimplemented!()
+        }
+        async fn block_size(&self, _repo_id: &str, _block_id: &str) -> Result<i64, std::io::Error> {
+            Ok(self.data.len() as i64)
+        }
+        async fn list_blocks(&self, _repo_id: &str) -> Result<Vec<String>, std::io::Error> {
+            unimplemented!()
+        }
+    }
+
+    fn pseudo_random_bytes(len: usize) -> Vec<u8> {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state & 0xff) as u8
+            })
+            .collect()
+    }
+
+    /// The permit must be held for the writer task's whole life, not dropped when
+    /// `stream_zip` returns: the deflate pass and every block read happen after
+    /// that point, so an uncaptured permit means `MAX_CONCURRENT_ZIPS` bounds
+    /// nothing.
+    #[tokio::test]
+    async fn the_zip_writer_holds_its_permit_until_the_stream_is_consumed() {
+        let data = pseudo_random_bytes(512 * 1024);
+        let size = data.len() as i64;
+        let store: DynBlockStorage = Arc::new(MockStore { data });
+        let files = vec![ZipFileEntry {
+            path_in_zip: "big.bin".to_string(),
+            block_ids: vec!["b1".to_string()],
+            size,
+        }];
+
+        // Take both global slots: the writer keeps one, this test keeps the other,
+        // so a third acquisition succeeds only if the writer dropped its permit.
+        let writer_permit = acquire_zip_permit().await.expect("zip permit");
+        let held = acquire_zip_permit().await.expect("second zip permit");
+        let mut stream = Box::pin(stream_zip(
+            "permit-repo".to_string(),
+            store,
+            files,
+            None,
+            writer_permit,
+        ));
+
+        // The writer task is now blocked on the full duplex pipe and must still
+        // hold the permit the handler handed over.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), acquire_zip_permit())
+                .await
+                .is_err(),
+            "the writer task must hold the zip permit while the stream is unfinished"
+        );
+
+        while let Some(chunk) = stream.next().await {
+            chunk.expect("zip chunk");
+        }
+        drop(held);
+        let _permit = tokio::time::timeout(std::time::Duration::from_secs(5), acquire_zip_permit())
+            .await
+            .expect("the permit must be released when the writer task ends")
+            .expect("zip permit");
+    }
 }

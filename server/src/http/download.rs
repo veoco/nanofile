@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use futures_util::StreamExt;
 use infra::storage::DynBlockStorage;
 
 use crate::fs::core::download::{parse_range, range_stream, stream_blocks};
@@ -108,6 +109,57 @@ pub struct FileDownloadParams {
     /// `Cache-Control` for the body. Stable URLs use a no-cache policy so an
     /// edited file is revalidated instead of served stale from the browser cache.
     pub cache: CachePolicy,
+}
+
+/// Seconds a response body may go unconsumed before the stream is cut off.
+///
+/// The request timeout only covers the handler call: once a handler returns a
+/// streaming body, a client that stops reading keeps the block reads, decryption
+/// and (for a zip) the deflate task alive indefinitely. `0` disables the bound.
+static BODY_IDLE_TIMEOUT_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Configure the streaming-body idle bound (called from the server build).
+pub fn configure_body_idle_timeout(secs: u64) {
+    BODY_IDLE_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn body_idle_timeout() -> Option<std::time::Duration> {
+    match BODY_IDLE_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        secs => Some(std::time::Duration::from_secs(secs)),
+    }
+}
+
+/// Cut a streaming response body off after a period with no chunk produced.
+///
+/// A slow or stalled reader is the one case `request_timeout_secs` cannot see:
+/// the stream is polled by hyper after the handler has returned. Timing out the
+/// poll drops the underlying stream (block reads and zip writer included).
+pub fn with_body_idle_timeout<S>(
+    stream: S,
+) -> impl futures::Stream<Item = Result<bytes::Bytes, std::io::Error>>
+where
+    S: futures::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + 'static,
+{
+    let stream = Box::pin(stream);
+    futures::stream::unfold((stream, false), |(mut stream, ended)| async move {
+        if ended {
+            return None;
+        }
+        match body_idle_timeout() {
+            None => stream.next().await.map(|item| (item, (stream, false))),
+            Some(idle) => match tokio::time::timeout(idle, stream.next()).await {
+                Ok(item) => item.map(|item| (item, (stream, false))),
+                Err(_) => Some((
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "response body idle timeout",
+                    )),
+                    (stream, true),
+                )),
+            },
+        }
+    })
 }
 
 /// Strong validator for a file body: identical content always yields the same ETag.
@@ -222,8 +274,14 @@ pub fn file_download_response(p: FileDownloadParams, request_headers: &HeaderMap
                 if p.head_only {
                     return (StatusCode::PARTIAL_CONTENT, headers).into_response();
                 }
-                let stream =
-                    range_stream(p.repo_id, p.block_ids, p.block_store, p.enc_key, start, end);
+                let stream = with_body_idle_timeout(range_stream(
+                    p.repo_id,
+                    p.block_ids,
+                    p.block_store,
+                    p.enc_key,
+                    start,
+                    end,
+                ));
                 return (
                     StatusCode::PARTIAL_CONTENT,
                     headers,
@@ -253,13 +311,21 @@ pub fn file_download_response(p: FileDownloadParams, request_headers: &HeaderMap
     if p.head_only {
         return (StatusCode::OK, headers).into_response();
     }
-    let stream = stream_blocks(p.repo_id, p.block_ids, p.block_store, p.enc_key);
+    let stream = with_body_idle_timeout(stream_blocks(
+        p.repo_id,
+        p.block_ids,
+        p.block_store,
+        p.enc_key,
+    ));
     (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CachePolicy, FileDownloadParams, content_disposition, file_download_response};
+    use super::{
+        CachePolicy, FileDownloadParams, configure_body_idle_timeout, content_disposition,
+        file_download_response, with_body_idle_timeout,
+    };
     use crate::fs::core::download::{parse_range, range_stream};
     use axum::http::{HeaderMap, HeaderValue, header};
     use futures::StreamExt;
@@ -626,5 +692,28 @@ mod tests {
         assert!(!super::if_range_allows_range(&headers, "\"etag\""));
         // No validator on the request keeps the range.
         assert!(super::if_range_allows_range(&HeaderMap::new(), "\"etag\""));
+    }
+
+    /// A body the client stops consuming is cut off after the configured idle
+    /// bound, and the underlying stream is not polled again.
+    #[tokio::test]
+    async fn an_idle_response_body_is_cut_off() {
+        configure_body_idle_timeout(1);
+        let stream = futures::stream::unfold(0u8, |n| async move {
+            if n == 0 {
+                Some((
+                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"first")),
+                    1,
+                ))
+            } else {
+                std::future::pending::<Option<(Result<bytes::Bytes, std::io::Error>, u8)>>().await
+            }
+        });
+        let mut body = Box::pin(with_body_idle_timeout(stream));
+        assert!(body.next().await.expect("first chunk").is_ok());
+        let err = body.next().await.expect("timeout item").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(body.next().await.is_none(), "the stream ends after the cut");
+        configure_body_idle_timeout(0);
     }
 }
