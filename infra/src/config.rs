@@ -1762,23 +1762,30 @@ impl Default for SandboxConfig {
 /// necessarily next to the config file — a `.env` written by another local user in
 /// a shared run directory could supply the master `secret_key` or point the
 /// database elsewhere. The file is still loaded (existing deployments rely on it),
-/// but a permissive mode is called out so the risk is visible.
+/// but a permissive mode is refused before anything is applied.
 fn load_dotenv() {
     if std::env::var("NANOFILE_DOTENV").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("false")) {
         return;
     }
-    let Ok(path) = dotenvy::dotenv() else {
+    // `dotenvy::dotenv()` applies the variables *while* locating the file: the
+    // path it returns arrives after the environment is already modified, so a
+    // check on that path cannot refuse anything. Find the file, check it, and only
+    // then load from the same open handle.
+    let Some(path) = find_dotenv() else {
         return;
     };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return;
+    };
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&path) {
+        if let Ok(meta) = file.metadata() {
             let mode = meta.permissions().mode() & 0o777;
             // Writable by another user: refuse it. dotenvy walks parent
             // directories, so in a shared run directory this file can inject the
-            // master secret or the database URL into a privileged start; a
-            // warning cannot undo the variables that were already applied.
+            // master secret or the database URL into a privileged start.
             if mode & 0o022 != 0 {
                 eprintln!(
                     "[nanofile] refusing to load {}: it is group/world writable (mode {mode:o}) \
@@ -1800,9 +1807,31 @@ fn load_dotenv() {
             }
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
+
+    // `from_read` keeps the "existing environment wins" semantics of `dotenv`.
+    if let Err(e) = dotenvy::from_read(file) {
+        eprintln!("[nanofile] cannot read {}: {e}", path.display());
+    }
+}
+
+/// The `.env` dotenvy would load: the working directory or its nearest ancestor.
+///
+/// Mirrors dotenvy's finder, which is not part of its public API. Checking the
+/// candidate needs the same walk, or the check protects a different file than the
+/// loader reads.
+fn find_dotenv() -> Option<std::path::PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        let candidate = dir.join(".env");
+        match std::fs::metadata(&candidate) {
+            Ok(meta) if meta.is_file() => return Some(candidate),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+        if !dir.pop() {
+            return None;
+        }
     }
 }
 
@@ -4271,6 +4300,33 @@ request_timeout_secs = 600
     #[test]
     fn resumable_upload_chunk_default_is_bounded() {
         assert_eq!(Config::default().server.max_chunk_size_mb, 32);
+    }
+
+    /// A group/world-writable `.env` must not inject variables: the permission
+    /// check has to run before dotenvy applies the file, not after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_writable_dotenv_is_refused_before_loading() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let env_file = dir.path().join(".env");
+        std::fs::write(&env_file, "NANOFILE_DOTENV_GATE_TEST=injected\n").unwrap();
+        std::fs::set_permissions(&env_file, std::fs::Permissions::from_mode(0o666)).unwrap();
+
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        assert!(
+            std::env::var_os("NANOFILE_DOTENV_GATE_TEST").is_none(),
+            "the test variable must not be set before the load"
+        );
+        super::load_dotenv();
+        std::env::set_current_dir(&previous).unwrap();
+
+        assert!(
+            std::env::var_os("NANOFILE_DOTENV_GATE_TEST").is_none(),
+            "a writable .env must be refused before any variable is applied"
+        );
     }
 }
 
