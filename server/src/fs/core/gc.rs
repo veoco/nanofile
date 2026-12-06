@@ -486,37 +486,55 @@ impl GcManager {
         let mut removed = 0u64;
         for (repo_id, ids) in by_repo {
             checkpoint(ctx).await?;
-            // One pass over the library's objects, rather than one full table scan
-            // per block: an abandoned-upload backlog can name thousands of blocks and
-            // the per-block query would be quadratic against a large library.
-            let referenced = match repos.fs_object.referenced_blocks(&repo_id, &ids).await {
-                Ok(referenced) => referenced,
-                Err(e) => {
-                    // Unknown: keep every block rather than risk deleting data.
-                    tracing::warn!(
-                        repo_id,
-                        blocks = ids.len(),
-                        "could not check references for expired pending blocks: {e}"
-                    );
-                    continue;
-                }
-            };
-            if !referenced.is_empty() {
+            // The claim above removed the ledger rows, but a library with an upload
+            // in flight must not lose blocks: leave them to the next audit rather
+            // than delete against a live upload's blocks. (This pass runs before the
+            // per-repository planning loop, so it carries its own guard.)
+            if Self::repo_busy(repos, &repo_id, *policy, now).await? {
                 tracing::debug!(
                     repo_id,
-                    kept = referenced.len(),
-                    "keeping expired pending blocks that a file references"
+                    "skipping expired-pending sweep: recent upload activity"
                 );
+                continue;
             }
-            let deletable: Vec<String> = ids
-                .into_iter()
-                .filter(|id| !referenced.contains(id))
-                .collect();
-            for chunk in deletable.chunks(CHECKPOINT_EVERY_BLOCKS) {
+            for chunk in ids.chunks(CHECKPOINT_EVERY_BLOCKS) {
+                checkpoint(ctx).await?;
                 if policy.dry_run {
                     removed += chunk.len() as u64;
-                } else {
-                    removed += block_store.remove_blocks(&repo_id, chunk).await?;
+                    continue;
+                }
+                // Hold the repository write lock across the reference re-check and
+                // the unlink, so a commit cannot insert a reference in between.
+                let _repo_lock = crate::fs::core::file_ops::acquire_repo_lock(&repo_id).await;
+                // One pass over the library's objects per batch, rather than one full
+                // table scan per block: an abandoned-upload backlog can name thousands
+                // of blocks and the per-block query would be quadratic.
+                let referenced = match repos.fs_object.referenced_blocks(&repo_id, chunk).await {
+                    Ok(referenced) => referenced,
+                    Err(e) => {
+                        // Unknown: keep every block rather than risk deleting data.
+                        tracing::warn!(
+                            repo_id,
+                            blocks = chunk.len(),
+                            "could not check references for expired pending blocks: {e}"
+                        );
+                        continue;
+                    }
+                };
+                if !referenced.is_empty() {
+                    tracing::debug!(
+                        repo_id,
+                        kept = referenced.len(),
+                        "keeping expired pending blocks that a file references"
+                    );
+                }
+                let deletable: Vec<String> = chunk
+                    .iter()
+                    .filter(|id| !referenced.contains(*id))
+                    .cloned()
+                    .collect();
+                if !deletable.is_empty() {
+                    removed += block_store.remove_blocks(&repo_id, &deletable).await?;
                 }
             }
         }
@@ -815,42 +833,50 @@ impl GcManager {
         }
 
         let mut report = GcReport::default();
-        // One transaction for both tables: the commit rows and the file objects they
-        // reference must disappear together, or a crash in between leaves a commit
-        // pointing at objects that are gone.
-        if !policy.dry_run && (!plan.commit_rows.is_empty() || !plan.fs_object_rows.is_empty()) {
-            repos
-                .history_prune
-                .prune(plan.commit_rows.clone(), plan.fs_object_rows.clone())
-                .await?;
-        }
-        if !plan.fs_object_rows.is_empty() {
+        if !policy.dry_run {
+            // Take the same per-repository write lock a commit takes, for the row
+            // prune and every delete batch below. The guard re-checks are not enough
+            // on their own: a commit landing between the check and the write would
+            // leave it referencing an object or block this pass removes.
+            let _repo_lock = crate::fs::core::file_ops::acquire_repo_lock(&plan.repo_id).await;
+            // One transaction for both tables: the commit rows and the file objects
+            // they reference must disappear together, or a crash in between leaves a
+            // commit pointing at objects that are gone.
+            if !plan.commit_rows.is_empty() || !plan.fs_object_rows.is_empty() {
+                repos
+                    .history_prune
+                    .prune(plan.commit_rows.clone(), plan.fs_object_rows.clone())
+                    .await?;
+            }
+            if !plan.fs_object_rows.is_empty() {
+                report.pruned_objects += plan.fs_object_rows.len() as u64;
+            }
+        } else if !plan.commit_rows.is_empty() || !plan.fs_object_rows.is_empty() {
             report.pruned_objects += plan.fs_object_rows.len() as u64;
         }
 
         // The rows above can be pruned on the strength of the snapshot; the block
         // deletion below cannot, because a block has no version of its own. Re-run
-        // both guards immediately before it.
-        if Self::repo_busy(repos, &snapshot.id, policy, now).await? {
-            tracing::debug!(
-                repo_id = %snapshot.id,
-                planned_blocks = plan.blocks.len(),
-                "skipping block deletion: recent upload activity"
-            );
-            report.busy_repos += 1;
-            return Ok(report);
-        }
-        if policy.verify_head && Self::repo_head_moved(repos, snapshot).await? {
-            tracing::warn!(
-                repo_id = %snapshot.id,
-                planned_blocks = plan.blocks.len(),
-                "skipping block deletion: the repository head moved during this pass"
-            );
-            report.moved_repos += 1;
-            return Ok(report);
-        }
-
+        // both guards under the lock immediately before it.
         if !policy.dry_run {
+            if Self::repo_busy(repos, &snapshot.id, policy, now).await? {
+                tracing::debug!(
+                    repo_id = %snapshot.id,
+                    planned_blocks = plan.blocks.len(),
+                    "skipping block deletion: recent upload activity"
+                );
+                report.busy_repos += 1;
+                return Ok(report);
+            }
+            if policy.verify_head && Self::repo_head_moved(repos, snapshot).await? {
+                tracing::warn!(
+                    repo_id = %snapshot.id,
+                    planned_blocks = plan.blocks.len(),
+                    "skipping block deletion: the repository head moved during this pass"
+                );
+                report.moved_repos += 1;
+                return Ok(report);
+            }
             // Every delete below invalidates presence entries; a backend that
             // caches them gets the chance to drop the whole map once instead.
             block_store.invalidate_exists_cache();
@@ -862,7 +888,26 @@ impl GcManager {
             // upload that starts while this pass is deleting is not covered by the
             // activity lease (which is process-local) or by the ledger snapshot.
             checkpoint(ctx).await?;
-            if !policy.dry_run && Self::repo_busy(repos, &plan.repo_id, policy, now).await? {
+            if policy.dry_run {
+                let deletable = Self::deletable_blocks(
+                    chunk,
+                    block_store,
+                    &plan.repo_id,
+                    policy,
+                    now,
+                    &mut report.skipped_fresh,
+                )
+                .await?;
+                report.deleted_blocks += deletable.len() as u64;
+                continue;
+            }
+
+            // The batch re-check and the unlink happen under the per-repository
+            // write lock a commit takes, so no commit can insert a reference between
+            // them. The lock is re-taken per batch: a long pass must not block every
+            // write to the library for its whole duration.
+            let _repo_lock = crate::fs::core::file_ops::acquire_repo_lock(&plan.repo_id).await;
+            if Self::repo_busy(repos, &plan.repo_id, policy, now).await? {
                 tracing::debug!(
                     repo_id = %plan.repo_id,
                     deleted_before_stop = report.deleted_blocks,
@@ -871,10 +916,7 @@ impl GcManager {
                 report.busy_repos += 1;
                 break;
             }
-            if !policy.dry_run
-                && policy.verify_head
-                && Self::repo_head_moved(repos, snapshot).await?
-            {
+            if policy.verify_head && Self::repo_head_moved(repos, snapshot).await? {
                 tracing::warn!(
                     repo_id = %plan.repo_id,
                     deleted_before_stop = report.deleted_blocks,
@@ -892,12 +934,7 @@ impl GcManager {
                 &mut report.skipped_fresh,
             )
             .await?;
-            if deletable.is_empty() {
-                continue;
-            }
-            if policy.dry_run {
-                report.deleted_blocks += deletable.len() as u64;
-            } else {
+            if !deletable.is_empty() {
                 report.deleted_blocks +=
                     block_store.remove_blocks(&plan.repo_id, &deletable).await?;
             }
@@ -2298,6 +2335,68 @@ mod tests {
                 .contains(&fresh),
             "its row is still there, so the next pass keeps treating it as fresh"
         );
+    }
+
+    /// The expired-pending sweep runs before the per-library planning loop, so it
+    /// must carry its own upload-activity guard: a library with an upload in flight
+    /// keeps its expired announcements' blocks until a later pass rather than losing
+    /// them mid-upload.
+    #[tokio::test]
+    async fn an_active_upload_spares_expired_pending_blocks() {
+        let repo = "gc-sweep-activity-test";
+        let db = setup_gc_test_db_for(repo, 0, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+        let now = chrono::Utc::now().timestamp();
+
+        // An empty head tree leaves the pending block as the only candidate.
+        insert_commit_for(&db, repo, &"b1".repeat(20), &"a1".repeat(20), now).await;
+        insert_fs_object_for(
+            &db,
+            repo,
+            &"a1".repeat(20),
+            3,
+            r#"{"dirents":[],"type":3,"version":1}"#,
+        )
+        .await;
+        let expired = store.write_block(repo, b"expired pending").await.unwrap();
+        repos
+            .pending_block
+            .mark_written(repo, std::slice::from_ref(&expired), now - 7200)
+            .await
+            .unwrap();
+
+        crate::fs::core::upload_activity::touch(repo);
+        let policy = GcPolicy {
+            min_block_age_secs: 0,
+            verify_head: false,
+            upload_activity_ttl: Some(Duration::from_secs(3600)),
+            pending_ttl_secs: 3600,
+            ..GcPolicy::new(0)
+        };
+        let report = GcManager::garbage_collect_report(&repos, &store, policy, None)
+            .await
+            .expect("gc succeeds");
+        assert_eq!(
+            report.expired_pending, 0,
+            "a busy library's pending blocks must not be swept"
+        );
+        assert!(
+            store.has_block(repo, &expired).await,
+            "the announced block must survive while the library is written"
+        );
+
+        // Once the lease is gone the ordinary audit reclaims the block; the ledger
+        // row was claimed by the skipped sweep, so this is no longer a pending sweep.
+        crate::fs::core::upload_activity::clear(repo);
+        let report = GcManager::garbage_collect_report(&repos, &store, policy, None)
+            .await
+            .expect("gc succeeds");
+        assert!(
+            !store.has_block(repo, &expired).await,
+            "the block is reclaimed by the audit once the library is quiet"
+        );
+        assert_eq!(report.expired_pending, 0);
     }
 
     /// With the block sweep switched off the ledger must not become append-only: its
