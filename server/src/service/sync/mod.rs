@@ -1674,14 +1674,29 @@ impl SyncService {
             // Activity logging and reindexing describe what *this* commit introduced:
             // for a fast-forward the client's diff against its own base, for a merge
             // the merged tree against the HEAD, so the head side is not re-reported.
-            let changes = tree_diff::diff_trees(
+            let changes = match tree_diff::diff_trees(
                 &self.repos,
                 repo_id,
                 diff_base_root.as_deref(),
                 &target_root,
             )
             .await
-            .unwrap_or_default();
+            {
+                Ok(changes) => changes,
+                Err(e) => {
+                    // The commit is already durable (the branch was advanced above),
+                    // so failing the request now would make the client retry a change
+                    // that landed. Record the incomplete post-processing loudly: its
+                    // activity log and reindex are what is missing, and the startup
+                    // backfill is the repair path.
+                    tracing::error!(
+                        repo_id,
+                        head = %new_head,
+                        "commit landed but its tree diff failed; activity and reindex for this commit may be incomplete: {e}"
+                    );
+                    Vec::new()
+                }
+            };
 
             let is_reverted =
                 commit_desc.starts_with("Reverted") || commit_desc.starts_with("Recovered");
@@ -1692,13 +1707,20 @@ impl SyncService {
             let kept_paths: Vec<(String, bool)> = if is_merge && merge_kept_deleted {
                 match (base_root_id.as_deref(), diff_base_root.as_deref()) {
                     (Some(base), Some(head)) => {
-                        tree_diff::diff_trees(&self.repos, repo_id, Some(base), head)
-                            .await
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|c| c.op_type == "delete")
-                            .map(|c| (c.path, c.obj_type == "dir"))
-                            .collect()
+                        match tree_diff::diff_trees(&self.repos, repo_id, Some(base), head).await {
+                            Ok(changes) => changes
+                                .into_iter()
+                                .filter(|c| c.op_type == "delete")
+                                .map(|c| (c.path, c.obj_type == "dir"))
+                                .collect(),
+                            Err(e) => {
+                                tracing::warn!(
+                                    repo_id,
+                                    "could not diff the kept-deleted paths of a merge: {e}"
+                                );
+                                Vec::new()
+                            }
+                        }
                     }
                     _ => Vec::new(),
                 }
