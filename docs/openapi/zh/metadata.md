@@ -119,13 +119,17 @@
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/tags-status/`
 
-开启标签功能（路由本身即请求，没有请求体）。**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
+开启标签功能（路由本身即请求，没有请求体）。
+
+**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
 
 ## 停用标签 {#delete-api-v2-1-repos-repo-id-metadata-tags-status}
 
 `DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/`
 
-关闭标签功能。**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
+关闭标签功能。
+
+**响应 `200`** —— `{"success": true}`。需要 `tag.write`。
 
 ## 列出带某标签的文件 {#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id}
 
@@ -299,7 +303,17 @@
 
 `GET /api/repos/{repo_id}/file/index-text/?p=<path>`
 
-**响应 `200`** —— `{"content": "…"}`；文件未索引时 `content` 为 `null`。需要 `file.read`，且全文索引开启。
+**响应 `200`**
+
+```json
+{ "content": "…" }
+```
+
+```json
+{ "content": null }
+```
+
+文件未索引时 `content` 为 `null`。需要 `file.read`，且全文索引开启。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 
@@ -343,6 +357,20 @@
   "skipped": 0,
   "error": "reindex interrupted by a server restart",
   "finished_at": 1760000000,
+  "creator_id": 7
+}
+```
+
+```json
+{
+  "state": "running",
+  "repo_id": "…",
+  "done_count": 4,
+  "total": 10,
+  "indexed": 4,
+  "skipped": 0,
+  "error": null,
+  "finished_at": null,
   "creator_id": 7
 }
 ```

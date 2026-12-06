@@ -91,8 +91,13 @@ function urlAliases(url) {
  */
 function readSiteBase() {
   if (!fs.existsSync(configFile)) return '/'
-  const match = /^\s*base:\s*'([^']+)'/m.exec(read(configFile))
-  return match ? match[1].replace(/\/?$/, '/') : '/'
+  const config = read(configFile)
+  const match = /^\s*base:\s*'([^']+)'/m.exec(config)
+  if (match) return match[1].replace(/\/?$/, '/')
+  if (/^\s*base\s*:/m.test(config)) {
+    report(configFile, "cannot parse base: write it as base: '/path/'")
+  }
+  return '/'
 }
 const siteBase = readSiteBase()
 

@@ -31,6 +31,12 @@ The `oid` response header is the file's FS object id. With
 { "file_id": "…", "blklist": ["…"], "encrypted": false, "enc_version": 0 }
 ```
 
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `oid` | The file's FS object id. |
+
 Requires read permission and `file.read`. Encrypted libraries return encrypted
 blocks; the client decrypts them with the library password. Because this mints a
 download credential on a `GET`, a browser session must send `X-CSRFToken`; bearer
@@ -66,6 +72,8 @@ Seafile's overloaded file endpoint. The body's shape selects the operation:
   "replace": "1"
 }
 ```
+
+**Body** (form) — `{"operation": "rename", "p": "/notes.txt", "newname": "old.txt"}`.
 
 `reloaddir=true` answers with the affected directory's listing (the destination
 directory for a move) instead of `"success"`.
@@ -116,6 +124,8 @@ parameter; the iOS client sends `operation=create` in a form body. With
 `operation=rename` and `newname` the endpoint renames `p` instead.
 
 **Body** (JSON) — `{"p": "/a.txt"}`.
+
+**Body** (form) — `{"operation": "create", "p": "/a.txt"}`.
 
 **Response `200`**
 
@@ -215,6 +225,13 @@ Returns an image thumbnail (JPEG when opaque, PNG when it has transparency).
 `size` defaults to 48 and may not exceed 1024. The response carries a strong
 `ETag` and `Cache-Control: private, max-age=604800`; `If-None-Match` matching
 that ETag answers `304`.
+
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `ETag` | Strong validator for the thumbnail bytes. |
+| `Cache-Control` | `private, max-age=604800`. |
 
 Requires `file.read`. An encrypted library cannot be thumbnailed: its stored
 bytes are ciphertext, so the attempt fails rather than revealing anything.
@@ -400,6 +417,8 @@ The desktop client's combined entry point.
   "operation": "move"
 }
 ```
+
+**Body** (form) — `{"src_repo_id": "…", "src_parent_dir": "/a", "dst_repo_id": "…", "dst_parent_dir": "/b", "src_dirent_name": "one.txt", "operation": "move"}`.
 
 The body is the batch body plus `"operation": "copy"` (default) or `"move"`.
 `src_dirents` holds at most 1000 names; repeated names are applied once, and a

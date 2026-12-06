@@ -43,6 +43,10 @@
 
 **请求体**（JSON）—— `{"name": "Docs", "desc": "Team documentation"}`。
 
+**请求体**（表单）—— `{"name": "Docs", "desc": "Team documentation"}`。
+
+**请求体**（multipart/form-data）—— `{"name": "Docs", "desc": "Team documentation"}`。
+
 | 字段 | 必填 | 含义 |
 | --- | --- | --- |
 | `name` | 是 | 资料库名称。 |
@@ -150,7 +154,9 @@ Seafile 复用了这个路径，查询参数 `op` 选择操作：
 
 `DELETE /api2/repos/{repo_id}/`
 
-删除资料库及其数据。**响应 `200`** —— JSON 字符串 `"success"`。需要 `library.delete`；仅所有者。
+删除资料库及其数据。
+
+**响应 `200`** —— JSON 字符串 `"success"`。需要 `library.delete`；仅所有者。
 
 ## 列出资料库（v2.1） {#get-api-v2-1-repos}
 
@@ -214,7 +220,9 @@ Seafile 复用了这个路径，查询参数 `op` 选择操作：
 
 `DELETE /api/v2.1/repos/{repo_id}/`
 
-与旧路径同一操作。**响应 `200`** —— `"success"`。需要 `library.delete`。
+与旧路径同一操作。
+
+**响应 `200`** —— `"success"`。需要 `library.delete`。
 
 ## 获取默认资料库 {#get-api2-default-repo}
 

@@ -132,6 +132,21 @@ form instead.
 }
 ```
 
+```json
+{
+  "id": 1,
+  "name": "ci",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read", "file.write"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "rw" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": 1760100000,
+  "key": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+}
+```
+
 That plaintext value is returned **once**; only a hash is stored. A freshly
 created key has `last_used_at: null` until it is first used.
 

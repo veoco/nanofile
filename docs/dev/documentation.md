@@ -196,30 +196,44 @@ name is the tag (`files`, `sharing`, …); its description in
   it, so keep it current when one of those paths moves;
   `docs_api_reference_test` only enforces that every English file has one and no
   Chinese mirror repeats it.
-- The generator (`docs/scripts/openapi/lib.mjs`) uses the section's whole prose
-  as the operation `description` — the marker, the response examples and the
-  bare `**Response …**` labels are dropped, because the operation page renders
-  the responses itself. It reads the query parameters from the marker, the
-  success status and the request and response examples from the section, and
-  rewrites every link to the operation page or to a published page. A link it
-  cannot resolve fails the build instead of shipping a dead link.
-- Every operation documents its wire shape with a JSON example: the success
-  response under `**Response \`NNN\`**`, and a request body under `**Body**`
-  with its media type (`(JSON)`, `(form)`, `(multipart/form-data)`). The
-  generator derives the operation's JSON Schema from that example (object
-  properties, scalar types, array items) and the operation page renders the
-  example and the schema; the Playground starts from the request example.
-  Binary operations (file bytes, thumbnail, revision) declare
-  `application/octet-stream` instead, the routes in `BODYLESS_OPERATIONS`
-  document no body at all, and `EMPTY_RESPONSE_OPERATIONS` answers with a bare
-  status and documents no content.
+- The generator (`docs/scripts/openapi/lib.mjs`) uses the section's prose as the
+  operation `description`: endpoint markers and the structural Response, Body and
+  Errors labels are removed. A label line that is only a label plus one example
+  disappears; a label line that continues with an explanation keeps the
+  explanation (including the inline example it quotes). Query parameters come
+  from the marker and the query table; the success status, request and response
+  examples come from the labels; every link is rewritten to the operation page
+  or a published page. A link it cannot resolve fails the build instead of
+  shipping a dead link.
+- A request body is introduced by `**Body** (media type)`; repeat the label for
+  another accepted encoding. A label line that names several encodings declares
+  all of them. `**Response \`NNN\`**` introduces a response; repeating the same
+  status adds an alternative example and examples are merged (a `null` next to a
+  typed value becomes `anyOf: [type, null]`). Every backticked status code in the
+  prose becomes a response with a generic description, so documenting `304`,
+  `409`, `429` and the like in a sentence is enough; a `**Errors**` label with a
+  code and an example fills that status's body. Binary operations (file bytes,
+  thumbnail, revision) declare `application/octet-stream` instead, the routes in
+  `BODYLESS_OPERATIONS` document no body at all, and
+  `EMPTY_RESPONSE_OPERATIONS` answers with a bare status and documents no
+  content.
+- A `**Headers**` label followed by a `| Header | Meaning |` table declares
+  response headers on the response label above it (or on the success response).
+  A `| Field | Required | Meaning |` table sets the request schema's `required`
+  set and property descriptions; a `| Query | Meaning |` table documents the
+  query parameters (an optional `Required` column marks a parameter required).
+  Labels must start their line: a Response or Body label in the middle of a
+  sentence is a source error, because the prose before it would be reflowed into
+  the wrong operation.
 - Those examples are the only typed shape the document carries: the server
   builds Seafile's dynamic JSON from `serde_json` values, so there is no schema
   metadata to generate. An example therefore has to be valid JSON and accurate
   — take it from the handler and its tests. The English and Chinese payloads
-  must be identical; `check` compares them. The generator removes the example
-  block and its label from the description, so never write the same example
-  twice.
+  must be identical; `check` compares them and ignores localized schema
+  descriptions. Multipart file fields become `format: binary`, so a multipart
+  body needs no JSON example.
+- The operation also carries `x-nanofile-success`, the documented success status;
+  the checker uses it instead of guessing from response-key order.
 - `npm run --prefix docs openapi` rewrites `docs/public/openapi.json` and
   `docs/public/openapi.zh.json`; `npm run --prefix docs check` fails when the
   committed files are stale.

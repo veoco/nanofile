@@ -61,6 +61,10 @@ Creates a library owned by the caller. Bodies may be JSON, URL-encoded forms
 
 **Body** (JSON) — `{"name": "Docs", "desc": "Team documentation"}`.
 
+**Body** (form) — `{"name": "Docs", "desc": "Team documentation"}`.
+
+**Body** (multipart/form-data) — `{"name": "Docs", "desc": "Team documentation"}`.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `name` | yes | Library name. |
@@ -185,8 +189,9 @@ behavior matches Seafile.
 
 `DELETE /api2/repos/{repo_id}/`
 
-Deletes the library and its data. **Response `200`** — the JSON string
-`"success"`. Requires `library.delete`; owner only.
+Deletes the library and its data.
+
+**Response `200`** — `"success"`. Requires `library.delete`; owner only.
 
 ## List libraries (v2.1) {#get-api-v2-1-repos}
 
@@ -255,7 +260,9 @@ Requires `library.read`.
 
 `DELETE /api/v2.1/repos/{repo_id}/`
 
-Same operation as the legacy path. **Response `200`** — `"success"`. Requires
+Same operation as the legacy path.
+
+**Response `200`** — `"success"`. Requires
 `library.delete`.
 
 ## Get the default library {#get-api2-default-repo}
@@ -362,8 +369,8 @@ Returns an absolute URL the caller posts files to.
 | `from` | `web` returns the browser form endpoint (`/upload-aj/<token>`); otherwise the client endpoint (`/upload-api/<token>`). |
 | `replace` | `1` asks the uploader to replace an existing file instead of failing. |
 
-**Response `200`** — the URL as a JSON string, e.g.
-`"https://files.example.com/upload-aj/<token>"` for `from=web`. Requires write
+**Response `200`** — `"https://files.example.com/upload-aj/<token>"` for
+`from=web`. Requires write
 permission and `file.write`. Unlike the anonymous upload links, this one is also
 minted for an encrypted library; the uploader must supply the library password
 first (`?op=setpassword` or the v2.1 `set-password/`), otherwise the upload
@@ -445,8 +452,8 @@ nothing extra.
 Returns an absolute URL that serves one block of a file, used by mobile clients
 that download blocks individually.
 
-**Response `200`** — the URL as a JSON string, e.g.
-`"https://files.example.com/blks/<token>/<block_id>"`. Requires read permission
+**Response `200`** — `"https://files.example.com/blks/<token>/<block_id>"`.
+Requires read permission
 and the `file.write` capability (the minted link is a transfer credential).
 Because this mints a credential on a `GET`, a browser session must send
 `X-CSRFToken`; bearer credentials need nothing extra.

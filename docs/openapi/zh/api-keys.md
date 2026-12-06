@@ -113,6 +113,21 @@
 }
 ```
 
+```json
+{
+  "id": 1,
+  "name": "ci",
+  "key_prefix": "a1b2c3d4",
+  "capabilities": ["file.read", "file.write"],
+  "all_repos": false,
+  "repos": [{ "repo_id": "…", "permission": "rw" }],
+  "created_at": 1760000000,
+  "expires_at": 1762592000,
+  "last_used_at": 1760100000,
+  "key": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+}
+```
+
 明文只返回**一次**，服务端只存哈希。刚创建的密钥在首次使用前 `last_used_at` 为 `null`。
 
 创建成功后会向所有者发送一封通知邮件（尽力发送，不保证送达，取决于邮件设置）。
@@ -189,7 +204,9 @@
 
 `DELETE /api/keys/{id}/`
 
-立即吊销。**响应 `200`** —— `{"success": true}`。
+立即吊销。
+
+**响应 `200`** —— `{"success": true}`。
 
 需要账号会话；API 密钥会被拒绝（`403`）。
 

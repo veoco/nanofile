@@ -62,6 +62,19 @@
 
 以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length` 与 `If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）。需要 `history.read`。
 
+| 查询参数 | 必填 | 含义 |
+| --- | --- | --- |
+| `p` | 是 | 文件路径。 |
+| `commit_id` | 是 | 要读取的版本所在提交。 |
+
+**响应头**
+
+| 响应头 | 含义 |
+| --- | --- |
+| `Content-Disposition` | `attachment`；版本内容始终以下载方式返回。 |
+| `Content-Length` | 恢复出的版本大小。 |
+| `ETag` | 版本字节的强校验值。 |
+
 要恢复这个版本，向 [`POST /api2/repos/{repo_id}/file/`](/zh/reference/api/files#post-api2-repos-repo-id-file) 发送 `operation=revert&commit_id=<id>`。
 
 ## 列出文件回收站 {#get-api-v2-1-repos-repo-id-trash}
@@ -211,6 +224,8 @@
 从回收站恢复资料库。请求体是 URL 编码表单（`repo_id=…`）或 JSON `{"repo_id": "…"}`。
 
 **请求体**（表单）—— `{"repo_id": "…"}`。
+
+**请求体**（JSON）—— `{"repo_id": "…"}`。
 
 **响应 `200`** —— `{"success": true}`。需要 `library.delete`。
 

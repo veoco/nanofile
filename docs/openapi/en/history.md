@@ -77,6 +77,19 @@ Streams the file's bytes as they were in that commit, with
 `If-None-Match` (a matching validator answers `304` before `Range` is
 considered). Requires `history.read`.
 
+| Query | Required | Meaning |
+| --- | --- | --- |
+| `p` | yes | File path. |
+| `commit_id` | yes | Commit whose revision to stream. |
+
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `Content-Disposition` | `attachment`; a revision is always a download. |
+| `Content-Length` | Size of the restored revision. |
+| `ETag` | Strong validator for the revision bytes. |
+
 To restore that version, send `operation=revert&commit_id=<id>` to
 [`POST /api2/repos/{repo_id}/file/`](/reference/api/files#post-api2-repos-repo-id-file).
 
@@ -238,6 +251,8 @@ Restores a library from the trash. The body is a URL-encoded form (`repo_id=…`
 or JSON `{"repo_id": "…"}`.
 
 **Body** (form) — `{"repo_id": "…"}`.
+
+**Body** (JSON) — `{"repo_id": "…"}`.
 
 **Response `200`** — `{"success": true}`. Requires `library.delete`.
 

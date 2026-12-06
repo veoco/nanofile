@@ -3,16 +3,19 @@
 //
 //   npm run --prefix docs check
 //
-// Four guards live here:
+// Five guards live here:
 //   1. the committed JSON is exactly what the generator would write now;
 //   2. the English and Chinese documents describe the same operations and the
-//      same request/response examples (and therefore the same schemas);
+//      same request/response examples and schema structure (localized schema
+//      descriptions are the only permitted difference);
 //   3. every operation carries the fields the interactive page relies on,
 //      documents a JSON example for its request body and success response, and
 //      carries the schema derived from that example (never the old
 //      `additionalProperties` placeholder);
 //   4. every link in a description points at a page or operation page that
-//      exists (the generator rewrites the authored links; this proves it).
+//      exists (the generator rewrites the authored links; this proves it);
+//   5. a media type, status code or response header the source prose declares
+//      reaches the document, and the description keeps no structural label.
 //
 // The authoritative route-table comparison lives in
 // `server/tests/openapi_spec_test.rs`; this script keeps the docs side honest
@@ -20,7 +23,7 @@
 //
 // Dependency-free on purpose: it must run before `npm ci`.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,14 +72,159 @@ function hasAdditionalProperties(value) {
   return Object.values(value).some(hasAdditionalProperties);
 }
 
+/** Remove localized schema wording before comparing the two documents. */
+function stripSchemaDescriptions(schema) {
+  if (Array.isArray(schema)) return schema.map(stripSchemaDescriptions);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'description') continue;
+    if (key === 'properties') {
+      out.properties = {};
+      for (const [name, property] of Object.entries(value)) {
+        out.properties[name] = stripSchemaDescriptions(property);
+      }
+    } else if (['items', 'anyOf', 'oneOf', 'allOf'].includes(key)) {
+      out[key] = stripSchemaDescriptions(value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function contentForComparison(content) {
+  const out = {};
+  for (const [contentType, media] of Object.entries(content ?? {})) {
+    out[contentType] = media.schema
+      ? { ...media, schema: stripSchemaDescriptions(media.schema) }
+      : media;
+  }
+  return out;
+}
+
 /** The media-type content of an operation that both locales must share. */
 function documentedContent(operation) {
-  const codes = Object.keys(operation.responses ?? {});
-  const success = codes.find((code) => /^[23]\d\d$/.test(code));
+  const success = operation['x-nanofile-success'];
   return {
-    success: operation.responses?.[success]?.content ?? {},
-    request: operation.requestBody?.content ?? {},
+    success: contentForComparison(operation.responses?.[success]?.content),
+    request: contentForComparison(operation.requestBody?.content),
   };
+}
+
+// A dependency-free re-parse of the authored source, used to prove the
+// generator did not drop a declared media type, status code or response header.
+const COMPARE_MARKER = /^`(GET|POST|PUT|DELETE|PATCH) (\/[^`]*)`$/;
+const COMPARE_FENCE = /^\s*(```|~~~)/;
+const COMPARE_BODY = /^\*\*(?:Body|请求体)\*\*/;
+const COMPARE_HEADERS = /^\*\*(?:Headers|Response headers|响应头)\*\*/;
+const COMPARE_MEDIA = [
+  ['multipart/form-data', /multipart\/form-data|multipart body/i],
+  [
+    'application/x-www-form-urlencoded',
+    /URL[- ]?encoded|urlencoded|x-www-form-urlencoded|form body|form-encoded|\bform\b(?![-/])|URL ?编码|表单/i,
+  ],
+  ['application/json', /\bJSON\b|\bjson\b/i],
+];
+
+function mediaTypesInLine(line) {
+  return COMPARE_MEDIA.filter(([, pattern]) => pattern.test(line)).map(([type]) => type);
+}
+
+/** The declarations one locale's source makes per operation. */
+function readSourceDeclarations(locale) {
+  const pagesDir = join(repoRoot, 'docs', 'openapi', locale);
+  const declarations = new Map();
+  for (const file of readdirSync(pagesDir).sort()) {
+    if (!file.endsWith('.md')) continue;
+    const pageKey = file.slice(0, -3);
+    if (!TAGS[pageKey]) continue;
+    const lines = readFileSync(join(pagesDir, file), 'utf8').split(/\r?\n/);
+    const sections = [];
+    let current = [];
+    let fenced = false;
+    for (const line of lines) {
+      if (COMPARE_FENCE.test(line)) {
+        fenced = !fenced;
+        current.push(line);
+        continue;
+      }
+      if (!fenced && /^(#{2,3})\s+/.test(line)) {
+        sections.push(current);
+        current = [];
+        continue;
+      }
+      current.push(line);
+    }
+    sections.push(current);
+
+    for (const section of sections) {
+      const markers = [];
+      let inFence = false;
+      for (let index = 0; index < section.length; index += 1) {
+        if (COMPARE_FENCE.test(section[index])) {
+          inFence = !inFence;
+          continue;
+        }
+        if (inFence) continue;
+        const match = COMPARE_MARKER.exec(section[index].trim());
+        if (match) markers.push({ method: match[1], path: match[2].split('?')[0], index });
+      }
+      for (let position = 0; position < markers.length; position += 1) {
+        const marker = markers[position];
+        const end = position + 1 < markers.length ? markers[position + 1].index : section.length;
+        const segment = section.slice(marker.index + 1, end);
+        const declaration = { media: new Set(), codes: new Set(), headers: new Set() };
+        let segmentFence = false;
+        for (let index = 0; index < segment.length; index += 1) {
+          const line = segment[index];
+          if (COMPARE_FENCE.test(line)) {
+            segmentFence = !segmentFence;
+            continue;
+          }
+          if (segmentFence) continue;
+          const trimmed = line.trim();
+          for (const code of trimmed.matchAll(/`(\d{3})`/g)) {
+            const value = Number(code[1]);
+            if (value >= 100 && value <= 599) declaration.codes.add(code[1]);
+          }
+          if (COMPARE_BODY.test(trimmed)) {
+            for (const type of mediaTypesInLine(trimmed)) declaration.media.add(type);
+          }
+          if (!COMPARE_HEADERS.test(trimmed)) continue;
+          let tableAt = index + 1;
+          while (tableAt < segment.length && segment[tableAt].trim() === '') tableAt += 1;
+          if (
+            tableAt + 1 >= segment.length ||
+            !/^\|/.test(segment[tableAt].trim()) ||
+            !/^\|(?:\s*:?-{3,}:?\s*\|)+$/.test(segment[tableAt + 1].trim())
+          ) {
+            continue;
+          }
+          let row = tableAt + 2;
+          for (; row < segment.length && /^\|/.test(segment[row].trim()); row += 1) {
+            const first = segment[row].trim().replace(/^\|/, '').split('|')[0];
+            for (const name of first.matchAll(/`([^`]+)`/g)) declaration.headers.add(name[1].trim());
+          }
+          index = row - 1;
+        }
+        declarations.set(shapeKey(marker.method, marker.path), declaration);
+      }
+    }
+  }
+  return declarations;
+}
+
+function walkSchema(schema, visit) {
+  if (!schema || typeof schema !== 'object') return;
+  visit(schema);
+  if (schema.properties) {
+    for (const property of Object.values(schema.properties)) walkSchema(property, visit);
+  }
+  for (const key of ['items', 'anyOf', 'oneOf', 'allOf']) {
+    if (Array.isArray(schema[key])) schema[key].forEach((entry) => walkSchema(entry, visit));
+    else if (schema[key]) walkSchema(schema[key], visit);
+  }
 }
 
 const LOCALES = [
@@ -257,8 +405,14 @@ function validate(locale, spec) {
     // Every JSON response and request body documents a captured example; the
     // schema is derived from it, so a missing example also means a missing
     // schema. Binary and empty responses are declared as such instead, and a
-    // bodyless route must not document a body at all.
-    const successCode = codes.find((code) => /^[23]\d\d$/.test(code));
+    // bodyless route must not document a body at all. Multipart bodies carry a
+    // binary file field instead of a JSON example.
+    const successCode = operation['x-nanofile-success'];
+    if (typeof successCode !== 'string' || !/^[23]\d\d$/.test(successCode)) {
+      fail(`${label}: ${where}: x-nanofile-success must be the 2xx/3xx success status`);
+    } else if (!(successCode in responses)) {
+      fail(`${label}: ${where}: x-nanofile-success (${successCode}) is not a response`);
+    }
     if (EMPTY_RESPONSE_SHAPES.has(shape)) {
       if (responses[successCode]?.content !== undefined) {
         fail(`${label}: ${where}: an empty success response must not declare content`);
@@ -284,7 +438,7 @@ function validate(locale, spec) {
       fail(`${label}: ${where}: a bodyless operation must not document a request body`);
     }
     for (const [contentType, media] of Object.entries(operation.requestBody?.content ?? {})) {
-      if (media.example === undefined) {
+      if (media.example === undefined && contentType !== 'multipart/form-data') {
         fail(`${label}: ${where}: the ${contentType} request body has no example`);
       }
       if (!media.schema) {
@@ -354,6 +508,57 @@ function validate(locale, spec) {
 
 for (const [locale, spec] of specs) {
   validate(locale, spec);
+}
+
+// Cross-check the generated operations against the authored source: a media
+// type, status code or response header the prose declares must reach the
+// document, and the description must not keep structural labels.
+for (const [locale, spec] of specs) {
+  const declarations = readSourceDeclarations(locale);
+  for (const { method, path, operation } of operationsOf(spec)) {
+    const shape = shapeKey(method, path);
+    const declared = declarations.get(shape);
+    if (!declared) continue;
+    const where = `${locale}: ${method} ${path}`;
+
+    if (/\*\*(?:Response `|响应 `|Body\*\*|请求体\*\*)/.test(operation.description ?? '')) {
+      fail(`${where}: the description still contains a structural label`);
+    }
+    const content = operation.requestBody?.content ?? {};
+    for (const type of declared.media) {
+      if (!(type in content)) {
+        fail(`${where}: the source declares a ${type} request body but the document has none`);
+      }
+    }
+    for (const code of declared.codes) {
+      if (!(code in (operation.responses ?? {}))) {
+        fail(`${where}: the source documents ${code} but the response is missing`);
+      }
+    }
+    const headerNames = new Set(
+      Object.values(operation.responses ?? {}).flatMap((response) =>
+        Object.keys(response.headers ?? {}),
+      ),
+    );
+    for (const name of declared.headers) {
+      if (!headerNames.has(name)) {
+        fail(`${where}: the source declares the ${name} response header but the document has none`);
+      }
+    }
+
+    // A multipart file field must be binary, not a string with a file name.
+    for (const [contentType, media] of Object.entries(operation.requestBody?.content ?? {})) {
+      if (contentType !== 'multipart/form-data' || !media.schema) continue;
+      walkSchema(media.schema, (schema) => {
+        for (const name of Object.keys(schema.properties ?? {})) {
+          if (!/^(?:file|files|avatar)$/i.test(name)) continue;
+          if (schema.properties[name].format !== 'binary') {
+            fail(`${where}: the multipart ${name} field must declare format: binary`);
+          }
+        }
+      });
+    }
+  }
 }
 
 if (specs.size === 2) {

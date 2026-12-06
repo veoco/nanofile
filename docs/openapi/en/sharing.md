@@ -227,7 +227,7 @@ One of the caller's links, in the detail shape: the creation shape without
   "has_password": false,
   "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
   "password": null,
-  "description": null
+  "description": "Team photos"
 }
 ```
 
@@ -286,7 +286,10 @@ Same filters as the share-link list: they apply only when both `repo_id` and
 **Response `200`** — an array of upload-link items:
 
 ```json
-[{ "token": "…", "repo_id": "…", "path": "/incoming", "has_password": false, "expire_at": null, "view_cnt": 0, "description": null }]
+[
+  { "token": "…", "repo_id": "…", "path": "/incoming", "has_password": false, "expire_at": null, "view_cnt": 0, "description": null },
+  { "token": "…", "repo_id": "…", "path": "/incoming", "has_password": true, "expire_at": 1762592000, "view_cnt": 2, "description": "Team photos" }
+]
 ```
 
 Requires `upload_link.read`.
@@ -317,7 +320,7 @@ Same fields and encodings as the share-link creation.
   "path": "/incoming",
   "ctime": 1760000000,
   "username": null,
-  "expire_date": null,
+  "expire_date": 1762592000,
   "is_expired": false,
   "has_password": false,
   "password": null,
@@ -350,10 +353,10 @@ One of the caller's upload links. Requires `upload_link.read`.
   "ctime": 1760000000,
   "link": "https://files.example.com/u/…/",
   "username": "",
-  "expire_date": null,
+  "expire_date": 1762592000,
   "is_expired": false,
   "has_password": false,
-  "description": null
+  "description": "Team photos"
 }
 ```
 
@@ -446,7 +449,10 @@ The legacy star list, intersected with libraries the caller can still access.
 **Response `200`**
 
 ```json
-[{ "repo_id": "…", "path": "/notes.txt", "size": null, "last_modified": null, "is_dir": false }]
+[
+  { "repo_id": "…", "path": "/notes.txt", "size": 1204, "last_modified": 1760000000, "is_dir": false },
+  { "repo_id": "…", "path": "/photos", "size": null, "last_modified": null, "is_dir": true }
+]
 ```
 
 Requires `star.read`.
@@ -485,8 +491,11 @@ Requires `star.read`.
 
 `POST /api/v2.1/starred-items/`
 
-**Body** — JSON `{"repo_id": "…", "path": "/notes.txt"}` or a multipart body with
-the same fields. The path must exist; starring `/` stars the library.
+**Body** (JSON) — `{"repo_id": "…", "path": "/notes.txt"}`.
+
+**Body** (multipart/form-data) — `{"repo_id": "…", "path": "/notes.txt"}`.
+
+The path must exist; starring `/` stars the library.
 
 **Response `200`** — the starred item in the list shape.
 
@@ -549,9 +558,32 @@ File and library events visible to the caller. `page` defaults to 1 and
       "count": 1,
       "old_repo_name": null,
       "time": "2026-10-24T09:00:00+00:00"
+    },
+    {
+      "id": 2,
+      "op_type": "rename",
+      "obj_type": "file",
+      "repo_id": "…",
+      "repo_name": "Docs",
+      "path": "/notes.txt",
+      "old_path": "/drafts/notes.txt",
+      "commit_id": "…",
+      "name": "notes.txt",
+      "old_name": "notes-old.txt",
+      "author_email": "user@example.com",
+      "author_name": "User",
+      "author_contact_email": "user@example.com",
+      "login_id": "",
+      "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/256/",
+      "user_name": "User",
+      "user_email": "user@example.com",
+      "details": [{ "repo_name": "Docs" }],
+      "count": 1,
+      "old_repo_name": "Docs",
+      "time": "2026-10-24T09:30:00+00:00"
     }
   ],
-  "total_count": 1
+  "total_count": 2
 }
 ```
 
@@ -619,6 +651,8 @@ Sharing a `private` library makes it `shared`.
 }
 ```
 
+**Body** (JSON) — `{"share_type": "user", "username": "reader@example.com", "permission": "rw"}`.
+
 A public library cannot also list users (`400`); clear its public visibility
 first. Encrypted libraries, the owner, unknown or inactive users, and any `p`
 other than `/` are rejected. Requires `library.update`, and the caller must be
@@ -656,9 +690,13 @@ The body carries `permission` (`r` or `rw`, form or JSON).
 
 **Body** (JSON) — `{"permission": "rw"}`.
 
+**Body** (form) — `{"permission": "rw"}`.
+
 The user must already be shared; an unknown share is `404`. Requires
 `library.update`, and the caller must be both an administrator and the library's
-owner. **Response `200`** — `{"success": true}`.
+owner.
+
+**Response `200`** — `{"success": true}`.
 
 ### Remove a user share {#delete-api2-repos-repo-id-dir-shared-items}
 
@@ -666,7 +704,9 @@ owner. **Response `200`** — `{"success": true}`.
 
 Removes the grant. Removing the last member of a `shared` library reverts it to
 `private`. The call is idempotent. Requires `library.update` and an
-administrator who also owns the library. **Response `200`** — `{"success": true}`.
+administrator who also owns the library.
+
+**Response `200`** — `{"success": true}`.
 
 ### Leave a shared library {#delete-api2-beshared-repos-repo-id}
 
@@ -675,8 +715,9 @@ administrator who also owns the library. **Response `200`** — `{"success": tru
 The recipient removes their own grant; the desktop client's **Leave share**
 action calls this. `from=<owner>` is accepted and ignored. The owner cannot
 leave their own library (`400`); a caller who is not a member gets `200` without
-changing anything. Requires `library.update`. **Response `200`** —
-`{"success": true}`.
+changing anything. Requires `library.update`.
+
+**Response `200`** — `{"success": true}`.
 
 ### Search users {#get-api2-search-user}
 

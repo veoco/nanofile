@@ -144,9 +144,11 @@ UI 文案以 `server/locales/en.toml` 与 `server/locales/zh.toml` 为准，不�
 接口写在 `docs/openapi/<locale>/*.md`：每个接口一个 `##` 小节，含 marker、散文、示例与 Seafile 说明。一个小节可以记录一个接口，也可以记录同一路由的多个 method。文件名就是 tag（`files`、`sharing` 等）；它在 `docs/scripts/openapi/config.mjs` 里的描述会渲染在该 tag 分组的顶部。
 
 - 英文文件开头有一行 `Source:`，列出该文件记录的 handler、service 与测试路径；中文镜像不重复这一行，因为两种语言里的路径相同。生成器只解析 `##` 小节，忽略包括这一行在内的其余内容；`check` 不校验它，所以路径移动时要记得一起改；`docs_api_reference_test` 只保证每个英文文件都有这一行、中文镜像不重复。
-- 生成器（`docs/scripts/openapi/lib.mjs`）把小节的整段散文作为接口的 `description`——marker、响应示例与只有标签的 `**Response …**` 行会被去掉，因为接口页自己会渲染响应；查询参数取自 marker，成功状态与请求/响应示例取自小节，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
-- 每个接口都用 JSON 示例记录 wire 形状：成功响应写在 `**响应 \`NNN\`**` 下，请求体写在 `**请求体**` 下并标明媒体类型（`（JSON）`、`（表单）`、`（multipart/form-data）`）。生成器从示例反推接口的 JSON Schema（对象字段、标量类型、数组元素），接口页同时渲染示例与 schema，Playground 用请求示例作为初始 body。二进制接口（文件字节、缩略图、版本）改而声明为 `application/octet-stream`，`BODYLESS_OPERATIONS` 里的路由不记录请求体，`EMPTY_RESPONSE_OPERATIONS` 里的路由只返回状态码、不记录响应内容。
-- 这些示例是文档唯一的类型信息：服务端用 `serde_json` 值拼出 Seafile 的动态 JSON，没有可生成的 schema 元数据。因此示例必须是有效 JSON 且准确——从 handler 与测试里取。中英两份 payload 必须完全一致，`check` 会比较它们；生成器会把示例块与其标签从描述里去掉，不要写两遍。
+- 生成器（`docs/scripts/openapi/lib.mjs`）把小节的散文作为接口的 `description`：marker 与结构化的 Response、Body、Errors 标签会被去掉。只有「标签 + 一个示例」的行会消失；标签行若还接着解释，则保留解释（以及它引用的行内示例）。查询参数取自 marker 与查询表格，成功状态、请求/响应示例取自标签，随后把每个链接改写到接口页或已发布页。解析不了的链接会让构建失败，而不是发出死链。
+- 请求体用 `**请求体**（媒体类型）` 引入；接受多种编码就重复该标签。标签行里点名多种编码时，生成器会全部声明。`**响应 \`NNN\`**` 引入响应；重复同一状态会追加另一种示例，示例会合并（`null` 与有类型的值相邻时变成 `anyOf: [type, null]`）。正文里任何反引号状态码都会生成一条带通用说明的响应，因此在句子里写到 `304`、`409`、`429` 等即可；带状态码与示例的 `**错误**` 标签会填入该状态码的正文。二进制接口（文件字节、缩略图、版本）改而声明 `application/octet-stream`，`BODYLESS_OPERATIONS` 里的路由不记录请求体，`EMPTY_RESPONSE_OPERATIONS` 里的路由只返回状态码、不记录响应内容。
+- `**响应头**` 标签后接 `| 响应头 | 含义 |` 表格，把响应头挂到它上方的响应标签（没有则挂到成功响应）上。`| 字段 | 必填 | 含义 |` 表格会设置请求 schema 的 `required` 集合与字段说明；`| 查询 | 含义 |` 表格记录查询参数（可选的 `必填` 列把参数标为 required）。标签必须位于行首：Response/Body 标签出现在句子中间是源错误，因为标签前的散文会被归到错误的接口上。
+- 这些示例是文档唯一的类型信息：服务端用 `serde_json` 值拼出 Seafile 的动态 JSON，没有可生成的 schema 元数据。因此示例必须是有效 JSON 且准确——从 handler 与测试里取。中英两份 payload 必须完全一致；`check` 会比较它们，并忽略本地化的 schema 说明。multipart 的文件字段会变成 `format: binary`，因此 multipart 请求体不需要 JSON 示例。
+- 接口还带 `x-nanofile-success`，即文档记录的成功状态；checker 用它定位成功响应，而不是按响应键的顺序猜。
 - `npm run --prefix docs openapi` 重写 `docs/public/openapi.json` 与 `docs/public/openapi.zh.json`；已提交文件过期时 `npm run --prefix docs check` 失败。
 - operation 集合由两道守卫锁定：`openapi_spec_test` 把文档与 `capability::route_inventory()` 比较，`docs_api_reference` 把源目录与同一张表比较。新增接口时，能力表与源小节必须在同一个改动里。
 - `docs/openapi/` 不作为页面渲染。一个接口只在源里描述一次：过去重复散文的专题页已删除，它们的 URL 在 `docs/public/` 下有静态重定向。

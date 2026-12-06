@@ -136,7 +136,9 @@ Turns the tag feature on (the route itself is the request; there is no body).
 
 `DELETE /api/v2.1/repos/{repo_id}/metadata/tags-status/`
 
-Turns the tag feature off. **Response `200`** — `{"success": true}`. Requires
+Turns the tag feature off.
+
+**Response `200`** — `{"success": true}`. Requires
 `tag.write`.
 
 ## List files carrying a tag {#get-api-v2-1-repos-repo-id-metadata-tag-files-tag-id}
@@ -337,8 +339,18 @@ requires `search.write` and full-text indexing enabled.
 
 `GET /api/repos/{repo_id}/file/index-text/?p=<path>`
 
-**Response `200`** — `{"content": "…"}`, or `null` for `content` when the file is
-not indexed. Requires `file.read` and full-text indexing enabled.
+**Response `200`**
+
+```json
+{ "content": "…" }
+```
+
+```json
+{ "content": null }
+```
+
+`content` is `null` when the file is not indexed. Requires `file.read` and
+full-text indexing enabled.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 
@@ -386,6 +398,20 @@ is rate limited per user per hour (`auth.reindex_max_per_hour`).
   "skipped": 0,
   "error": "reindex interrupted by a server restart",
   "finished_at": 1760000000,
+  "creator_id": 7
+}
+```
+
+```json
+{
+  "state": "running",
+  "repo_id": "…",
+  "done_count": 4,
+  "total": 10,
+  "indexed": 4,
+  "skipped": 0,
+  "error": null,
+  "finished_at": null,
   "creator_id": 7
 }
 ```

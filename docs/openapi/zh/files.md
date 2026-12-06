@@ -23,6 +23,12 @@
 { "file_id": "…", "blklist": ["…"], "encrypted": false, "enc_version": 0 }
 ```
 
+**响应头**
+
+| 响应头 | 含义 |
+| --- | --- |
+| `oid` | 文件的 FS 对象 id。 |
+
 需要读权限与 `file.read`。加密资料库返回加密块，由客户端用库密码解密。由于这是在 `GET` 上签发下载凭据，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不需要。
 
 **Seafile** —— 路由与操作相同。
@@ -49,6 +55,8 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
   "replace": "1"
 }
 ```
+
+**请求体**（表单）—— `{"operation": "rename", "p": "/notes.txt", "newname": "old.txt"}`。
 
 `reloaddir=true` 时返回受影响目录的列表（移动时是目标目录），而不是 `"success"`。
 
@@ -81,6 +89,8 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 创建空文件。路径来自 JSON 请求体的 `p`，或 `?p=` 查询参数；iOS 客户端在表单体里发 `operation=create`。带 `operation=rename` 与 `newname` 时改为重命名 `p`。
 
 **请求体**（JSON）—— `{"p": "/a.txt"}`。
+
+**请求体**（表单）—— `{"operation": "create", "p": "/a.txt"}`。
 
 **响应 `200`**
 
@@ -177,6 +187,13 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 
 返回图片缩略图（不透明的图片输出 JPEG，含透明通道的图片输出 PNG）。`size` 默认 48，最大 1024。响应带强 `ETag` 与 `Cache-Control: private, max-age=604800`；`If-None-Match` 命中 ETag 时返回 `304`。
 
+**响应头**
+
+| 响应头 | 含义 |
+| --- | --- |
+| `ETag` | 缩略图字节的强校验值。 |
+| `Cache-Control` | `private, max-age=604800`。 |
+
 需要 `file.read`。加密资料库无法生成缩略图：存储的是密文，生成缩略图的尝试会失败，而不会泄露内容。
 
 ## 删除多个文件 {#post-api2-repos-repo-id-fileops-delete}
@@ -237,7 +254,9 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 }
 ```
 
-`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。**响应 `200`** —— `{"success": true}`。需要 `file.write`。
+`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
+
+**响应 `200`** —— `{"success": true}`。需要 `file.write`。
 
 ## 批量复制（同步，v2.1） {#post-api-v2-1-repos-sync-batch-copy-item}
 
@@ -335,6 +354,8 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
   "operation": "move"
 }
 ```
+
+**请求体**（表单）—— `{"src_repo_id": "…", "src_parent_dir": "/a", "dst_repo_id": "…", "dst_parent_dir": "/b", "src_dirent_name": "one.txt", "operation": "move"}`。
 
 请求体是批量请求体加 `"operation": "copy"`（默认）或 `"move"`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。
 

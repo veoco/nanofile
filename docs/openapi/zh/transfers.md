@@ -8,6 +8,14 @@
 
 支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。
 
+**响应头**
+
+| 响应头 | 含义 |
+| --- | --- |
+| `Content-Disposition` | `op=download` 或 `dl=1` 时为 `attachment`；内联预览时不设置。 |
+| `ETag` | 由文件块列表派生的强校验值。 |
+| `Cache-Control` | `private, no-cache`。 |
+
 ## 已上传字节 {#get-api-v2-1-repos-repo-id-file-uploaded-bytes}
 
 `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/?file_name=<name>&parent_dir=<dir>&blockids=<block_id>,<block_id>`
@@ -27,7 +35,11 @@
 
 为选定条目创建压缩包令牌。
 
-**请求体** —— JSON `{"parent_dir": "/", "dirents": ["a", "b"]}`，或 `multipart/form-data`（`parent_dir` 字段 + 重复的 `dirents` 字段，网页界面用这种）。
+**请求体**（JSON）—— `{"parent_dir": "/", "dirents": ["a", "b"]}`。
+
+**请求体**（multipart/form-data）—— `{"parent_dir": "/", "dirents": ["a", "b"]}`。
+
+multipart 体使用 `parent_dir` 字段与重复的 `dirents` 字段（网页界面用这种）。
 
 **响应 `200`** —— `{"zip_token": "…"}`。压缩包从 [`GET /zip/{token}`](#get-zip-token) 取。
 

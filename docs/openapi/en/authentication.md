@@ -44,6 +44,12 @@ When the request asked to trust the device
 carries an `X-Seafile-S2FA` header. Store that value and send it as
 `X-SEAFILE-S2FA` on the next login from the same device to skip the code.
 
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `X-Seafile-S2FA` | Returned only when the request asked to trust the device and the OTP was valid. |
+
 **Errors** — `400` with DRF's serializer shape:
 
 ```json

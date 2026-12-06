@@ -37,9 +37,12 @@ timestamp). Unlocked entries omit all five keys, which the official clients read
 as "not locked". These fields are what let the desktop client offer **Unlock**
 instead of **Lock**.
 
-**Headers** — `oid` is the listed directory's FS object id (40 hex characters),
-and `dir_perm` is `"rw"` or `"r"`. A library with no commit yet answers an empty
-list with `oid: 0000000000000000000000000000000000000000`.
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `oid` | The listed directory's FS object id (40 hex characters); a library with no commit yet answers 40 zeros. |
+| `dir_perm` | The caller's permission on the directory, `"rw"` or `"r"`. |
 
 Requires read permission and `file.read`.
 
@@ -57,6 +60,10 @@ JSON, URL-encoded form or multipart.
 **Body** (JSON) — `{"p": "/new/folder"}` creates the directory; renaming sends
 `{"operation": "rename", "p": "/photos", "newname": "archive"}`.
 
+**Body** (form) — `{"p": "/new/folder"}`.
+
+**Body** (multipart/form-data) — `{"p": "/new/folder"}`.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `p` | yes | The new directory's absolute path (may also be the `p` query parameter). |
@@ -67,6 +74,14 @@ JSON, URL-encoded form or multipart.
 pointing at the new directory. With `reloaddir=true` the response is instead the
 parent directory's listing (the bare array the iOS client expects), with the
 same `oid`/`dir_perm` headers. Rename answers `"success"` with `200`.
+
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `Location` | URL of the created directory. |
+| `oid` | FS object id of the created directory. |
+| `dir_perm` | The caller's permission on it. |
 
 Renaming onto a name that already exists in the same directory answers `409` and
 changes nothing.
@@ -134,6 +149,13 @@ answers `400` instead of returning a truncated list; the whole tree is assembled
 in memory. A locked file carries the same five lock keys as the legacy listing.
 The `oid`/`dir_perm` headers are set here too, with `dir_id` falling back to the
 all-zero sentinel for a headless library.
+
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `oid` | The listed directory's FS object id; the all-zero sentinel for a headless library. |
+| `dir_perm` | The caller's permission on the directory, `"rw"` or `"r"`. |
 
 Requires read permission and `file.read`.
 

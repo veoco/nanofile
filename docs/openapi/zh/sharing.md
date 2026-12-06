@@ -206,7 +206,7 @@
   "has_password": false,
   "permissions": { "can_edit": false, "can_download": true, "can_upload": false },
   "password": null,
-  "description": null
+  "description": "Team photos"
 }
 ```
 
@@ -260,7 +260,10 @@
 **响应 `200`** —— 上传链接条目数组：
 
 ```json
-[{ "token": "…", "repo_id": "…", "path": "/incoming", "has_password": false, "expire_at": null, "view_cnt": 0, "description": null }]
+[
+  { "token": "…", "repo_id": "…", "path": "/incoming", "has_password": false, "expire_at": null, "view_cnt": 0, "description": null },
+  { "token": "…", "repo_id": "…", "path": "/incoming", "has_password": true, "expire_at": 1762592000, "view_cnt": 2, "description": "Team photos" }
+]
 ```
 
 需要 `upload_link.read`。
@@ -291,7 +294,7 @@
   "path": "/incoming",
   "ctime": 1760000000,
   "username": null,
-  "expire_date": null,
+  "expire_date": 1762592000,
   "is_expired": false,
   "has_password": false,
   "password": null,
@@ -322,10 +325,10 @@
   "ctime": 1760000000,
   "link": "https://files.example.com/u/…/",
   "username": "",
-  "expire_date": null,
+  "expire_date": 1762592000,
   "is_expired": false,
   "has_password": false,
-  "description": null
+  "description": "Team photos"
 }
 ```
 
@@ -409,7 +412,10 @@
 **响应 `200`**
 
 ```json
-[{ "repo_id": "…", "path": "/notes.txt", "size": null, "last_modified": null, "is_dir": false }]
+[
+  { "repo_id": "…", "path": "/notes.txt", "size": 1204, "last_modified": 1760000000, "is_dir": false },
+  { "repo_id": "…", "path": "/photos", "size": null, "last_modified": null, "is_dir": true }
+]
 ```
 
 需要 `star.read`。
@@ -448,7 +454,11 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 `POST /api/v2.1/starred-items/`
 
-**请求体** —— JSON `{"repo_id": "…", "path": "/notes.txt"}`，或同样字段的 multipart。路径必须存在；收藏 `/` 表示收藏资料库。
+**请求体**（JSON）—— `{"repo_id": "…", "path": "/notes.txt"}`。
+
+**请求体**（multipart/form-data）—— `{"repo_id": "…", "path": "/notes.txt"}`。
+
+路径必须存在；收藏 `/` 表示收藏资料库。
 
 **响应 `200`** —— 列表形状的收藏项。
 
@@ -509,9 +519,32 @@ v2.1 收藏列表，按资料库、目录、文件分组。
       "count": 1,
       "old_repo_name": null,
       "time": "2026-10-24T09:00:00+00:00"
+    },
+    {
+      "id": 2,
+      "op_type": "rename",
+      "obj_type": "file",
+      "repo_id": "…",
+      "repo_name": "Docs",
+      "path": "/notes.txt",
+      "old_path": "/drafts/notes.txt",
+      "commit_id": "…",
+      "name": "notes.txt",
+      "old_name": "notes-old.txt",
+      "author_email": "user@example.com",
+      "author_name": "User",
+      "author_contact_email": "user@example.com",
+      "login_id": "",
+      "avatar_url": "https://files.example.com/avatar/render_primary/user@example.com/256/",
+      "user_name": "User",
+      "user_email": "user@example.com",
+      "details": [{ "repo_name": "Docs" }],
+      "count": 1,
+      "old_repo_name": "Docs",
+      "time": "2026-10-24T09:30:00+00:00"
     }
   ],
-  "total_count": 1
+  "total_count": 2
 }
 ```
 
@@ -563,6 +596,8 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 }
 ```
 
+**请求体**（JSON）—— `{"share_type": "user", "username": "reader@example.com", "permission": "rw"}`。
+
 公开库不能再列用户（`400`），需先取消公开；加密库、所有者自己、未知/停用用户、非 `/` 的 `p` 都会被拒。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。
 
 响应把新增的共享项放进信封，失败列表为空。
@@ -597,19 +632,27 @@ v2.1 收藏列表，按资料库、目录、文件分组。
 
 **请求体**（JSON）—— `{"permission": "rw"}`。
 
-用户必须已在共享列表中，否则 `404`。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。**响应 `200`** —— `{"success": true}`。
+**请求体**（表单）—— `{"permission": "rw"}`。
+
+用户必须已在共享列表中，否则 `404`。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。
+
+**响应 `200`** —— `{"success": true}`。
 
 ### 移除用户共享 {#delete-api2-repos-repo-id-dir-shared-items}
 
 `DELETE /api2/repos/{repo_id}/dir/shared_items/?p=/&share_type=user&username=<email>`
 
-删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。**响应 `200`** —— `{"success": true}`。
+删除授权；删掉 `shared` 库的最后一个成员后它会回到 `private`。幂等。需要 `library.update`，且调用者必须既是管理员又是资料库所有者。
+
+**响应 `200`** —— `{"success": true}`。
 
 ### 退出共享 {#delete-api2-beshared-repos-repo-id}
 
 `DELETE /api2/beshared-repos/{repo_id}/?share_type=personal`
 
-被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。所有者不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。**响应 `200`** —— `{"success": true}`。
+被共享者移除自己的授权；桌面客户端的 **Leave share** 会调用它。接受并忽略 `from=<owner>`。所有者不能退出自己的库（`400`）；非成员调用返回 `200` 且不做任何改动。需要 `library.update`。
+
+**响应 `200`** —— `{"success": true}`。
 
 ### 搜索用户 {#get-api2-search-user}
 

@@ -23,6 +23,14 @@ validator answers `304` before `Range` is considered. Because the URL is stable,
 the response is `Cache-Control: private, no-cache`: an edit is revalidated, never
 served from a week-old cache. Requires `file.read`.
 
+**Headers**
+
+| Header | Meaning |
+| --- | --- |
+| `Content-Disposition` | `attachment` for `op=download` or `dl=1`; absent for an inline view. |
+| `ETag` | Strong validator derived from the file's block list. |
+| `Cache-Control` | `private, no-cache`. |
+
 ## Uploaded bytes {#get-api-v2-1-repos-repo-id-file-uploaded-bytes}
 
 `GET /api/v2.1/repos/{repo_id}/file-uploaded-bytes/?file_name=<name>&parent_dir=<dir>&blockids=<block_id>,<block_id>`
@@ -50,8 +58,11 @@ Requires `file.write`.
 
 Creates a token for a zip archive of selected entries.
 
-**Body** — JSON `{"parent_dir": "/", "dirents": ["a", "b"]}`, or
-`multipart/form-data` with a `parent_dir` field and repeated `dirents` fields
+**Body** (JSON) — `{"parent_dir": "/", "dirents": ["a", "b"]}`.
+
+**Body** (multipart/form-data) — `{"parent_dir": "/", "dirents": ["a", "b"]}`.
+
+The multipart body uses a `parent_dir` field and repeated `dirents` fields
 (what the web interface posts).
 
 **Response `200`** — `{"zip_token": "…"}`. The archive is fetched from

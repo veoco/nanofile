@@ -13,7 +13,13 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export function readSiteBase() {
   const config = readFileSync(join(repoRoot, 'docs', '.vitepress', 'config.mts'), 'utf8')
   const match = /^\s*base:\s*'([^']+)'/m.exec(config)
-  return match ? match[1].replace(/\/?$/, '/') : '/'
+  if (match) return match[1].replace(/\/?$/, '/')
+  // A base written in another quoting style would silently generate root-based
+  // links; fail instead of guessing.
+  if (/^\s*base\s*:/m.test(config)) {
+    throw new Error("openapi: docs/.vitepress/config.mts must spell base as base: '/path/'")
+  }
+  return '/'
 }
 
 // The namespaces the interactive reference covers. Everything else the server
@@ -296,7 +302,9 @@ export const SERVERS = {
   ],
 }
 
-// Strings the generated responses reuse.
+// Strings the generated responses reuse. `statuses` names the status codes the
+// prose documents explicitly; a code outside the table falls back to the
+// success/error wording by class.
 export const L10N = {
   en: {
     success: 'Successful response.',
@@ -305,10 +313,34 @@ export const L10N = {
     permissionDenied: 'The credential lacks the capability or library permission this call needs.',
     badRequest: 'The request is malformed or names a value the server rejects.',
     notFound: 'The library, file or entry does not exist.',
+    errorResponse: 'Error response.',
+    responseHeader: 'Response header.',
     pathParameter: 'Path parameter.',
     queryParameter: 'Query parameter.',
     oneOf: (values) => `One of: ${values.map((value) => `\`${value}\``).join(', ')}.`,
     requestBody: 'The request body; its fields are described above.',
+    statuses: {
+      304: 'Not modified; the request validator still matches.',
+      400: 'The request is malformed or names a value the server rejects.',
+      401: 'Missing or invalid credentials.',
+      403: 'The credential lacks the capability or library permission this call needs.',
+      404: 'The library, file or entry does not exist.',
+      409: 'Conflict with the current state of the library or entry.',
+      413: 'The request body exceeds the configured limit.',
+      416: 'The requested range cannot be satisfied.',
+      423: 'The file is locked by another account.',
+      429: 'Rate limited; retry later.',
+      440: "Seafile: the library's password is required.",
+      441: "Seafile: the library's password hash (`magic`) is required.",
+      442: 'Seafile: the uploaded entry exceeds the size limit.',
+      443: 'Seafile: the storage quota is exceeded.',
+      444: 'Seafile: the library was deleted.',
+      445: 'Seafile: the library is corrupted.',
+      446: 'Seafile: blocks are missing for an uploaded file.',
+      500: 'Internal error.',
+      503: 'Temporarily unavailable: the notification connection limit is reached.',
+      520: 'Seafile: the operation failed.',
+    },
   },
   zh: {
     success: '成功响应。',
@@ -317,9 +349,33 @@ export const L10N = {
     permissionDenied: '凭据缺少该接口所需的能力或资料库权限。',
     badRequest: '请求格式错误，或引用了服务器不接受的值。',
     notFound: '资料库、文件或条目不存在。',
+    errorResponse: '错误响应。',
+    responseHeader: '响应头。',
     pathParameter: '路径参数。',
     queryParameter: '查询参数。',
     oneOf: (values) => `取值之一：${values.map((value) => `\`${value}\``).join('、')}。`,
     requestBody: '请求体；字段说明见接口描述。',
+    statuses: {
+      304: '未修改，请求的校验值仍然匹配。',
+      400: '请求格式错误，或引用了服务器不接受的值。',
+      401: '缺少凭据或凭据无效。',
+      403: '凭据缺少该接口所需的能力或资料库权限。',
+      404: '资料库、文件或条目不存在。',
+      409: '与资料库或条目的当前状态冲突。',
+      413: '请求体超过配置的上限。',
+      416: '请求的范围无法满足。',
+      423: '文件被其他账号锁定。',
+      429: '被限流，请稍后重试。',
+      440: 'Seafile：需要资料库密码。',
+      441: 'Seafile：需要资料库密码哈希（`magic`）。',
+      442: 'Seafile：上传的条目超过大小限制。',
+      443: 'Seafile：超过存储配额。',
+      444: 'Seafile：资料库已删除。',
+      445: 'Seafile：资料库已损坏。',
+      446: 'Seafile：上传的文件缺少块。',
+      500: '内部错误。',
+      503: '暂时不可用：通知连接数达到上限。',
+      520: 'Seafile：操作失败。',
+    },
   },
 }

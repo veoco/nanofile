@@ -3,10 +3,18 @@
 // `docs/openapi/<locale>/*.md` is the source of truth for endpoint prose: one
 // section per operation, with the marker, its prose, its examples and its
 // Seafile note. This module turns those sections into operations.
-// A request or response body is described by its JSON example:
-// `schemaFromExample` derives the schema the interactive page renders from it,
-// because the server's Seafile-compatible payloads are built from `serde_json`
-// values and carry no type metadata to generate from.
+//
+// Operations describe their wire shape with JSON examples: a request body is
+// introduced by `**Body** (media type)` and a response by
+// `**Response \`NNN\`**`; the example may be inline in the label line or in the
+// fenced JSON block below it, and repeating a label adds another example (or
+// another body media type). Schemas are derived from those examples — the
+// server builds Seafile's dynamic JSON from `serde_json` values, so there is no
+// type metadata to generate from. A field table (`| Field | Required | ... |`)
+// supplies the required set and field descriptions; a `**Headers**` table
+// declares response headers. Backticked status codes anywhere in an operation's
+// prose become response entries.
+//
 // `generate.mjs` writes the result, `check.mjs` re-runs it in memory and
 // compares against the committed files, and `server/tests/openapi_spec_test.rs`
 // pins the operation set to `capability::route_inventory()`.
@@ -45,37 +53,42 @@ const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^(#{2,3})\s+(.*)$/;
 const MARKER = /^`(GET|POST|PUT|DELETE|PATCH) (\/[^`]*)`$/;
 const GENERIC_MARKER = /^`(GET|POST|PUT|DELETE|PATCH) \//;
-// A structural label at the start of a line. Both locales use one:
-// `**Response \`200\`**` / `**响应 \`200\`**`, `**Body** (JSON)` /
-// `**请求体**（JSON）`, `**Seafile** — same route.` A bare label followed by a
-// JSON block introduces the example the responses or request-body section
-// renders, so the prose drops it; a labelled sentence stays prose.
-const LABEL =
-  /^\*\*(Response|响应头|响应|Headers?|Body|请求体|Errors?|错误|Seafile|Nanofile)(?:\s*`[^`]*`)?\*\*/;
-const LABEL_ANYWHERE =
-  /\*\*(Response|响应头|响应|Headers?|Body|请求体|Errors?|错误|Seafile|Nanofile)(?:\s*`[^`]*`)?\*\*/;
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+// Structural labels that start a line. Response/Body/Errors labels introduce
+// examples; the generator removes them (and the examples) from the operation
+// description, because the operation page renders those sections itself.
+// Seafile/Nanofile notes stay in the description: the page has no separate
+// section for them.
+const RESPONSE_LABEL = /^\*\*(?:Response|响应)\s*`(\d{3})`\*\*/;
+const BODY_LABEL = /^\*\*(?:Body|请求体)\*\*/;
+const HEADERS_LABEL = /^\*\*(?:Headers|Response headers|响应头)\*\*/;
+const ERRORS_LABEL = /^\*\*(?:Errors?|错误)\*\*/;
+const ANY_LABEL = new RegExp(
+  `${RESPONSE_LABEL.source}|${BODY_LABEL.source}|${ERRORS_LABEL.source}`,
+);
+// A structural label that is not at the start of a line would lose its prose
+// from the description and its example would be parsed from the wrong place;
+// `readOperations` rejects the source instead of guessing.
+const MIDLINE_LABEL = /\*\*(?:Response|响应)\s*`\d{3}`\*\*|\*\*(?:Body|请求体)\*\*/;
+// Seafile and Nanofile notes are prose, not structural labels.
+const NOTE_LABEL = /^\*\*(?:Seafile|Nanofile)\*\*/;
 
-function kindOf(word) {
-  if (word === 'Response' || word === '响应') return 'response';
-  if (word === 'Body' || word === '请求体') return 'body';
-  return 'other';
-}
+const BODY_MENTIONS = [
+  { type: 'multipart/form-data', pattern: /multipart\/form-data|multipart body/i },
+  {
+    type: 'application/x-www-form-urlencoded',
+    pattern:
+      /URL[- ]?encoded|urlencoded|x-www-form-urlencoded|form body|form-encoded|\bform\b(?![-/])|URL ?编码|表单/i,
+  },
+  { type: 'application/json', pattern: /\bJSON\b|\bjson\b/i },
+];
+// Statuses whose response body is defined to be empty.
+const NO_CONTENT_STATUS = (code) =>
+  /^1\d\d$/.test(code) || code === '204' || code === '304' || code === '416';
+const FILE_FIELD = /^(?:file|files|avatar)$/i;
 
-/** The kind of a label at the start of a line (`response`, `body` or `other`). */
-function labelKind(line) {
-  const match = LABEL.exec(line.trim());
-  return match ? kindOf(match[1]) : null;
-}
-
-/**
- * The kind of the first structural label anywhere in the line. Chinese prose
- * often embeds the label in a sentence (`立即吊销。**响应 \`200\`** —— ...`), so
- * example scanning cannot require the label to start the line.
- */
-function labelKindAnywhere(line) {
-  const match = LABEL_ANYWHERE.exec(line);
-  return match ? kindOf(match[1]) : null;
+function isStatus(value) {
+  const code = Number(value);
+  return Number.isInteger(code) && code >= 100 && code <= 599;
 }
 
 /** The fence's language tag, lowercased (`json`, `yaml`, ... or `''`). */
@@ -167,59 +180,225 @@ function cleanInline(text) {
     .trim();
 }
 
+/** A code span whose content is valid JSON. */
+function isJsonSpan(raw) {
+  const text = raw.trim();
+  const shaped =
+    /^[[{]/.test(text) || /^".*"$/.test(text) || ['true', 'false', 'null'].includes(text);
+  if (!shaped) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The JSON values a line spells in code spans, status codes and placeholders excluded. */
+function inlineJsonValues(line) {
+  const values = [];
+  for (const match of line.matchAll(/`([^`\n]+)`/g)) {
+    if (!isJsonSpan(match[1])) continue;
+    values.push(JSON.parse(match[1].trim()));
+  }
+  return values;
+}
+
 /**
- * The prose of one source section, with the endpoint marker, the structural
+ * The examples that belong to one label: consecutive fenced JSON blocks (or a
+ * standalone JSON code span) directly after the label, skipping blank lines.
+ * `consumed` holds the line indices the description must drop.
+ */
+function collectExamples(lines, start, end) {
+  const values = [];
+  const consumed = new Set();
+  let index = start;
+  while (true) {
+    while (index < end && lines[index].trim() === '') index += 1;
+    if (index >= end) break;
+    if (FENCE.test(lines[index])) {
+      const language = fenceLanguage(lines[index]);
+      if (!['', 'json'].includes(language)) break;
+      const body = [];
+      let close = -1;
+      for (let inner = index + 1; inner < end; inner += 1) {
+        if (FENCE.test(lines[inner])) {
+          close = inner;
+          break;
+        }
+        body.push(lines[inner]);
+      }
+      if (close === -1) break;
+      let value;
+      try {
+        value = JSON.parse(body.join('\n'));
+      } catch {
+        break;
+      }
+      values.push(value);
+      for (let line = index; line <= close; line += 1) consumed.add(line);
+      index = close + 1;
+      continue;
+    }
+    const trimmed = lines[index].trim();
+    const span = /^`([^`]*)`/.exec(trimmed);
+    if (!span || !isJsonSpan(span[1])) break;
+    // A span with prose after it is a sentence that quotes an example, not a
+    // second example of this label; stop instead of stealing it.
+    if (!/^[。.．,，、;；:：\s—–-]*$/.test(trimmed.slice(span[0].length))) break;
+    values.push(JSON.parse(span[1].trim()));
+    consumed.add(index);
+    index += 1;
+  }
+  return { values, consumed, next: index };
+}
+
+/** Media types mentioned in a line, in the order they appear. */
+function mentionedMediaTypes(line) {
+  const found = [];
+  for (const mention of BODY_MENTIONS) {
+    const match = mention.pattern.exec(line);
+    if (match) found.push({ type: mention.type, index: match.index });
+  }
+  found.sort((left, right) => left.index - right.index);
+  return [...new Set(found.map((entry) => entry.type))];
+}
+
+/**
+ * The request media types a `**Body**` label declares. An explicit mention on
+ * the label line wins (a line that names JSON and form documents both); a label
+ * with no mention falls back to the section's first mention, then to JSON.
+ */
+function bodyTypesForLabel(labelLine, sectionText) {
+  const types = mentionedMediaTypes(labelLine);
+  if (types.length > 0) return types;
+  const section = mentionedMediaTypes(sectionText);
+  return [section[0] ?? 'application/json'];
+}
+
+/** Split a Markdown table row on unescaped pipes. */
+function splitTableRow(line) {
+  const text = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return text.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+}
+
+function isTableSeparator(line) {
+  return /^\|(?:\s*:?-{3,}:?\s*\|)+$/.test(line.trim());
+}
+
+/** A Markdown table starting at `start`, or `null`. */
+function parseTableAt(lines, start, end) {
+  if (start + 1 >= end || !isTableSeparator(lines[start + 1])) return null;
+  const header = splitTableRow(lines[start]);
+  const rows = [];
+  let index = start + 2;
+  for (; index < end; index += 1) {
+    if (!/^\|/.test(lines[index].trim())) break;
+    rows.push(splitTableRow(lines[index]));
+  }
+  return { header, rows, next: index };
+}
+
+function plainCell(cell) {
+  return cell.replace(/`/g, '').replace(/\*/g, '').trim();
+}
+
+/**
+ * Field and query tables in one operation segment. Body tables supply the
+ * request schema's required set and property descriptions; query tables supply
+ * the parameter descriptions. Tables whose first column is neither `Field` nor
+ * `Query` (operation tables, response tables) are ignored.
+ */
+function fieldSpecsFromTables(lines, start, end) {
+  const body = new Map();
+  const query = new Map();
+  let fenced = false;
+  for (let index = start; index < end; index += 1) {
+    if (FENCE.test(lines[index])) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || !/^\|/.test(lines[index].trim()) || index + 1 >= end) continue;
+    if (!isTableSeparator(lines[index + 1])) continue;
+    const table = parseTableAt(lines, index, end);
+    if (!table) continue;
+    const header = table.header.map(plainCell);
+    const first = header[0] ?? '';
+    const kind = /^(?:field|字段)/i.test(first)
+      ? body
+      : /^(?:query|查询)/i.test(first)
+        ? query
+        : null;
+    if (!kind) continue;
+    const requiredColumn = header.findIndex((cell) => /required|必填|是否必填/i.test(cell));
+    const meaningColumn = header.findIndex((cell) => /meaning|含义|说明|描述/i.test(cell));
+    for (const row of table.rows) {
+      const names = [...row[0].matchAll(/`([^`]+)`/g)].map((match) => match[1].trim());
+      if (names.length === 0) continue;
+      const requiredCell = requiredColumn >= 0 ? (row[requiredColumn] ?? '').trim() : '';
+      const required = /^(?:yes|是|必填|required|true|需要)$/i.test(requiredCell);
+      const meaning = meaningColumn >= 0 ? (row[meaningColumn] ?? '').trim() : '';
+      for (const name of names) {
+        const previous = kind.get(name) ?? {};
+        kind.set(name, {
+          required: previous.required === true || required,
+          description: meaning || previous.description,
+        });
+      }
+    }
+    index = table.next - 1;
+  }
+  return { body, query };
+}
+
+/**
+ * The prose left when a structural label is removed from a description. A line
+ * that was only a label and one example disappears; a line that continues with
+ * an explanation keeps the explanation (and the inline example it quotes).
+ */
+function labelProse(line) {
+  const trimmed = line.trim();
+  const match = ANY_LABEL.exec(trimmed);
+  if (!match) return trimmed;
+  let rest = trimmed.slice(match[0].length);
+  // `**Body** (JSON)` names the media type, not prose.
+  rest = rest.replace(/^\s*[（(][^）)]*[）)]/, '');
+  rest = rest.replace(/^\s*[—–-]+/, '').trimStart();
+  if (!rest) return '';
+  const span = /^`([^`]*)`/.exec(rest);
+  if (span && isJsonSpan(span[1])) {
+    const tail = rest
+      .slice(span[0].length)
+      .replace(/^[。.．,，、;；:：\s—–-]+/, '')
+      .trim();
+    if (!tail) return '';
+  }
+  const prose = rest.replace(/\s+/g, ' ').trim();
+  return prose.replace(/^([a-z])/, (letter) => letter.toUpperCase());
+}
+
+/**
+ * The prose of one source section, with the endpoint markers, the structural
  * labels of example blocks and the examples themselves removed. What survives
  * is what a reader needs on the operation page: the explanation, tables of
- * fields and query values, and the Seafile note. Both locales are handled the
- * same way, so the English and Chinese pages show the same material even
- * though only the prose differs.
+ * fields and query values, response headers and the Seafile note.
  */
-function describeSection(body) {
+function describeSection(body, consumed) {
   const out = [];
-  let fence = null;
-  let pending = null;
-  for (const line of body) {
-    if (fence) {
-      if (FENCE.test(line)) {
-        if (!fence.drop) out.push(line);
-        fence = null;
-      } else if (!fence.drop) {
-        out.push(line);
-      }
-      continue;
-    }
-    if (FENCE.test(line)) {
-      // A JSON block right after a bare Response/Body label is the example the
-      // responses or request-body section already renders; any other block is
-      // part of the explanation and stays.
-      const drop = pending !== null && ['', 'json'].includes(fenceLanguage(line));
-      fence = { drop };
-      if (!drop) out.push(line);
-      pending = null;
-      continue;
-    }
+  for (let index = 0; index < body.length; index += 1) {
+    if (consumed.has(index)) continue;
+    const line = body[index];
     const trimmed = line.trim();
-    if (GENERIC_MARKER.test(trimmed)) {
-      pending = null;
+    if (GENERIC_MARKER.test(trimmed)) continue;
+    if (NOTE_LABEL.test(trimmed)) {
+      out.push(line);
       continue;
     }
-    const label = LABEL.exec(trimmed);
-    if (label) {
-      const rest = trimmed
-        .slice(label[0].length)
-        .replace(/^\s*[—–-][—–-]?\s*/, '')
-        .trim();
-      // A label whose only remainder is the media type (`**Body** (JSON)`) is
-      // structural, like a bare label: the request-body section renders it.
-      if (rest && !/^[(（][^)）]*[)）][。.]?$/.test(rest)) out.push(line);
-      // A labelled sentence keeps its prose, but a JSON block right after it is
-      // still the example the responses or request-body section renders.
-      const kind = labelKind(line);
-      pending = kind === 'response' || kind === 'body' ? kind : null;
+    if (ANY_LABEL.test(trimmed)) {
+      const prose = labelProse(line);
+      if (prose) out.push(prose);
       continue;
     }
-    if (trimmed) pending = null;
     out.push(line);
   }
   return out
@@ -234,136 +413,213 @@ function querySchema(values) {
   return values.length > 1 ? { type: 'string', enum: values } : { type: 'string' };
 }
 
-/** The JSON values a line spells in code spans, status codes and placeholders excluded. */
-function inlineJsonValues(line) {
-  const values = [];
-  for (const match of line.matchAll(/`([^`\n]+)`/g)) {
-    const raw = match[1].trim();
-    const shaped =
-      /^[[{]/.test(raw) || /^".*"$/.test(raw) || ['true', 'false', 'null'].includes(raw);
-    if (!shaped) continue;
-    try {
-      values.push(JSON.parse(raw));
-    } catch {
-      // A placeholder such as `{"tags": [<tag>]}` is not JSON; skip it.
-    }
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function scalarSchema(value) {
+  if (typeof value === 'number') {
+    return { type: Number.isInteger(value) ? 'integer' : 'number', example: value };
   }
-  return values;
+  if (typeof value === 'boolean') return { type: 'boolean', example: value };
+  return { type: 'string', example: value };
 }
 
 /**
- * The JSON example for one operation: the first JSON value under a structural
- * label of `kind` (`response` or `body`) in `body[start..end)`. The value may be
- * inline on the label line, or in the fenced JSON block after it; a line that
- * starts with a JSON code span also counts. Scanning never steals a value from
- * ordinary prose or a table row (a cell such as `Default \`false\`` is not an
- * example), and stops at the next structural label.
+ * A JSON schema that describes one captured example. The examples are the only
+ * typed shape the source prose carries, so the schema is derived from them:
+ * object and array structure, scalar types, and the example itself on every
+ * node. The viewer renders this as the operation's Schema tab and regenerates
+ * the JSON sample from it.
  */
-function labeledExample(body, start, end, kind) {
+function schemaFromExample(value) {
+  if (value === null) return { type: 'null' };
+  if (Array.isArray(value)) {
+    return { type: 'array', items: mergedSchemaFromExamples(value), example: value };
+  }
+  if (isPlainObject(value)) {
+    const properties = {};
+    for (const [key, item] of Object.entries(value)) properties[key] = schemaFromExample(item);
+    return { type: 'object', properties, example: value };
+  }
+  return scalarSchema(value);
+}
+
+/**
+ * Merge two schemas derived from different examples: objects union their
+ * properties, arrays merge their items, and conflicting types become `anyOf`.
+ * A `null` next to a typed schema becomes `anyOf: [type, null]`, which is how
+ * an optional field is expressed.
+ */
+function mergeSchemas(left, right) {
+  if (JSON.stringify(left) === JSON.stringify(right)) return left;
+  if (left.type === 'null') return { anyOf: [right, { type: 'null' }] };
+  if (right.type === 'null') return { anyOf: [left, { type: 'null' }] };
+  if (left.type === 'object' && right.type === 'object') {
+    const properties = { ...left.properties };
+    for (const [key, schema] of Object.entries(right.properties)) {
+      properties[key] = key in properties ? mergeSchemas(properties[key], schema) : schema;
+    }
+    const merged = { type: 'object', properties };
+    if (left.example !== undefined) merged.example = left.example;
+    return merged;
+  }
+  if (left.type === 'array' && right.type === 'array') {
+    const merged = { type: 'array', items: mergeSchemas(left.items, right.items) };
+    if (left.example !== undefined) merged.example = left.example;
+    return merged;
+  }
+  return { anyOf: [left, right] };
+}
+
+/** The item schema shared by every element of one array example. */
+function mergedSchemaFromExamples(values) {
+  if (values.length === 0) return {};
+  return values.map(schemaFromExample).reduce((left, right) => mergeSchemas(left, right));
+}
+
+/** The schema for one or more examples; multiple examples are merged. */
+function schemaFromExamples(values) {
+  if (values.length === 0) return undefined;
+  return mergedSchemaFromExamples(values);
+}
+
+/** Attach the request body's required set and field descriptions from its table. */
+function enrichSchema(schema, specs) {
+  if (!schema || schema.type !== 'object' || !schema.properties || specs.size === 0) return schema;
+  const required = [];
+  for (const [name, property] of Object.entries(schema.properties)) {
+    const spec = specs.get(name);
+    if (!spec) continue;
+    if (spec.description && !property.description) property.description = spec.description;
+    if (spec.required) required.push(name);
+  }
+  if (required.length > 0) schema.required = [...new Set(required)];
+  return schema;
+}
+
+/** The request body schema for `multipart/form-data`: file fields are binary. */
+function multipartSchema(example) {
+  if (example === undefined) {
+    return { type: 'object', properties: { file: { type: 'string', format: 'binary' } } };
+  }
+  const schema = schemaFromExample(example);
+  delete schema.example;
+  if (schema.type === 'object') {
+    for (const [name, property] of Object.entries(schema.properties)) {
+      if (FILE_FIELD.test(name)) {
+        schema.properties[name] = { type: 'string', format: 'binary' };
+      } else {
+        delete property.example;
+      }
+    }
+  }
+  return schema;
+}
+
+/**
+ * Split one operation's source segment into its request bodies, responses,
+ * response headers, error example, the status codes its prose mentions, and the
+ * line indices the description must drop.
+ */
+function parseSegment(lines, start, end, sectionText) {
+  const bodies = new Map();
+  const responses = new Map();
+  const headers = [];
+  const errors = [];
+  const codes = new Set();
+  const consumed = new Set();
+  let lastStatus = null;
+
   for (let index = start; index < end; index += 1) {
-    const line = body[index];
-    if (labelKindAnywhere(line) !== kind) continue;
-    const inline = inlineJsonValues(line);
-    if (inline.length > 0) return inline[0];
-    let next = index + 1;
-    while (next < end && body[next].trim() === '') next += 1;
-    if (next >= end) return undefined;
-    const candidate = body[next];
-    if (labelKindAnywhere(candidate) !== null) return undefined;
-    if (!FENCE.test(candidate)) {
-      // A standalone JSON value on its own line, e.g. `` `{"success": true}` ``.
-      if (!/^`[[{"]/.test(candidate.trim()) && !/^`(?:true|false|null)`/.test(candidate.trim())) {
-        return undefined;
-      }
-      const values = inlineJsonValues(candidate);
-      return values.length > 0 ? values[0] : undefined;
+    const line = lines[index];
+    if (FENCE.test(line)) continue;
+    const trimmed = line.trim();
+    for (const match of trimmed.matchAll(/`(\d{3})`/g)) {
+      if (isStatus(match[1])) codes.add(match[1]);
     }
-    const language = fenceLanguage(candidate);
-    if (!['', 'json'].includes(language)) return undefined;
-    const lines = [];
-    for (let inner = next + 1; inner < end; inner += 1) {
-      if (!FENCE.test(body[inner])) {
-        lines.push(body[inner]);
-        continue;
+    if (GENERIC_MARKER.test(trimmed)) continue;
+
+    const response = RESPONSE_LABEL.exec(trimmed);
+    if (response) {
+      lastStatus = response[1];
+      const inline = inlineJsonValues(trimmed);
+      const collected = collectExamples(lines, index + 1, end);
+      for (const lineIndex of collected.consumed) consumed.add(lineIndex);
+      let entry = responses.get(response[1]);
+      if (!entry) {
+        entry = { status: response[1], examples: [] };
+        responses.set(response[1], entry);
       }
-      try {
-        return JSON.parse(lines.join('\n'));
-      } catch {
-        return undefined;
+      if (inline.length > 0) entry.examples.push(inline[0]);
+      entry.examples.push(...collected.values);
+      index = collected.next - 1;
+      continue;
+    }
+
+    if (BODY_LABEL.test(trimmed)) {
+      const types = bodyTypesForLabel(trimmed, sectionText);
+      const inline = inlineJsonValues(trimmed);
+      const collected = collectExamples(lines, index + 1, end);
+      for (const lineIndex of collected.consumed) consumed.add(lineIndex);
+      for (const type of types) {
+        let entry = bodies.get(type);
+        if (!entry) {
+          entry = { type, examples: [] };
+          bodies.set(type, entry);
+        }
+        if (inline.length > 0) entry.examples.push(inline[0]);
+        entry.examples.push(...collected.values);
       }
+      index = collected.next - 1;
+      continue;
     }
-    return undefined;
-  }
-  return undefined;
-}
 
-/** The first `**Response \`NNN\`**` / `**响应 \`NNN\`**` line after the marker. */
-function successStatus(body, markerIndex) {
-  for (let index = markerIndex + 1; index < body.length; index += 1) {
-    const line = body[index];
-    if (GENERIC_MARKER.test(line.trim())) break;
-    const match = /\*\*(?:Response|响应)\s*`(\d{3})`\*\*/.exec(line);
-    if (match) return match[1];
-  }
-  return '200';
-}
-
-const BODY_MENTIONS = [
-  { type: 'multipart/form-data', pattern: /multipart\/form-data|multipart body/i },
-  {
-    type: 'application/x-www-form-urlencoded',
-    pattern:
-      /URL[- ]?encoded|urlencoded|x-www-form-urlencoded|form body|form-encoded|\bform\b|URL ?编码|表单/i,
-  },
-  { type: 'application/json', pattern: /\bJSON\b|\bjson\b/i },
-];
-
-/**
- * The media type a `**Body** (JSON)` / `**请求体**（JSON）` label names, or
- * `null` when the label does not name one. The first mention on the label line
- * wins, matching the prose convention: "default URL-encoded form; JSON and
- * multipart are also accepted" is a form body. An explicit label wins over the
- * section-wide heuristic.
- */
-function labeledContentType(body, start, end) {
-  for (let index = start; index < end; index += 1) {
-    const line = body[index];
-    if (labelKindAnywhere(line) !== 'body') continue;
-    let best = null;
-    for (const mention of BODY_MENTIONS) {
-      const match = mention.pattern.exec(line);
-      if (!match) continue;
-      if (best === null || match.index < best.index) best = { type: mention.type, index: match.index };
+    if (HEADERS_LABEL.test(trimmed)) {
+      let tableAt = index + 1;
+      while (tableAt < end && lines[tableAt].trim() === '') tableAt += 1;
+      const table = tableAt < end ? parseTableAt(lines, tableAt, end) : null;
+      if (table) {
+        for (const row of table.rows) {
+          const names = [...row[0].matchAll(/`([^`]+)`/g)].map((match) => match[1].trim());
+          if (names.length === 0) continue;
+          const description = row.slice(1).join(' ').trim();
+          for (const name of names) headers.push({ status: lastStatus, name, description });
+        }
+        index = table.next - 1;
+      }
+      continue;
     }
-    return best ? best.type : null;
-  }
-  return null;
-}
 
-
-/**
- * The body's primary content type, decided by the earliest mention in the
- * section: a section that says "JSON, URL-encoded forms or multipart, chosen by
- * Content-Type" is JSON-first, while one that opens with "multipart/form-data
- * with a file field" is a multipart upload. The playground sends the primary
- * type; the prose lists the alternatives.
- */
-function requestContentTypes(method, sectionText, body, start, end) {
-  if (!BODY_METHODS.has(method)) return [];
-  const labeled = labeledContentType(body, start, end);
-  if (labeled) return [labeled];
-  let best = null;
-  for (const mention of BODY_MENTIONS) {
-    const match = mention.pattern.exec(sectionText);
-    if (!match) continue;
-    if (best === null || match.index < best.index) best = { type: mention.type, index: match.index };
+    const errorsLabel = ERRORS_LABEL.exec(trimmed);
+    if (errorsLabel) {
+      const errorCodes = [...trimmed.matchAll(/`(\d{3})`/g)]
+        .map((match) => match[1])
+        .filter(isStatus);
+      const collected = collectExamples(lines, index + 1, end);
+      if (collected.values.length > 0) {
+        errors.push({ codes: errorCodes, examples: collected.values });
+      }
+      for (const lineIndex of collected.consumed) consumed.add(lineIndex);
+      index = collected.next - 1;
+      continue;
+    }
   }
-  return [best ? best.type : 'application/json'];
+
+  return {
+    bodies: [...bodies.values()],
+    responses: [...responses.values()],
+    headers,
+    errors,
+    codes,
+    consumed,
+    specs: fieldSpecsFromTables(lines, start, end),
+  };
 }
 
 function sectionsOf(text) {
   const sections = [];
-  let current = { title: '', anchor: '', body: [] };
+  let current = { title: '', anchor: '', level: 0, body: [] };
   let fenced = false;
   for (const line of text.split(/\r?\n/)) {
     if (FENCE.test(line)) {
@@ -380,6 +636,7 @@ function sectionsOf(text) {
         current = {
           title: (anchor ? rawTitle.slice(0, anchor.index) : rawTitle).trim(),
           anchor: anchor ? anchor[1] : '',
+          level: heading[1].length,
           body: [],
         };
         continue;
@@ -391,9 +648,34 @@ function sectionsOf(text) {
   return sections;
 }
 
-function operationsInPage(text, pageKey) {
+/** Reject label spellings the parser cannot attribute to one operation. */
+function assertLabelsAtLineStart(lines, file) {
+  let fenced = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (FENCE.test(lines[index])) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const trimmed = lines[index].trim();
+    if (MIDLINE_LABEL.test(trimmed) && !ANY_LABEL.test(trimmed)) {
+      throw new Error(
+        `openapi: ${file}:${index + 1}: a Response/Body label must start a line ` +
+          '(move the prose before it to its own line)',
+      );
+    }
+  }
+}
+
+function successStatusOf(segment) {
+  return segment.responses.find((entry) => /^[23]\d\d$/.test(entry.status))?.status ?? '200';
+}
+
+function operationsInPage(text, pageKey, file) {
   const operations = [];
-  for (const section of sectionsOf(text)) {
+  const sections = sectionsOf(text);
+  assertLabelsAtLineStart(text.split(/\r?\n/), file);
+  for (const section of sections) {
     if (!section.title) continue;
     const markers = [];
     let fenced = false;
@@ -406,16 +688,30 @@ function operationsInPage(text, pageKey) {
       const marker = parseMarker(section.body[index]);
       if (marker) markers.push({ ...marker, index });
     }
-    if (markers.length === 0) continue;
+    if (markers.length === 0) {
+      if (section.level === 3 && section.body.some((line) => line.trim() !== '')) {
+        throw new Error(
+          `openapi: ${file}: a level-3 heading with content but no operation marker ` +
+            `("${section.title}") would be dropped; keep one marker per heading or use bold labels`,
+        );
+      }
+      continue;
+    }
 
     const title = cleanInline(section.title);
     const sectionText = section.body.join('\n');
-    const description = describeSection(section.body);
+    const parsed = markers.map((marker, position) => {
+      const end = position + 1 < markers.length ? markers[position + 1].index : section.body.length;
+      return parseSegment(section.body, marker.index + 1, end, sectionText);
+    });
+    const consumed = new Set();
+    for (const segment of parsed) {
+      for (const lineIndex of segment.consumed) consumed.add(lineIndex);
+    }
+    const description = describeSection(section.body, consumed);
     for (let position = 0; position < markers.length; position += 1) {
       const marker = markers[position];
-      const end = position + 1 < markers.length ? markers[position + 1].index : section.body.length;
-      const example = labeledExample(section.body, marker.index + 1, end, 'response');
-      const requestExample = labeledExample(section.body, marker.index + 1, end, 'body');
+      const segment = parsed[position];
       operations.push({
         method: marker.method,
         path: marker.path,
@@ -423,12 +719,13 @@ function operationsInPage(text, pageKey) {
         title,
         anchor: section.anchor,
         description,
-        contentTypes: requestContentTypes(marker.method, sectionText, section.body, marker.index, end),
-        successStatus: successStatus(section.body, marker.index),
-        example,
-        requestExample,
-        has400: /`400`/.test(sectionText),
-        has404: /`404`/.test(sectionText),
+        bodies: segment.bodies,
+        responses: segment.responses,
+        headers: segment.headers,
+        errors: segment.errors,
+        codes: segment.codes,
+        specs: segment.specs,
+        successStatus: successStatusOf(segment),
       });
     }
   }
@@ -437,8 +734,8 @@ function operationsInPage(text, pageKey) {
 
 /**
  * Parse every source page under `pagesDir` into operations, one per
- * `(method, normalized path)` pair. Duplicate spellings (the trailing-slash
- * variants of `/api/v2.1/search-file/`) keep the first occurrence.
+ * `(method, normalized path)` pair. A duplicate spelling is a source error:
+ * keeping one silently would hide an operation and its examples.
  */
 export function readOperations(pagesDir) {
   const operations = new Map();
@@ -447,9 +744,15 @@ export function readOperations(pagesDir) {
     const pageKey = file.slice(0, -3);
     if (!TAGS[pageKey]) continue;
     const text = readFileSync(join(pagesDir, file), 'utf8');
-    for (const operation of operationsInPage(text, pageKey)) {
+    for (const operation of operationsInPage(text, pageKey, file)) {
       const key = shapeKey(operation.method, operation.path);
-      if (operations.has(key)) continue;
+      if (operations.has(key)) {
+        const previous = operations.get(key);
+        throw new Error(
+          `openapi: ${file}: ${operation.method} ${operation.path} duplicates the section ` +
+            `already parsed from ${previous.pageKey}.md`,
+        );
+      }
       operations.set(key, { ...operation, pageKey });
     }
   }
@@ -495,65 +798,31 @@ function pathParameters(path, labels) {
   }));
 }
 
-function queryParameters(query, labels) {
-  return query.map((param) => ({
-    name: param.name,
-    in: 'query',
-    required: false,
-    description: param.values.length > 1 ? labels.oneOf(param.values) : labels.queryParameter,
-    schema: querySchema(param.values),
-  }));
+function queryParameters(query, labels, specs) {
+  return query.map((param) => {
+    const spec = specs.get(param.name);
+    return {
+      name: param.name,
+      in: 'query',
+      required: spec?.required === true,
+      description:
+        spec?.description ??
+        (param.values.length > 1 ? labels.oneOf(param.values) : labels.queryParameter),
+      schema: querySchema(param.values),
+    };
+  });
 }
 
-/**
- * A JSON schema that describes one captured request or response example. The
- * examples are the only typed shape the source prose carries, so the schema is
- * derived from them: object and array structure, scalar types, and the example
- * itself on every node. The viewer renders this as the operation's Schema tab
- * and regenerates the JSON sample from it, which replaces the "any object"
- * schema and the fake `additionalProperties` row it used to render.
- */
-function schemaFromExample(value) {
-  if (value === null) return { type: 'null' };
-  if (Array.isArray(value)) {
-    return { type: 'array', items: mergeItemSchemas(value.map(schemaFromExample)), example: value };
-  }
-  if (typeof value === 'object') {
-    const properties = {};
-    for (const [key, item] of Object.entries(value)) properties[key] = schemaFromExample(item);
-    return { type: 'object', properties, example: value };
-  }
-  if (typeof value === 'number') {
-    return { type: Number.isInteger(value) ? 'integer' : 'number', example: value };
-  }
-  if (typeof value === 'boolean') return { type: 'boolean', example: value };
-  return { type: 'string', example: value };
-}
-
-/**
- * The item schema shared by every element of one array example. Objects merge
- * their keys (first occurrence wins), scalars keep the first element, and a
- * heterogeneous array falls back to `anyOf`.
- */
-function mergeItemSchemas(schemas) {
-  if (schemas.length === 0) return {};
-  const types = new Set(schemas.map((schema) => schema.type));
-  if (types.size > 1) return { anyOf: schemas };
-  const [first] = schemas;
-  if (first.type !== 'object') return first;
-  const properties = {};
-  for (const schema of schemas) {
-    for (const [key, property] of Object.entries(schema.properties)) {
-      if (!(key in properties)) properties[key] = property;
-    }
-  }
-  return { type: 'object', properties };
+function statusDescription(code, labels) {
+  if (labels.statuses[code]) return labels.statuses[code];
+  if (/^[23]\d\d$/.test(code)) return labels.success;
+  return labels.errorResponse;
 }
 
 function errorResponse(description) {
   // The error bodies are Seafile's, and their keys differ per failure; the
-  // description says what the codes mean, so the document claims only that the
-  // body is JSON.
+  // description says what the code means, so the document claims only that the
+  // body is JSON unless an example was captured.
   return {
     description,
     content: { 'application/json': {} },
@@ -561,49 +830,94 @@ function errorResponse(description) {
 }
 
 function buildRequestBody(operation, labels) {
-  if (operation.contentTypes.length === 0) return undefined;
+  if (operation.bodyless) return undefined;
   const content = {};
-  for (const type of operation.contentTypes) {
-    if (operation.requestExample !== undefined) {
-      content[type] = {
-        schema: schemaFromExample(operation.requestExample),
-        example: operation.requestExample,
+  const entries = operation.bodies;
+  for (const entry of entries) {
+    if (entry.type === 'multipart/form-data') {
+      content[entry.type] = {
+        schema: enrichSchema(
+          multipartSchema(entry.examples[0]),
+          operation.specs.body,
+        ),
       };
-    } else if (type === 'multipart/form-data') {
-      content[type] = {
-        schema: {
-          type: 'object',
-          properties: { file: { type: 'string', format: 'binary' } },
-        },
-      };
-    } else {
-      content[type] = { schema: { type: 'object' } };
+      continue;
     }
+    const schema = entry.examples.length > 0
+      ? enrichSchema(schemaFromExamples(entry.examples), operation.specs.body)
+      : { type: 'object' };
+    const media = { schema };
+    if (entry.examples.length > 0) media.example = entry.examples[0];
+    content[entry.type] = media;
   }
-  return { required: false, description: labels.requestBody, content };
+  if (Object.keys(content).length === 0) return undefined;
+  const required = [...operation.specs.body.values()].some((spec) => spec.required === true);
+  return { required, description: labels.requestBody, content };
 }
 
 function buildResponses(operation, labels, binary, emptyResponse) {
+  const responses = {};
   const success = { description: binary ? labels.binary : labels.success };
   if (binary) {
-    // The response is bytes, not JSON: name the content type but claim no
-    // schema, so the page shows the byte-stream description only.
     success.content = { 'application/octet-stream': {} };
   } else if (!emptyResponse) {
+    const entry = operation.responses.find((response) => response.status === operation.successStatus);
     const media = {};
-    if (operation.example !== undefined) {
-      media.schema = schemaFromExample(operation.example);
-      media.example = operation.example;
+    if (entry && entry.examples.length > 0) {
+      media.schema = schemaFromExamples(entry.examples);
+      media.example = entry.examples[0];
     }
     success.content = { 'application/json': media };
   }
-  const responses = { [operation.successStatus]: success };
-  if (operation.access !== 'public') {
+  responses[operation.successStatus] = success;
+
+  const codes = [...new Set([
+    ...operation.responses.map((entry) => entry.status),
+    ...operation.codes,
+  ])]
+    .filter(isStatus)
+    .sort((left, right) => Number(left) - Number(right));
+  for (const code of codes) {
+    if (code === operation.successStatus) continue;
+    const entry = operation.responses.find((response) => response.status === code);
+    const response = { description: statusDescription(code, labels) };
+    if (!NO_CONTENT_STATUS(code)) {
+      const media = {};
+      if (entry && entry.examples.length > 0) {
+        media.schema = schemaFromExamples(entry.examples);
+        media.example = entry.examples[0];
+      }
+      response.content = { 'application/json': media };
+    }
+    responses[code] = response;
+  }
+
+  // Captured `**Errors**` examples fill the matching error response.
+  for (const error of operation.errors) {
+    for (const code of error.codes) {
+      const response = responses[code];
+      if (!response || !response.content?.['application/json']) continue;
+      if (response.content['application/json'].example !== undefined) continue;
+      response.content['application/json'].schema = schemaFromExamples(error.examples);
+      response.content['application/json'].example = error.examples[0];
+    }
+  }
+
+  if (operation.access !== 'public' && !responses['401']) {
     responses['401'] = errorResponse(labels.authRequired);
   }
-  responses['403'] = errorResponse(labels.permissionDenied);
-  if (operation.has400) responses['400'] = errorResponse(labels.badRequest);
-  if (operation.has404) responses['404'] = errorResponse(labels.notFound);
+  if (!responses['403']) responses['403'] = errorResponse(labels.permissionDenied);
+
+  for (const header of operation.headers) {
+    const status = header.status && responses[header.status] ? header.status : operation.successStatus;
+    const response = responses[status];
+    if (!response) continue;
+    response.headers ??= {};
+    response.headers[header.name] = {
+      description: header.description || labels.responseHeader,
+      schema: { type: 'string' },
+    };
+  }
   return responses;
 }
 
@@ -712,8 +1026,10 @@ function buildOperation(operation, locale, rewriteLinks) {
   const binary = isBinary(operation.method, operation.path);
   const bodyless = matchesOneOf(BODYLESS_OPERATIONS, operation.method, operation.path);
   const emptyResponse = matchesOneOf(EMPTY_RESPONSE_OPERATIONS, operation.method, operation.path);
-  const requestBody = bodyless ? undefined : buildRequestBody(operation, labels);
-  const multipart = !bodyless && operation.contentTypes.includes('multipart/form-data');
+  const requestBody = bodyless ? undefined : buildRequestBody({ ...operation, bodyless }, labels);
+  const multipart = !bodyless && operation.bodies.some(
+    (entry) => entry.type === 'multipart/form-data',
+  );
   const result = {
     summary: summaryOf(operation, locale),
     description: rewriteLinks(operation.description, operation.pageKey),
@@ -721,13 +1037,14 @@ function buildOperation(operation, locale, rewriteLinks) {
     tags: [TAGS[operation.pageKey][locale].name],
     parameters: [
       ...pathParameters(operation.path, labels),
-      ...queryParameters(operation.query, labels),
+      ...queryParameters(operation.query, labels, operation.specs.query),
     ],
   };
   if (requestBody) result.requestBody = requestBody;
   result.responses = buildResponses({ ...operation, access }, labels, binary, emptyResponse);
   result.security = securityOf(access);
   result['x-nanofile-access'] = access;
+  result['x-nanofile-success'] = operation.successStatus;
   result['x-nanofile-try-it'] = !(access === 'session-only' || binary || multipart);
   return result;
 }
@@ -761,8 +1078,7 @@ export function buildSpec(operations, locale, version) {
   const paths = {};
   const sorted = [...operations].sort(
     (a, b) =>
-      a.path.localeCompare(b.path) ||
-      METHOD_ORDER.get(a.method) - METHOD_ORDER.get(b.method),
+      a.path < b.path ? -1 : a.path > b.path ? 1 : METHOD_ORDER.get(a.method) - METHOD_ORDER.get(b.method),
   );
   for (const operation of sorted) {
     paths[operation.path] ??= {};
