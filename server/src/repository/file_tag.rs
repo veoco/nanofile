@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, Statement,
+    QuerySelect, Set, Statement, TransactionTrait,
 };
 use std::sync::Arc;
 
@@ -128,17 +128,20 @@ impl FileTagRepository for DbFileTagRepository {
         file_path: &str,
         tag_ids: &[i32],
     ) -> Result<(), AppError> {
-        let db = self.db.as_ref();
+        // One transaction: a replace that deletes the old rows and then fails to
+        // write the new ones must not leave the file untagged.
+        let txn = self.db.begin().await?;
         file_tag::Entity::delete_many()
             .filter(file_tag::Column::RepoId.eq(repo_id))
             .filter(file_tag::Column::FilePath.eq(file_path))
-            .exec(db)
+            .exec(&txn)
             .await?;
 
         // Dedupe ids: duplicates would otherwise create duplicate rows (file_tags has no unique
         // constraint).
         let unique: std::collections::HashSet<i32> = tag_ids.iter().copied().collect();
         if unique.is_empty() {
+            txn.commit().await?;
             return Ok(());
         }
 
@@ -153,7 +156,8 @@ impl FileTagRepository for DbFileTagRepository {
                 created_at: Set(now),
             })
             .collect();
-        file_tag::Entity::insert_many(models).exec(db).await?;
+        file_tag::Entity::insert_many(models).exec(&txn).await?;
+        txn.commit().await?;
         Ok(())
     }
 
@@ -165,7 +169,9 @@ impl FileTagRepository for DbFileTagRepository {
         if entries.is_empty() {
             return Ok(());
         }
-        let db = self.db.as_ref();
+        // One transaction for the whole batch replace: a failure midway must not
+        // leave some paths untagged and others with both old and new rows.
+        let txn = self.db.begin().await?;
 
         // Delete existing rows for all paths in one batched DELETE, chunked under SQLite's
         // variable limit.
@@ -175,7 +181,7 @@ impl FileTagRepository for DbFileTagRepository {
             file_tag::Entity::delete_many()
                 .filter(file_tag::Column::RepoId.eq(repo_id))
                 .filter(file_tag::Column::FilePath.is_in(chunk.to_vec()))
-                .exec(db)
+                .exec(&txn)
                 .await?;
         }
 
@@ -196,8 +202,9 @@ impl FileTagRepository for DbFileTagRepository {
             }
         }
         if !models.is_empty() {
-            file_tag::Entity::insert_many(models).exec(db).await?;
+            file_tag::Entity::insert_many(models).exec(&txn).await?;
         }
+        txn.commit().await?;
         Ok(())
     }
 
