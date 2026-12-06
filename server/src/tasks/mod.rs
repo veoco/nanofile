@@ -99,6 +99,10 @@ struct Inner {
     store: RunStore,
     /// Live runs' cancellation handles, so a caller can stop one.
     cancels: RwLock<HashMap<RunId, CancellationToken>>,
+    /// Abort handles for the detached run bodies. The process-lifetime task system
+    /// outlives a server generation, so a body that ignores its cancellation would
+    /// otherwise keep running beside the next generation's recovery of the same row.
+    aborts: RwLock<HashMap<RunId, tokio::task::AbortHandle>>,
     limits: RwLock<TaskLimits>,
     /// When this process's task system was built, for worker occupancy.
     started_at: std::time::Instant,
@@ -156,6 +160,7 @@ impl TaskSystem {
                 permits: RwLock::new(HashMap::new()),
                 store: RunStore::new(limits.runs),
                 cancels: RwLock::new(HashMap::new()),
+                aborts: RwLock::new(HashMap::new()),
                 limits: RwLock::new(limits),
                 started_at: std::time::Instant::now(),
                 shutdown: RwLock::new(shutdown),
@@ -442,15 +447,29 @@ impl TaskSystem {
 
         let system = self.clone();
         let spawned_id = id.clone();
-        tokio::spawn(async move {
+        let cleanup_id = id.clone();
+        let handle = tokio::spawn(async move {
             system.drive(job, run, params, cancel).await;
+            {
+                let mut cancels = system
+                    .inner
+                    .cancels
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                cancels.remove(&spawned_id);
+            }
             system
                 .inner
-                .cancels
+                .aborts
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(&spawned_id);
+                .remove(&cleanup_id);
         });
+        self.inner
+            .aborts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), handle.abort_handle());
 
         Ok(id)
     }
@@ -530,6 +549,22 @@ impl TaskSystem {
         // A `Notable` run that failed before reporting has no summary of its
         // own; its error is the account, so the column stays empty.
         let recorded_summary = summary.unwrap_or_default().to_string();
+        // The generation boundary may have declared this run interrupted and the
+        // next generation may already be replaying it; a body that finished anyway
+        // must not overwrite that verdict or the journal row the replay owns.
+        if self
+            .inner
+            .store
+            .get(&run.id)
+            .is_some_and(|current| current.state == JobState::Interrupted)
+        {
+            tracing::debug!(
+                run = %run.id,
+                "run finished after the generation boundary interrupted it; leaving it to recovery"
+            );
+            return;
+        }
+
         // A `Memory` job is never recorded, whatever its history policy says.
         let keeps_a_record = job.spec.durability >= Durability::Audit;
         if let Some(journal) = &journal
@@ -696,6 +731,17 @@ impl TaskSystem {
     ) -> bool {
         let mut progressed = false;
         for row in rows {
+            // The journal row can lag the in-memory run: a body this process is
+            // still executing is not abandoned, and replaying it would run the same
+            // job twice.
+            if self
+                .inner
+                .store
+                .get(&crate::tasks::run::RunId::from_client(row.id.clone()))
+                .is_some_and(|run| run.state.is_active())
+            {
+                continue;
+            }
             let Some(key) = JobKey::from_slug(&row.kind) else {
                 let _ = journal
                     .finish(
@@ -1128,6 +1174,30 @@ impl TaskSystem {
             tracing::warn!(
                 interrupted,
                 "recorded runs interrupted by the end of this server generation"
+            );
+        }
+
+        // Those bodies may still be running, ignoring a cancellation they do not
+        // check. Leave the journal row to the next generation's recovery (the
+        // store already says `interrupted`), but stop the detached body here:
+        // otherwise it races that recovery and every side effect happens twice.
+        let aborted = {
+            let mut aborts = self
+                .inner
+                .aborts
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let handles: Vec<tokio::task::AbortHandle> =
+                aborts.drain().map(|(_, handle)| handle).collect();
+            for handle in &handles {
+                handle.abort();
+            }
+            handles.len()
+        };
+        if aborted > 0 {
+            tracing::warn!(
+                aborted,
+                "aborted run bodies that outlived the drain grace period"
             );
         }
     }

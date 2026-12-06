@@ -241,6 +241,11 @@ fn mark_terminal(store: &RunStore, run: &JobRun, state: JobState, outcome: Optio
     let now = chrono::Utc::now().timestamp();
     let id = run.id.clone();
     store.update(&id, |r| {
+        if r.state == JobState::Interrupted {
+            // The generation boundary already recorded the verdict; the detached
+            // body must not flip it back after the fact.
+            return;
+        }
         if let Some(outcome) = &outcome {
             r.progress.message = outcome.message.clone();
             if let Some(processed) = outcome.processed {
