@@ -109,6 +109,9 @@ NUL 终止符是哈希的一部分：每个字符串都按 C 字符串（`strlen
 - **`_Internal` 在所有列表中隐藏**（普通、递归、WebDAV、`reloaddir`）。上游只在打包/索引的递归遍历里跳过它（仅根级，连同 `images`），因为 seahub 用它存 wiki/seadoc 的内部数据；nanofile 没有这棵树。从 seahub 迁移来的资料库会少看到一项。
 - **`/api/v2.1/search-file/` 有上限**（共享的 200 条预算），上游无界遍历整棵树。两个移动客户端拿到的 `data` 会被截断。
 - **`/api2/search/` 忽略 Pro 专属过滤参数**（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`），并且在索引关闭时也可用（只匹配文件名）。
+- **递归目录列表有上限**：`/api2/repos/{repo_id}/dir/?recursive=1` 及其 v2.1 形式最多返回 `server.max_propfind_entries` 项（默认 100,000），超过即返回 `400`，而不是把整棵树放进内存；设为 `0` 表示不限制。Android 客户端的文件夹备份/下载扫描器用这个接口枚举子树，资料库大于该上限时需要调高设置。
+- **批量名称列表有上限并去重**：旧的 `fileops/{delete,copy,move}` 接口每个请求最多接受 1000 个名称（与 batch 接口共用 `MAX_REQUEST_DIRENTS` 预算），重复的名称只执行一次。
+- **超限请求体返回 `413`**：包括 32 MiB 的 `recv-fs` 包、10 MiB 的 `pack-fs`/`check-fs`/`check-blocks` id 列表以及其它受限请求体；上游 fileserver 对其中一些返回 `500` 或 `400`。官方客户端不会发送这种大小的请求体。
 - **覆盖上传的额度按 `new - old` 计**；上游上传路径按整个新 `Content-Length` 计，`update-branch` 处按 0。
   其它逻辑增长——目录复制、回收站/历史恢复、子库创建、去重后的 sync 提交——同样在提交点计费，
   `repo.size` 与 HEAD 在同一条语句里更新。未提交的块写入按上传 id / 块 id 预留，在提交、放弃或 24 小时

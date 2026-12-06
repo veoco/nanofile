@@ -617,9 +617,11 @@ pub struct ServerConfig {
     /// Max resources one WebDAV `PROPFIND` may return (0 = unlimited).
     ///
     /// RFC 4918 makes `Depth: infinity` the default, so one request can ask for an
-    /// entire library and the multistatus document is assembled in memory. Over the
-    /// cap the request is answered `507` rather than truncated, telling the client to
-    /// retry with `Depth: 1`.
+    /// entire library and the multistatus document is assembled in memory; the same
+    /// cap bounds `/api2/repos/{repo_id}/dir/?recursive=1`, which seadroid's folder
+    /// backup scanner calls. Over the cap WebDAV answers `403` with the RFC 4918
+    /// `propfind-finite-depth` precondition (retry with `Depth: 1`) and the
+    /// recursive API answers `400`; neither truncates. `0` disables the cap.
     /// Env: NANOFILE_SERVER_MAX_PROPFIND_ENTRIES
     #[serde(default = "default_max_propfind_entries")]
     pub max_propfind_entries: usize,

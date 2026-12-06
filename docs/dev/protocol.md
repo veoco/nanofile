@@ -167,6 +167,20 @@ These differ from upstream on purpose:
 - **`/api2/search/` ignores the Pro-only filters** (`search_type`, `obj_type`,
   `time_from`, `size_from`, `search_path`, `with_permission`) and is served even
   when the search index is off (filename matches only).
+- **Recursive directory listings are capped.** `/api2/repos/{repo_id}/dir/?recursive=1`
+  and its v2.1 form stop at `server.max_propfind_entries` entries (default
+  100,000) and answer `400` beyond it instead of materialising an unbounded tree;
+  `0` disables the cap. Seadroid's folder backup/download scanner enumerates a
+  subtree with this call, so a library larger than the cap needs the setting
+  raised.
+- **Batch name lists are capped and de-duplicated.** The legacy
+  `fileops/{delete,copy,move}` endpoints accept at most 1000 names per request
+  (the same `MAX_REQUEST_DIRENTS` budget the batch endpoints use), and a repeated
+  name is applied once.
+- **An oversized request body answers `413`.** That covers the 32 MiB `recv-fs`
+  pack, the 10 MiB `pack-fs`/`check-fs`/`check-blocks` id lists and every other
+  capped body; upstream's fileserver answers `500` or `400` for some of those.
+  No official client sends such a body.
 - **Overwrite quota accounting uses `new - old`**; upstream charges the whole new
   `Content-Length` on the upload path and nothing at `update-branch`. Every other
   logical growth — directory copy, trash/history restore, sub-library creation and
