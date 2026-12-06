@@ -65,7 +65,10 @@ pub async fn check_blocks(
         ids
     };
 
-    // Reject malformed / path-traversal ids before touching the store.
+    // Reject malformed / path-traversal ids before touching the store, and cap
+    // plus deduplicate the list first: one request must not turn into unbounded
+    // store lookups.
+    let block_ids = super::cap_and_dedupe_ids(block_ids)?;
     for id in &block_ids {
         validate_block_id(id)?;
     }

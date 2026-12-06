@@ -18,23 +18,24 @@ const MAX_FS_PACK_BYTES: usize = 32 * 1024 * 1024;
 
 /// Parse fs_ids: JSON array (newer seaf-daemon) or URL-encoded form (older).
 fn parse_fs_ids_from_bytes(data: &[u8]) -> Result<Vec<String>, AppError> {
-    if let Ok(arr) = serde_json::from_slice::<Vec<String>>(data)
+    let fs_ids = if let Ok(arr) = serde_json::from_slice::<Vec<String>>(data)
         && !arr.is_empty()
     {
-        return Ok(arr);
-    }
-
-    let body_str = String::from_utf8_lossy(data);
-    let mut fs_ids = Vec::new();
-    for pair in body_str.split('&') {
-        let mut parts = pair.splitn(2, '=');
-        let key = parts.next().unwrap_or("");
-        let value = parts.next().unwrap_or("");
-        if key == "fs_ids" && !value.is_empty() {
-            fs_ids.push(percent_decode(value)?);
+        arr
+    } else {
+        let body_str = String::from_utf8_lossy(data);
+        let mut fs_ids = Vec::new();
+        for pair in body_str.split('&') {
+            let mut parts = pair.splitn(2, '=');
+            let key = parts.next().unwrap_or("");
+            let value = parts.next().unwrap_or("");
+            if key == "fs_ids" && !value.is_empty() {
+                fs_ids.push(percent_decode(value)?);
+            }
         }
-    }
-    Ok(fs_ids)
+        fs_ids
+    };
+    super::cap_and_dedupe_ids(fs_ids)
 }
 
 fn percent_decode(s: &str) -> Result<String, AppError> {

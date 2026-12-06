@@ -1132,3 +1132,48 @@ async fn test_read_fs_dir_data_zero_hash_is_empty_dir() {
     assert!(dir.dirents.is_empty(), "zero-hash directory must be empty");
     assert_eq!(dir.obj_type, 3, "zero-hash must be dir type");
 }
+
+/// Sync id lists are capped and deduplicated before any per-id work: `pack-fs`
+/// zlib-compresses every listed id while the database folds duplicates into one
+/// row, so a duplicated list used to multiply CPU and memory by its length.
+#[tokio::test]
+async fn test_sync_id_lists_are_deduped_and_bounded() {
+    let (server, _api_token, repo_id, sync_token) = setup_repo().await;
+    let client = server.client();
+
+    let fs_id = random_hex_id();
+    let duplicated = vec![fs_id.as_str(); 4];
+    let resp = client.check_fs(&sync_token, &repo_id, &duplicated).await;
+    assert_eq!(resp.status(), 200, "check-fs with duplicates failed");
+    let missing: Vec<String> = resp.json().await.unwrap();
+    assert_eq!(
+        missing,
+        vec![fs_id.clone()],
+        "a duplicated id must be reported at most once"
+    );
+
+    // The server's per-request id cap; one over it must be refused.
+    const MAX_SYNC_ID_LIST: usize = 32_768;
+    let too_many: Vec<String> = vec![fs_id; MAX_SYNC_ID_LIST + 1];
+    let refs: Vec<&str> = too_many.iter().map(String::as_str).collect();
+
+    let resp = client.check_fs(&sync_token, &repo_id, &refs).await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "an oversized id list must be refused before any lookup"
+    );
+
+    let block = infra::crypto::fs_id::sha1_hex(b"one block");
+    let duplicated = vec![block.as_str(); 4];
+    let resp = client
+        .check_blocks(&sync_token, &repo_id, &duplicated)
+        .await;
+    assert_eq!(resp.status(), 200, "check-blocks with duplicates failed");
+    let missing: Vec<String> = resp.json().await.unwrap();
+    assert_eq!(
+        missing.len(),
+        1,
+        "a duplicated block id must be reported at most once"
+    );
+}
