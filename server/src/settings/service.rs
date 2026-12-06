@@ -433,6 +433,10 @@ impl SettingsService {
         if targets.is_empty() {
             return Ok(SaveOutcome::default());
         }
+        // Reset is one of the read-modify-write paths `save_lock` covers: without
+        // the lock a periodic reload that read the old rows can re-apply them after
+        // this delete and resurrect the defaults just cleared.
+        let _guard = self.save_lock.lock().await;
         self.repo.delete_keys(&targets).await?;
         {
             let mut rows = self
