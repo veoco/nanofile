@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Nanofile API",
-    "version": "0.1.25",
+    "version": "0.1.26",
     "description": "本服务器在 `/api2/`、`/api/v2.1/` 与 `/api/` 上提供的、全部经过能力表分类的 REST 接口，即 API 密钥或账户令牌可以调用的表面。同步协议、WebDAV、通知 WebSocket 与传输 URL 在参考区的其他页面单独说明。"
   },
   "servers": [
