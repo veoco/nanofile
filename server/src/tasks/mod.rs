@@ -66,6 +66,10 @@ struct QuietState {
 /// A load sample older than this is not a reason to start a job.
 const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a terminal run's body may take to write its last journal row before
+/// the generation boundary stops waiting for it.
+const BODY_RECORD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Reports a database pool's occupancy as `(in use, maximum)`.
 pub type DbProbe = Arc<dyn Fn() -> (u64, u64) + Send + Sync>;
 
@@ -99,10 +103,10 @@ struct Inner {
     store: RunStore,
     /// Live runs' cancellation handles, so a caller can stop one.
     cancels: RwLock<HashMap<RunId, CancellationToken>>,
-    /// Abort handles for the detached run bodies. The process-lifetime task system
+    /// Handles for the detached run bodies. The process-lifetime task system
     /// outlives a server generation, so a body that ignores its cancellation would
     /// otherwise keep running beside the next generation's recovery of the same row.
-    aborts: RwLock<HashMap<RunId, tokio::task::AbortHandle>>,
+    bodies: RwLock<HashMap<RunId, tokio::task::JoinHandle<()>>>,
     limits: RwLock<TaskLimits>,
     /// When this process's task system was built, for worker occupancy.
     started_at: std::time::Instant,
@@ -160,7 +164,7 @@ impl TaskSystem {
                 permits: RwLock::new(HashMap::new()),
                 store: RunStore::new(limits.runs),
                 cancels: RwLock::new(HashMap::new()),
-                aborts: RwLock::new(HashMap::new()),
+                bodies: RwLock::new(HashMap::new()),
                 limits: RwLock::new(limits),
                 started_at: std::time::Instant::now(),
                 shutdown: RwLock::new(shutdown),
@@ -460,16 +464,16 @@ impl TaskSystem {
             }
             system
                 .inner
-                .aborts
+                .bodies
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&cleanup_id);
         });
         self.inner
-            .aborts
+            .bodies
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), handle.abort_handle());
+            .insert(id.clone(), handle);
 
         Ok(id)
     }
@@ -1103,19 +1107,17 @@ impl TaskSystem {
 
     /// Stop everything this generation started.
     ///
-    /// An interruptible run is cancelled outright; a move between its two
-    /// commits gets `grace` to finish. Either way it ends in a recorded
-    /// terminal state, so a client polling a task id does not get a 404 after
-    /// an administrator restarts the server.
+    /// An interruptible run is cancelled outright and gets `grace` to reach its
+    /// checkpoint. A body still alive after that is aborted; a body whose run
+    /// already reached a terminal state is only finishing its record, so it is
+    /// given a short bounded moment to write it — aborting it there would leave
+    /// the journal with no verdict to recover.
     pub async fn drain(&self, grace: std::time::Duration) {
         let active = self.inner.store.list(&RunFilter {
             include_active: true,
             include_terminal: false,
             ..Default::default()
         });
-        if active.is_empty() {
-            return;
-        }
 
         // Collect the tokens to fire first: the guard must not be held across
         // the wait below.
@@ -1166,6 +1168,21 @@ impl TaskSystem {
             "drained this generation's task system"
         );
 
+        // Which runs were still alive when the grace expired. Only those have a
+        // body that ignored the cancellation; every other handle belongs to a
+        // run that has already reached its terminal state and is writing that
+        // result down.
+        let still_active: std::collections::HashSet<RunId> = self
+            .inner
+            .store
+            .list(&RunFilter {
+                include_active: true,
+                include_terminal: false,
+                ..Default::default()
+            })
+            .into_iter()
+            .map(|run| run.id)
+            .collect();
         let interrupted = self
             .inner
             .store
@@ -1177,23 +1194,43 @@ impl TaskSystem {
             );
         }
 
-        // Those bodies may still be running, ignoring a cancellation they do not
-        // check. Leave the journal row to the next generation's recovery (the
-        // store already says `interrupted`), but stop the detached body here:
-        // otherwise it races that recovery and every side effect happens twice.
-        let aborted = {
-            let mut aborts = self
+        // Stop the bodies that outlived their cancellation. The runs are left to
+        // the next generation's recovery (the store already says `interrupted`);
+        // leaving the bodies running would race that recovery, and every side
+        // effect would happen twice.
+        let handles = std::mem::take(
+            &mut *self
                 .inner
-                .aborts
+                .bodies
                 .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let handles: Vec<tokio::task::AbortHandle> =
-                aborts.drain().map(|(_, handle)| handle).collect();
-            for handle in &handles {
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut aborted = 0usize;
+        for (id, handle) in &handles {
+            if still_active.contains(id) {
                 handle.abort();
+                aborted += 1;
             }
-            handles.len()
-        };
+        }
+        // A body that is only writing its final journal row needs one database
+        // update, not another work slot. Bound the wait so a wedged body cannot
+        // hold the restart, and let the ones that missed it detach: their row is
+        // recoverable either way.
+        let deadline = tokio::time::Instant::now() + BODY_RECORD_GRACE;
+        while handles.values().any(|handle| !handle.is_finished())
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        drop(handles);
+        // The bodies that were aborted never run their own cleanup, and every run
+        // is terminal now: no live cancellation is worth keeping across the
+        // boundary.
+        self.inner
+            .cancels
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         if aborted > 0 {
             tracing::warn!(
                 aborted,
