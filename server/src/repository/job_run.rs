@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, ExprTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, ExprTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 
 use base::error::AppError;
@@ -375,10 +375,14 @@ impl JobRunRepository for DbJobRunRepository {
             .rows_affected;
 
         // Then the count cap. The boundary row is found in the database rather than by reading
-        // the table into memory, and everything up to and including it goes, so the cap is exact.
+        // the table into memory. Rows finishing in the same second are ordered by id as the
+        // tie-break, and the boundary and everything older than it go: deleting "everything up to
+        // the cutoff" would drop rows that are newer than the boundary when a burst shares its
+        // timestamp, i.e. more than the cap intends and sometimes the newest rows.
         let by_count = match job_run::Entity::find()
             .filter(job_run::Column::FinishedAt.is_not_null())
             .order_by_desc(job_run::Column::FinishedAt)
+            .order_by_desc(job_run::Column::Id)
             .offset(max_rows)
             .limit(1)
             .one(self.db.as_ref())
@@ -386,9 +390,18 @@ impl JobRunRepository for DbJobRunRepository {
         {
             Some(row) => match row.finished_at {
                 Some(cutoff) => {
+                    let boundary_id = row.id.clone();
                     job_run::Entity::delete_many()
                         .filter(job_run::Column::FinishedAt.is_not_null())
-                        .filter(job_run::Column::FinishedAt.lte(cutoff))
+                        .filter(
+                            Condition::any()
+                                .add(job_run::Column::FinishedAt.lt(cutoff))
+                                .add(
+                                    Condition::all()
+                                        .add(job_run::Column::FinishedAt.eq(cutoff))
+                                        .add(job_run::Column::Id.lte(boundary_id)),
+                                ),
+                        )
                         .exec(self.db.as_ref())
                         .await?
                         .rows_affected
@@ -487,6 +500,29 @@ mod tests {
         assert_eq!(left[1].id, "run-3");
 
         assert_eq!(repo.prune(0, 0, 2).await.unwrap(), 0);
+    }
+
+    /// A burst of runs finishing in the same second is pruned from the older side of
+    /// the boundary only: the cap must not delete the newest rows because they share
+    /// the boundary row's timestamp.
+    #[tokio::test]
+    async fn the_count_cap_keeps_newer_rows_that_share_a_timestamp() {
+        let repo = repo().await;
+        let now = 1_000_000_000;
+        for id in ["a", "b", "c", "d", "e"] {
+            finished(&repo, id, "succeeded", now, id).await;
+        }
+
+        assert_eq!(repo.prune(0, 0, 2).await.unwrap(), 3);
+        let mut left: Vec<String> = repo
+            .recent(10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        left.sort();
+        assert_eq!(left, vec!["d".to_string(), "e".to_string()]);
     }
 
     /// An unfinished run is somebody's pending work: no cutoff and no count cap may drop it.
