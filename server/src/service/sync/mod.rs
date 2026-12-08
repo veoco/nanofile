@@ -1791,69 +1791,76 @@ impl SyncService {
                 .await;
             }
 
+            // Reading a changed file's content is the index job's business, so new
+            // paths go out as one scheduled batch. Deletes stay here: they are cheap
+            // and leaving a deleted path searchable is the worse failure. The batch
+            // is scheduled outside the indexer check: the scheduler owns both
+            // switches, and a deployment with the full-text index off still scans
+            // its images for people tags.
+            let targets: Vec<crate::service::index::IndexTarget> = changes
+                .iter()
+                .filter(|change| change.obj_type == "file")
+                .filter(|change| {
+                    matches!(
+                        change.op_type,
+                        "create" | "edit" | "recover" | "rename" | "move"
+                    )
+                })
+                .map(|change| {
+                    crate::service::index::IndexTarget::new(
+                        change.path.clone(),
+                        Some(change.obj_id.clone()),
+                    )
+                })
+                .collect();
             if let Some(indexer) = self.indexer.as_ref() {
-                // Reading a changed file's content is the index job's business, so new
-                // paths go out as one scheduled batch. Deletes stay here: they are cheap
-                // and leaving a deleted path searchable is the worse failure.
-                let mut targets: Vec<crate::service::index::IndexTarget> = Vec::new();
                 for change in &changes {
-                    if change.obj_type != "file" {
+                    if change.obj_type != "file" || change.op_type != "delete" {
                         continue;
                     }
-                    match change.op_type {
-                        "create" | "edit" | "recover" | "rename" | "move" => {
-                            targets.push(crate::service::index::IndexTarget::new(
-                                change.path.clone(),
-                                Some(change.obj_id.clone()),
-                            ));
-                        }
-                        "delete" => {
-                            if let Err(e) = indexer.delete_file_async(repo_id, &change.path).await {
-                                tracing::warn!("sync delete index {}: {e}", change.path);
-                            }
-                        }
-                        _ => {}
+                    if let Err(e) = indexer.delete_file_async(repo_id, &change.path).await {
+                        tracing::warn!("sync delete index {}: {e}", change.path);
                     }
                 }
-                self.scheduler
-                    .schedule(
-                        repo_id,
-                        targets,
-                        "sync",
-                        crate::service::index::IndexMode::Explicit,
-                    )
-                    .await;
+            }
+            self.scheduler
+                .schedule(
+                    repo_id,
+                    targets,
+                    "sync",
+                    crate::service::index::IndexMode::Explicit,
+                )
+                .await;
 
-                // A directory whose path changed stands for every file under it, and
-                // `diff_trees` reports it once (its contents are byte-identical), so the
-                // subtree has to be scheduled explicitly.
-                for change in &changes {
-                    if change.obj_type != "dir" {
-                        continue;
+            // A directory whose path changed stands for every file under it, and
+            // `diff_trees` reports it once (its contents are byte-identical), so the
+            // subtree has to be scheduled explicitly.
+            for change in &changes {
+                if change.obj_type != "dir" {
+                    continue;
+                }
+                let (old_path, new_path) = match (change.op_type, change.old_path.as_deref()) {
+                    ("rename" | "move", Some(old_path)) => {
+                        (Some(old_path), Some(change.path.as_str()))
                     }
-                    let (old_path, new_path) = match (change.op_type, change.old_path.as_deref()) {
-                        ("rename" | "move", Some(old_path)) => {
-                            (Some(old_path), Some(change.path.as_str()))
-                        }
-                        ("delete", _) => (Some(change.path.as_str()), None),
-                        _ => continue,
-                    };
-                    // A delete resolves against the old tree; a rename reads the
-                    // old subtree for cleanup and the new one to index.
-                    if let Err(e) = crate::service::fs::index_sync::reindex_dir_change(
-                        &self.repos,
-                        self.indexer.as_ref(),
-                        &self.scheduler,
-                        repo_id,
-                        old_path,
-                        new_path,
-                        diff_base_root.as_deref(),
-                        target_root.as_str(),
-                    )
-                    .await
-                    {
-                        tracing::warn!("sync dir index update: {e}");
-                    }
+                    ("delete", _) => (Some(change.path.as_str()), None),
+                    _ => continue,
+                };
+                // A delete resolves against the old tree; a rename reads the old
+                // subtree for cleanup and the new one to index.
+                if let Err(e) = crate::service::fs::index_sync::reindex_dir_change(
+                    &self.repos,
+                    self.indexer.as_ref(),
+                    &self.scheduler,
+                    repo_id,
+                    old_path,
+                    new_path,
+                    diff_base_root.as_deref(),
+                    target_root.as_str(),
+                )
+                .await
+                {
+                    tracing::warn!("sync dir index update: {e}");
                 }
             }
 

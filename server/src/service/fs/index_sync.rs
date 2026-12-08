@@ -34,6 +34,12 @@ pub(crate) async fn reindex_dir_change(
     old_root: Option<&str>,
     new_root: &str,
 ) -> Result<(), AppError> {
+    // Nothing to schedule for either subsystem: the walks below exist only to
+    // feed the scheduler.
+    if !scheduler.is_enabled() {
+        return Ok(());
+    }
+
     // Collect the new subtree first: the walk also proves the directory exists.
     let mut new_files: HashSet<String> = HashSet::new();
     let mut new_by_fs_id: HashMap<String, String> = HashMap::new();
