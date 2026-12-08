@@ -237,10 +237,7 @@ pub async fn cancel_run(
         form.get("csrf_token").map(|s| s.as_str()),
     )?;
 
-    let action = match state.tasks.cancel(
-        &crate::tasks::run::RunId::from_client(id),
-        crate::tasks::run::Viewer::admin(user.user_id),
-    ) {
+    let action = match admin_tasks::cancel(&state.tasks, &id, user.user_id) {
         Ok(()) => "cancel_requested",
         Err(error) => {
             tracing::debug!(%error, "a run could not be cancelled");

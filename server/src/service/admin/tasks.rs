@@ -1048,6 +1048,17 @@ pub enum TriggerError {
     SubmitFailed(String),
 }
 
+/// Ask a cancellable run to stop on an operator's behalf.
+///
+/// The task system owns the decision: a job without a checkpoint refuses, and
+/// the page reports that rather than pretending the run will stop.
+pub fn cancel(tasks: &TaskSystem, id: &str, operator: i32) -> Result<(), AppError> {
+    tasks.cancel(
+        &crate::tasks::run::RunId::from_client(id),
+        crate::tasks::run::Viewer::admin(operator),
+    )
+}
+
 /// Queue a registered job to run now, as an operator's run: the run is
 /// submitted, not executed inside this request.
 pub async fn trigger(tasks: &TaskSystem, slug: &str) -> Result<(), TriggerError> {
