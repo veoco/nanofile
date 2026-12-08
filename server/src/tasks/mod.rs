@@ -4,7 +4,7 @@
 //! A long-lived listener has no owner, no progress and no terminal state, so it
 //! is a service; a job records every run or only the notable ones, and a failure
 //! is always recorded. See `docs/dev/architecture.md` (Background tasks) for the
-//! submit/run_inline contract.
+//! submit contract.
 
 pub mod admission;
 pub mod catalog;
@@ -27,10 +27,9 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use self::admission::{LoadGauge, LoadSnapshot};
-use self::context::JobContext;
 use self::registry::{JobRegistry, RegisteredJob, RegistryError};
 use self::run::{JobRun, JobState, Params, RunId, Viewer};
-use self::spec::{Dedup, JobKey, OverlapPolicy, Priority, SkippedTask, SpikePolicy};
+use self::spec::{Dedup, JobKey, OverlapPolicy, Priority, SkippedTask};
 use self::store::{Admission, RunFilter, RunLimits, RunStore};
 
 pub use self::run::{JobFailure, Origin, Outcome, Progress};
@@ -1187,63 +1186,6 @@ impl TaskSystem {
             .unwrap_or_default()
     }
 
-    /// Run request-scoped work under a job's concurrency limit, keeping no
-    /// record: there is no run to poll because no second caller will look it up.
-    pub async fn run_inline<F, Fut, T>(&self, key: JobKey, f: F) -> Result<T, AppError>
-    where
-        F: FnOnce(JobContext) -> Fut,
-        Fut: std::future::Future<Output = Result<T, JobFailure>>,
-    {
-        let job = self
-            .job(key)
-            .ok_or_else(|| AppError::Internal(format!("job {key:?} is not registered")))?;
-        let semaphore = self
-            .inner
-            .permits
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        let _permit = match semaphore {
-            Some(semaphore) => Some(
-                semaphore
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| AppError::Internal("task system is shutting down".into()))?,
-            ),
-            None => None,
-        };
-
-        // No record is kept, so the context is a throwaway that follows the caller.
-        let id = RunId::new();
-        let tick = context::LivenessTick::default();
-        let sink = context::ProgressSink::new(
-            self.inner.store.clone(),
-            id.clone(),
-            std::time::Duration::ZERO,
-            tick,
-        );
-        let ctx = JobContext::new(
-            id,
-            key,
-            None,
-            self.shutdown_token().child_token(),
-            sink,
-            context::BudgetSignal::full(),
-            job.spec.chunkable,
-            self.yield_gate(job.as_ref()),
-            job.spec
-                .quiet
-                .map_or(SpikePolicy::Yield, |quiet| quiet.on_spike),
-        );
-
-        f(ctx).await.map_err(|failure| match failure {
-            JobFailure::App(e) => e,
-            JobFailure::Cancelled => AppError::Internal("operation cancelled".into()),
-            JobFailure::TimedOut => AppError::Internal("operation timed out".into()),
-        })
-    }
-
     /// Ask a run to stop. Only a job declared `cancellable` honours this; for
     /// anything else the request is refused, because a body that has not
     /// declared where the interruption may land must not be interrupted.
@@ -1700,7 +1642,7 @@ pub mod test_support {
                 unit: "repository",
             }),
             None,
-            SpikePolicy::Yield,
+            crate::tasks::spec::SpikePolicy::Yield,
         )
     }
 }
@@ -1911,31 +1853,6 @@ mod tests {
                 .await
                 .is_ok()
         );
-    }
-
-    #[tokio::test]
-    async fn run_inline_keeps_no_record_but_honours_the_limit() {
-        let system = test_system();
-        let before = system.store().len();
-        let value = system
-            .run_inline(JobKey::Copy, |_ctx| async move { Ok(41 + 1) })
-            .await
-            .unwrap();
-        assert_eq!(value, 42);
-        assert_eq!(system.store().len(), before, "no run was recorded");
-    }
-
-    #[tokio::test]
-    async fn run_inline_maps_failures_onto_app_errors() {
-        let system = test_system();
-        assert!(matches!(
-            system
-                .run_inline(JobKey::Copy, |_ctx| async move {
-                    Err::<(), _>(JobFailure::TimedOut)
-                })
-                .await,
-            Err(AppError::Internal(_))
-        ));
     }
 
     #[tokio::test]

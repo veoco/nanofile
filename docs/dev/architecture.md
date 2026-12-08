@@ -145,12 +145,8 @@ transaction.
 ## Background tasks
 
 `tasks` is one registry of jobs, one bounded run store and one executor. Work
-enters it two ways:
-
-- `TaskSystem::submit` schedules work somebody will ask about by id. It produces a
-  job run that can be polled and, for a cancellable job, stopped.
-- `TaskSystem::run_inline` runs request-scoped work under a job's concurrency
-  limit, but keeps no record and does not inherit the job's timeout.
+enters it one way: `TaskSystem::submit` schedules a job somebody will ask about
+by id. It produces a run that can be polled and, for a cancellable job, stopped.
 
 A long-lived event listener has no owner, progress or terminal state, so it is a
 service rather than a job. A job declares whether every run is recorded
