@@ -694,6 +694,7 @@ mod tests {
             },
         );
         gate.set_enabled(true);
+        gauge.mark_sampled(chrono::Utc::now().timestamp());
         let busy = gauge.request_guard();
         let release = tokio::spawn(async move {
             // Long enough to cross the no-progress window, then calm again.

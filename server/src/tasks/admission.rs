@@ -208,6 +208,10 @@ struct GateInner {
     /// How often a parked job re-checks, in milliseconds. Short enough to
     /// resume promptly, long enough not to spin.
     poll_ms: AtomicU64,
+    /// How old a load sample may be and still decide whether a parked job
+    /// resumes. Kept in step with the sampler's interval by
+    /// [`TaskSystem::configure_load`](super::TaskSystem::configure_load).
+    max_sample_age_secs: AtomicU64,
 }
 
 impl std::fmt::Debug for YieldGate {
@@ -227,6 +231,7 @@ impl YieldGate {
                 thresholds: std::sync::RwLock::new(thresholds),
                 enabled: AtomicBool::new(false),
                 poll_ms: AtomicU64::new(200),
+                max_sample_age_secs: AtomicU64::new(30),
             }),
         }
     }
@@ -264,18 +269,35 @@ impl YieldGate {
             .store(poll.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
+    /// Set how old a load sample may be before it stops counting as calm.
+    pub fn set_max_sample_age(&self, max_age: Duration) {
+        self.inner
+            .max_sample_age_secs
+            .store(max_age.as_secs().max(1), Ordering::Relaxed);
+    }
+
+    /// Whether the current sample is recent enough to act on. A parked job must
+    /// not resume on a stale reading any more than a job may start on one.
+    fn sample_is_fresh(&self) -> bool {
+        let max_age = Duration::from_secs(self.inner.max_sample_age_secs.load(Ordering::Relaxed));
+        self.inner
+            .gauge
+            .is_fresh(max_age, chrono::Utc::now().timestamp())
+    }
+
     /// Whether the server is calm enough for a parked job to continue. A
     /// checkpoint tests this, not the budget, which can round to full speed
-    /// while the server is still over a threshold of zero.
+    /// while the server is still over a threshold of zero. A stale sample is
+    /// never calm: the sampler stopping must not read as permanent permission.
     pub fn is_calm(&self) -> bool {
-        self.thresholds().is_calm(&self.inner.gauge.snapshot())
+        self.sample_is_fresh() && self.thresholds().is_calm(&self.inner.gauge.snapshot())
     }
 
     /// How much of its normal work a job should attempt now: full speed when the
     /// server is calm or the feature is off, else scaled by the worst signal down
     /// to a tenth.
     pub fn budget(&self) -> f32 {
-        if !self.is_enabled() {
+        if !self.is_enabled() || !self.sample_is_fresh() {
             return 1.0;
         }
         let thresholds = self.thresholds();
@@ -562,6 +584,7 @@ mod tests {
     }
 
     fn gate_with(gauge: LoadGauge, thresholds: LoadThresholds, enabled: bool) -> YieldGate {
+        gauge.mark_sampled(chrono::Utc::now().timestamp());
         let gate = YieldGate::new(gauge, thresholds);
         gate.set_enabled(enabled);
         gate.set_poll(Duration::from_millis(1));
@@ -631,6 +654,31 @@ mod tests {
                 .await
                 .expect("the job must resume once the server is quiet"),
             "resuming is not a cancellation"
+        );
+    }
+
+    /// A stopped sampler must not read as a quiet server: the parked job keeps
+    /// waiting until a fresh sample says the load is gone.
+    #[tokio::test]
+    async fn a_parked_job_does_not_resume_on_a_stale_sample() {
+        let gauge = LoadGauge::new();
+        gauge.mark_sampled(chrono::Utc::now().timestamp() - 3_600);
+        let gate = YieldGate::new(gauge.clone(), LoadThresholds::default());
+        gate.set_enabled(true);
+        gate.set_poll(Duration::from_millis(1));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), gate.wait_until_calm(&cancel))
+                .await
+                .is_err(),
+            "a stale sample must not count as calm"
+        );
+
+        gauge.mark_sampled(chrono::Utc::now().timestamp());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), gate.wait_until_calm(&cancel))
+                .await
+                .expect("a fresh calm sample resumes the job"),
         );
     }
 

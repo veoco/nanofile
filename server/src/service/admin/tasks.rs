@@ -83,9 +83,7 @@ impl LoadRow {
             worker_busy_pct: snapshot.worker_busy_pct,
             queue_depth: snapshot.queue_depth,
             alive_tasks: snapshot.alive_tasks,
-            fresh: tasks
-                .load()
-                .is_fresh(std::time::Duration::from_secs(30), now),
+            fresh: tasks.load().is_fresh(tasks.sample_max_age(), now),
             load_aware: tasks.load_aware(),
         }
     }

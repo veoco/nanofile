@@ -63,9 +63,6 @@ struct QuietState {
     deferred_since: Option<i64>,
 }
 
-/// A load sample older than this is not a reason to start a job.
-const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The busy share of `window`, in percent, from the runtime's cumulative busy
 /// counter. Kept pure so the conversion is testable without a runtime.
 fn busy_percent(window: std::time::Duration, busy_nanos: u64, workers: u64) -> u32 {
@@ -1065,6 +1062,20 @@ impl TaskSystem {
         self.inner
             .sample_interval_secs
             .store(sample_interval_secs.max(1), Ordering::Relaxed);
+        self.inner.gate.set_max_sample_age(self.sample_max_age());
+    }
+
+    /// How old a load sample may be and still decide whether a job may start or
+    /// resume. Derived from the sample interval: three missed windows are a
+    /// stalled sampler, and the 30-second floor is the interval the default
+    /// thresholds were tuned for.
+    pub fn sample_max_age(&self) -> std::time::Duration {
+        let interval = self
+            .inner
+            .sample_interval_secs
+            .load(Ordering::Relaxed)
+            .max(1);
+        std::time::Duration::from_secs(interval.saturating_mul(3).max(30))
     }
 
     /// Take one sample of everything the gauge cannot see for itself.
@@ -1471,7 +1482,7 @@ impl TaskSystem {
             return admission::Admission::Allow;
         }
         // A sampler that stopped must not read as a quiet server.
-        if !self.load().is_fresh(MAX_SAMPLE_AGE, now) {
+        if !self.load().is_fresh(self.sample_max_age(), now) {
             return admission::Admission::Defer;
         }
 
@@ -2119,6 +2130,9 @@ mod tests {
             max_db_utilization: 1.0,
             max_worker_busy_pct: 100,
         });
+        // No sampler runs in a unit test; a fresh sample keeps the parked job's
+        // calm check meaningful.
+        system.load().mark_sampled(chrono::Utc::now().timestamp());
 
         let busy = system.load().request_guard();
         let id = system
@@ -2999,6 +3013,18 @@ mod tests {
                 .is_empty(),
             "a finished body's handle is reaped by the sweeper"
         );
+    }
+
+    /// The freshness window follows the configured interval: a sampler set to
+    /// run every two minutes cannot be judged by a fixed 30-second window.
+    #[test]
+    fn sample_freshness_follows_the_configured_interval() {
+        let system = TaskSystem::new(TaskLimits::default(), CancellationToken::new());
+        assert_eq!(system.sample_max_age(), std::time::Duration::from_secs(30));
+        system.configure_load(true, 60);
+        assert_eq!(system.sample_max_age(), std::time::Duration::from_secs(180));
+        system.configure_load(true, 1);
+        assert_eq!(system.sample_max_age(), std::time::Duration::from_secs(30));
     }
 
     /// Worker occupancy is the busy share of the sample window, not the
