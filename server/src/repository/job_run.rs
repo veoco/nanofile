@@ -67,27 +67,32 @@ pub trait JobRunRepository: Send + Sync {
     async fn enqueue(&self, run: NewJobRun, lease_until: i64) -> Result<(), AppError>;
 
     /// Write the terminal state, releasing the lease and dropping the input. A `Some` summary
-    /// replaces the submit-time one; `None` keeps what the submitter said.
+    /// replaces the submit-time one; `None` keeps what the submitter said. `expected_attempt`
+    /// fences the write to the attempt that owns the row: recovery bumps the attempt when it
+    /// takes a run over, so the old body must not overwrite the verdict of the new owner.
     async fn finish(
         &self,
         id: &str,
+        expected_attempt: i32,
         phase: &str,
         error: Option<&str>,
         processed: Option<i64>,
         summary: Option<&str>,
         finished_at: i64,
-    ) -> Result<(), AppError>;
+    ) -> Result<bool, AppError>;
 
     /// Record a run never written down before it started: its job keeps only the notable runs.
     async fn record_finished(&self, run: FinishedJobRun) -> Result<(), AppError>;
 
     /// Mark a run executing, so a crash leaves a `running` row rather than a `queued` one.
+    /// `expected_attempt` fences the write exactly like [`finish`](Self::finish).
     async fn mark_running(
         &self,
         id: &str,
+        expected_attempt: i32,
         started_at: i64,
         lease_until: i64,
-    ) -> Result<(), AppError>;
+    ) -> Result<bool, AppError>;
 
     /// Unfinished rows whose lease ran out, oldest first: the ones a recovery pass may take over.
     async fn recoverable(&self, now: i64, limit: u64) -> Result<Vec<job_run::Model>, AppError>;
@@ -201,11 +206,14 @@ impl JobRunRepository for DbJobRunRepository {
     async fn mark_running(
         &self,
         id: &str,
+        expected_attempt: i32,
         started_at: i64,
         lease_until: i64,
-    ) -> Result<(), AppError> {
-        job_run::Entity::update_many()
+    ) -> Result<bool, AppError> {
+        let result = job_run::Entity::update_many()
             .filter(job_run::Column::Id.eq(id))
+            .filter(job_run::Column::Attempt.eq(expected_attempt))
+            .filter(job_run::Column::FinishedAt.is_null())
             .set(job_run::ActiveModel {
                 phase: Set("running".to_string()),
                 started_at: Set(Some(started_at)),
@@ -214,18 +222,19 @@ impl JobRunRepository for DbJobRunRepository {
             })
             .exec(self.db.as_ref())
             .await?;
-        Ok(())
+        Ok(result.rows_affected == 1)
     }
 
     async fn finish(
         &self,
         id: &str,
+        expected_attempt: i32,
         phase: &str,
         error: Option<&str>,
         processed: Option<i64>,
         summary: Option<&str>,
         finished_at: i64,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         debug_assert!(is_terminal(phase), "finish is for a terminal phase");
         let mut row = job_run::ActiveModel {
             phase: Set(phase.to_string()),
@@ -242,12 +251,14 @@ impl JobRunRepository for DbJobRunRepository {
         if let Some(summary) = summary {
             row.summary = Set(summary.to_string());
         }
-        job_run::Entity::update_many()
+        let result = job_run::Entity::update_many()
             .filter(job_run::Column::Id.eq(id))
+            .filter(job_run::Column::Attempt.eq(expected_attempt))
+            .filter(job_run::Column::FinishedAt.is_null())
             .set(row)
             .exec(self.db.as_ref())
             .await?;
-        Ok(())
+        Ok(result.rows_affected == 1)
     }
 
     async fn recoverable(&self, now: i64, limit: u64) -> Result<Vec<job_run::Model>, AppError> {
@@ -499,5 +510,66 @@ mod tests {
         assert_eq!(repo.prune(i64::MAX, i64::MAX, 0).await.unwrap(), 0);
         assert!(repo.recent(10).await.unwrap().is_empty());
         assert_eq!(repo.recoverable(i64::MAX, 10).await.unwrap().len(), 1);
+    }
+
+    /// A terminal write is fenced to the attempt that owns the row: once recovery
+    /// has bumped the attempt, the body it took over from cannot overwrite the
+    /// verdict of its replacement.
+    #[tokio::test]
+    async fn a_journal_write_is_fenced_to_its_attempt() {
+        let repo = repo().await;
+        repo.enqueue(
+            NewJobRun {
+                id: "fenced".to_string(),
+                kind: "reindex".to_string(),
+                owner: Some(1),
+                summary: "Reindex \"r1\"".to_string(),
+                params: Some(serde_json::json!({"repo_id": "r1"}).to_string()),
+                created_at: 0,
+            },
+            -1,
+        )
+        .await
+        .unwrap();
+
+        // A stale body: the row is still attempt 1, so an attempt-2 write is refused.
+        assert!(
+            !repo
+                .finish("fenced", 2, "succeeded", None, None, Some("stale"), 10)
+                .await
+                .unwrap(),
+            "an attempt that does not own the row must not write it"
+        );
+        assert!(!repo.mark_running("fenced", 2, 0, 60).await.unwrap());
+
+        assert!(repo.mark_running("fenced", 1, 0, 60).await.unwrap());
+        // Recovery bumps the attempt; the old owner's finish is now stale.
+        assert!(
+            repo.claim_for_recovery("fenced", 1, i64::MAX, 120)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .finish("fenced", 1, "succeeded", None, None, Some("stale"), 10)
+                .await
+                .unwrap()
+        );
+        assert!(
+            repo.finish(
+                "fenced",
+                2,
+                "interrupted",
+                Some("recovered after a restart"),
+                None,
+                None,
+                20
+            )
+            .await
+            .unwrap()
+        );
+        let rows = repo.recent(10).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].phase, "interrupted");
     }
 }

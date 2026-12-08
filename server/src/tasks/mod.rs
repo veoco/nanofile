@@ -70,6 +70,10 @@ const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(30);
 /// the generation boundary stops waiting for it.
 const BODY_RECORD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The journal attempt a freshly submitted run owns. Recovery bumps the stored
+/// attempt when it claims a row, so a body can fence its writes to this value.
+const INITIAL_JOURNAL_ATTEMPT: i32 = 1;
+
 /// Reports a database pool's occupancy as `(in use, maximum)`.
 pub type DbProbe = Arc<dyn Fn() -> (u64, u64) + Send + Sync>;
 
@@ -534,8 +538,16 @@ impl TaskSystem {
         {
             let now = chrono::Utc::now().timestamp();
             let lease = crate::tasks::queue::QueuePolicy::DEFAULT.lease_until(now);
-            if let Err(e) = journal.mark_running(run.id.as_str(), now, lease).await {
-                tracing::warn!(run = %run.id, "could not mark the run as running: {e}");
+            match journal
+                .mark_running(run.id.as_str(), INITIAL_JOURNAL_ATTEMPT, now, lease)
+                .await
+            {
+                Ok(true) => {}
+                Ok(false) => tracing::warn!(
+                    run = %run.id,
+                    "the run is no longer this attempt's to mark as running"
+                ),
+                Err(e) => tracing::warn!(run = %run.id, "could not mark the run as running: {e}"),
             }
         }
         let gate = self.yield_gate(job.as_ref());
@@ -595,6 +607,7 @@ impl TaskSystem {
                 if let Err(e) = journal
                     .finish(
                         run.id.as_str(),
+                        INITIAL_JOURNAL_ATTEMPT,
                         report.state.as_str(),
                         error,
                         report
@@ -767,6 +780,7 @@ impl TaskSystem {
                 let _ = journal
                     .finish(
                         &row.id,
+                        row.attempt,
                         "interrupted",
                         Some("no job is registered under this name any more"),
                         None,
@@ -784,6 +798,7 @@ impl TaskSystem {
                 let _ = journal
                     .finish(
                         &row.id,
+                        row.attempt,
                         "interrupted",
                         Some("this job is not safe to replay"),
                         None,
@@ -840,6 +855,7 @@ impl TaskSystem {
                     let _ = journal
                         .finish(
                             &row.id,
+                            row.attempt.saturating_add(1),
                             "interrupted",
                             Some("recovered after a restart"),
                             row.processed,
@@ -853,6 +869,7 @@ impl TaskSystem {
                     let _ = journal
                         .finish(
                             &row.id,
+                            row.attempt.saturating_add(1),
                             "failed",
                             Some(&format!("could not be recovered: {e}")),
                             None,
@@ -2648,7 +2665,7 @@ mod tests {
         let live_lease = chrono::Utc::now().timestamp() + 300;
         repos
             .job_run
-            .mark_running("leased-run", 0, live_lease)
+            .mark_running("leased-run", 1, 0, live_lease)
             .await
             .unwrap();
         assert!(
