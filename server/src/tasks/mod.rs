@@ -894,6 +894,13 @@ impl TaskSystem {
             } else {
                 format!("{} (recovered)", row.summary)
             };
+            // The submit-time details are rebuilt from the params: a projection
+            // that reads one of them (a rebuild's repository) must still resolve
+            // after the params are dropped at the terminal transition.
+            let details: Vec<(&str, Params)> = params
+                .get("repo_id")
+                .map(|repo_id| vec![("repo_id", repo_id.clone())])
+                .unwrap_or_default();
             // The owner is kept: a recovered run is the continuation of the
             // caller's work, so owner-scoped visibility must still find it.
             match self
@@ -904,7 +911,7 @@ impl TaskSystem {
                     params,
                     summary,
                     None,
-                    Vec::new(),
+                    details,
                 )
                 .await
             {
@@ -929,12 +936,16 @@ impl TaskSystem {
                     tracing::info!(job = %row.kind, run = %row.id, "recovered a durable run");
                 }
                 Err(e) => {
+                    // The attempt was interrupted by the restart and this pass
+                    // could not replay it (usually because a newer run of the same
+                    // job already owns the slot). Calling it failed would blame
+                    // the work, which never ran.
                     if !Self::close_recovered_row(
                         journal,
                         &row.id,
                         row.attempt.saturating_add(1),
-                        "failed",
-                        Some(&format!("could not be recovered: {e}")),
+                        "interrupted",
+                        Some(&format!("could not be replayed: {e}")),
                         None,
                         now,
                     )
