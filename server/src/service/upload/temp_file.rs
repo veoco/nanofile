@@ -42,9 +42,6 @@ struct Inner {
     max_bytes: u64,
 }
 
-/// One reaped upload: repo id, temp path, owner, upload id, new block ids.
-type StaleUpload = (String, PathBuf, Option<i32>, Uuid, Vec<String>);
-
 struct TempFileEntry {
     tmp_path: PathBuf,
     /// Stable identity for this upload's quota reservation. Retrying the first
@@ -901,42 +898,62 @@ impl TempFileManager {
         store: &DynBlockStorage,
     ) -> usize {
         let cutoff = Instant::now() - ttl;
-        let stale: Vec<StaleUpload> = {
-            let mut guard = self.inner.active.write().await;
-            let mut removed = Vec::new();
-            // Collect keys first so the closure doesn't borrow `entries` and
-            // `reserved_bytes` from `guard` at once.
-            let stale_keys: Vec<(String, String, String)> = guard
+        let stale_keys: Vec<(String, String, String)> = {
+            let guard = self.inner.active.read().await;
+            // Keys first, so the entry stays owned by the map until its file is
+            // really gone: a failed unlink has to be retried by the next pass, not
+            // forgotten while the file keeps its disk and its budget.
+            guard
                 .entries
                 .iter()
-                .filter(|(_, e)| e.last_activity < cutoff)
-                .map(|(k, _)| k.clone())
-                .collect();
-            for key in stale_keys {
-                if let Some(e) = guard.entries.remove(&key) {
-                    guard.reserved_bytes = guard.reserved_bytes.saturating_sub(e.reserved_bytes);
-                    // The key carries the repo id; the on-disk dir name is only a
-                    // hash of it, so it cannot be recovered from the path. The
-                    // scope is not needed once the entry is reaped.
-                    removed.push((key.1, e.tmp_path, e.owner, e.upload_id, e.new_block_ids));
+                .filter(|(_, entry)| entry.last_activity < cutoff)
+                .map(|(key, _)| key.clone())
+                .collect()
+        };
+        let mut dropped = 0usize;
+        for key in stale_keys {
+            let (tmp_path, owner, upload_id, blocks) = {
+                let guard = self.inner.active.read().await;
+                let Some(entry) = guard.entries.get(&key) else {
+                    continue;
+                };
+                (
+                    entry.tmp_path.clone(),
+                    entry.owner,
+                    entry.upload_id,
+                    entry.new_block_ids.clone(),
+                )
+            };
+            match fs::remove_file(&tmp_path).await {
+                Ok(()) => {}
+                // The file was already gone (a restart cleanup, an operator): the
+                // entry still has to be forgotten, or it would be retried forever.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    tracing::warn!("Failed to remove stale temp file {:?}: {e}", tmp_path);
+                    continue;
                 }
             }
-            removed
-        };
-        let dropped = stale.len();
-        for (repo_id, p, owner, upload_id, blocks) in stale {
-            if let Err(e) = fs::remove_file(&p).await {
-                tracing::warn!("Failed to remove stale temp file {:?}: {e}", p);
+            {
+                let mut guard = self.inner.active.write().await;
+                let Some(entry) = guard.entries.remove(&key) else {
+                    // Another pass reaped it while the unlink was in flight.
+                    continue;
+                };
+                guard.reserved_bytes = guard.reserved_bytes.saturating_sub(entry.reserved_bytes);
             }
-            delete_uncommitted_blocks(repos, store, &repo_id, &blocks).await;
+            // The key carries the repo id; the on-disk dir name is only a hash of
+            // it, so it cannot be recovered from the path.
+            delete_uncommitted_blocks(repos, store, &key.1, &blocks).await;
             if let Some(uid) = owner {
                 crate::service::fs::quota::release_upload(
                     repos,
                     uid,
-                    &repo_id,
+                    &key.1,
                     &upload_id.to_string(),
                 );
             }
+            dropped += 1;
         }
         dropped
     }
@@ -1449,5 +1466,38 @@ mod tests {
         );
 
         mgr.finish(SCOPE, repo, path).await;
+    }
+
+    /// A temp file that disappeared behind the manager's back is still forgotten:
+    /// leaving the entry would keep its budget charged and retry the unlink
+    /// forever.
+    #[tokio::test]
+    async fn a_missing_temp_file_is_still_forgotten() {
+        let mgr = capped_manager(0, 0).await;
+        let repo = "missing-temp-repo";
+        let path = "/gone.bin";
+        let tmp = mgr.get_or_create(SCOPE, repo, path, 10).await.unwrap();
+        fs::write(&tmp, b"x").await.unwrap();
+        {
+            let mut guard = mgr.inner.active.write().await;
+            let key = entry_key(SCOPE, repo, path);
+            guard.entries.get_mut(&key).unwrap().last_activity =
+                Instant::now() - std::time::Duration::from_secs(3600);
+        }
+        fs::remove_file(&tmp).await.unwrap();
+
+        let db = Arc::new(sea_orm::Database::connect("sqlite::memory:").await.unwrap());
+        let repos = crate::repository::Repositories::new_for_tests(db);
+        let block_dir = tempfile::tempdir().unwrap();
+        let store = infra::storage::new_block_store(block_dir.path());
+
+        let dropped = mgr
+            .cleanup_stale(&repos, std::time::Duration::from_secs(60), &store)
+            .await;
+        assert_eq!(dropped, 1);
+        assert!(
+            mgr.get_file_size(SCOPE, repo, path).await.is_none(),
+            "the entry must not stay after its file is gone"
+        );
     }
 }
