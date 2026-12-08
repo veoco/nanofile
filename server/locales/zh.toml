@@ -663,6 +663,7 @@ admin.detail_deferrable_yes = "空闲 {idle} 秒后启动，最多等待 {hours}
 admin.detail_deferrable_never_forced = "一直等到服务器空闲，不会强制执行"
 admin.detail_deferred = "当前在等待"
 admin.detail_deferred_for = "已等待服务器空闲 {minutes} 分钟"
+admin.detail_deferral_past_cap = "已超过延迟上限；该任务不会被强制运行"
 admin.detail_interrupt = "可中断"
 admin.detail_chunk = "在{unit}之间让出；单步超过 {ms}ms 时交还运行时"
 admin.detail_not_interruptible = "不可中断"

@@ -520,7 +520,10 @@ pub fn install_default_jobs(
         jobs.push(job_with_trigger(
             JobKey::GarbageCollection,
             Trigger::Periodic {
-                interval_secs: gc_config.interval_hours.saturating_mul(3600),
+                // `Config::validate` rejects a zero interval, but startup only
+                // warns and carries on: clamp here too, so a bad value cannot
+                // turn the pass into a once-a-second loop.
+                interval_secs: gc_config.interval_hours.saturating_mul(3600).max(60),
                 overlap: super::spec::OverlapPolicy::Skip,
             },
             {
@@ -588,6 +591,14 @@ pub fn install_default_jobs(
                                 report.moved_repos
                             ));
                         }
+                        ctx.set_detail("busy_repos", serde_json::json!(report.busy_repos));
+                        ctx.set_detail("failed_repos", serde_json::json!(report.failed_repos));
+                        ctx.set_detail(
+                            "incomplete_repos",
+                            serde_json::json!(report.incomplete_repos),
+                        );
+                        ctx.set_detail("moved_repos", serde_json::json!(report.moved_repos));
+                        ctx.set_detail("audited_repos", serde_json::json!(report.audited_repos));
                         Ok(Outcome::success(message, (removed > 0).then_some(removed)))
                     }
                 }

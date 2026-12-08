@@ -475,14 +475,26 @@ fn job_details(spec: &JobSpec, t: &I18n, deferred_since: Option<i64>) -> Vec<Det
     rows.push(detail("admin.detail_retry", retry_label(t, spec)));
     rows.push(detail("admin.detail_deferrable", deferral_label(t, spec)));
     if let Some(since) = deferred_since {
-        let minutes = chrono::Utc::now().timestamp().saturating_sub(since).max(0) / 60;
+        let waited = chrono::Utc::now().timestamp().saturating_sub(since).max(0);
         rows.push(detail(
             "admin.detail_deferred",
             t.trf(
                 "admin.detail_deferred_for",
-                &[("minutes", minutes.to_string())],
+                &[("minutes", (waited / 60).to_string())],
             ),
         ));
+        // A job that refuses to be forced and has waited past its cap will never
+        // run on a server that stays busy; "waiting" alone would hide that.
+        if let Some(quiet) = spec.quiet
+            && quiet.max_deferral_hours > 0
+            && !spec.force_safe
+            && waited >= i64::try_from(quiet.max_deferral_hours).unwrap_or(i64::MAX) * 3600
+        {
+            rows.push(detail(
+                "admin.detail_deferral_cap",
+                t.tr("admin.detail_deferral_past_cap").to_string(),
+            ));
+        }
     }
     rows.push(detail("admin.detail_interrupt", interrupt_label(t, spec)));
     rows.push(detail(
