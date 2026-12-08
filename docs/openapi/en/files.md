@@ -464,8 +464,8 @@ unknown, expired or foreign id is a `404`.
 `state` is `processing`, `completed` or `failed`. While the task is in flight
 `done_count` is `0`: the run records its completion, not per-entry progress, and
 a completed task reports `done_count` equal to `total`. `cancelable` is always
-`false`: a move is a single commit, and interrupting it would lose the entry, so
-there is nothing safe to cancel.
+`false`: a copy or a move runs to its commit without a checkpoint to stop at, so
+the server can only let it finish.
 
 **Seafile** — same route. The official reference also documents
 `DELETE /api/v2.1/copy-move-task/` to cancel; Nanofile does not implement

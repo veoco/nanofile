@@ -387,6 +387,6 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 }
 ```
 
-`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。
+`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：复制或移动会一直执行到提交，没有可安全停止的检查点，服务端只能让它执行完。
 
 **Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。

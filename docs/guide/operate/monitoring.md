@@ -61,7 +61,10 @@ process applies them.
   runs. Each row says when it runs and what it does, and carries the last run read
   back from the history. Open a row for lifetime counters and the policies: priority,
   concurrency cap, timeout, retry, whether it waits for a quiet server, how finely it
-  can be interrupted, and what a crash leaves behind.
+  can be interrupted, and what a crash leaves behind. The load-aware policies —
+  waiting for a quiet server, stepping aside under load, throttling — apply only while
+  `tasks.load_aware` is enabled, and it is off by default. A running job that declares a
+  checkpoint can be cancelled from the task list.
 
 Upgrades do not appear here: database and block-layout migrations run at startup,
 before the server listens, and a failed one prevents startup. What an upgrade can
