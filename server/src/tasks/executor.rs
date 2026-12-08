@@ -149,9 +149,14 @@ async fn attempt_once(
     store: &RunStore,
     run_id: &RunId,
 ) -> Result<Outcome, JobFailure> {
-    let body = (job.run)(ctx.clone(), params.as_ref().clone());
-    // Panic isolation: a body that panics must still land in a terminal state
-    // and release its slot.
+    // The body closure itself runs inside the guard too: a panic while it builds
+    // its future must land in the same terminal state as a panic inside it.
+    let body = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+        (job.run)(ctx.clone(), params.as_ref().clone())
+    })) {
+        Ok(body) => body,
+        Err(payload) => Box::pin(async move { Err(panic_failure(payload)) }),
+    };
     let guarded = AssertUnwindSafe(body).catch_unwind();
 
     let caught = match job.spec.timeout {
@@ -237,17 +242,20 @@ async fn sleep_opt(duration: Option<Duration>) {
 fn flatten(result: Caught) -> Result<Outcome, JobFailure> {
     match result {
         Ok(inner) => inner,
-        Err(payload) => {
-            let detail = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_string());
-            Err(JobFailure::App(base::error::AppError::internal(format!(
-                "job panicked: {detail}"
-            ))))
-        }
+        Err(payload) => Err(panic_failure(payload)),
     }
+}
+
+/// Turn a caught panic into a failure, keeping its message when readable.
+fn panic_failure(payload: Box<dyn std::any::Any + Send>) -> JobFailure {
+    let detail = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string());
+    JobFailure::App(base::error::AppError::internal(format!(
+        "job panicked: {detail}"
+    )))
 }
 
 /// Mark the run as executing. Returns when it started: the first attempt's
@@ -416,6 +424,37 @@ mod tests {
             store.get(&run.id).unwrap().state,
             JobState::Failed(_)
         ));
+    }
+
+    /// A body closure that panics before it produces a future lands in the
+    /// same terminal state as a panic inside the future.
+    #[tokio::test]
+    async fn a_panic_while_building_the_body_lands_in_failed() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        let job = job_with(
+            RetryPolicy::Never,
+            TimeoutPolicy::default(),
+            |_ctx, _p| -> Pin<Box<dyn Future<Output = Result<Outcome, JobFailure>> + Send>> {
+                panic!("boom at build")
+            },
+        );
+
+        let report = execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+        match &report.state {
+            JobState::Failed(message) => assert!(message.contains("panicked"), "got {message}"),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(store.get(&run.id).unwrap().state.is_terminal());
     }
 
     /// A panicking body lands in a terminal state, so its slot is released.
