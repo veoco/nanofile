@@ -74,6 +74,11 @@ const BODY_RECORD_GRACE: std::time::Duration = std::time::Duration::from_secs(2)
 /// attempt when it claims a row, so a body can fence its writes to this value.
 const INITIAL_JOURNAL_ATTEMPT: i32 = 1;
 
+/// One recovery read at start-up, and the hard stop on how many such pages a
+/// single pass may walk.
+const RECOVERY_PAGE: u64 = 50;
+const RECOVERY_MAX_PAGES: usize = 100;
+
 /// Reports a database pool's occupancy as `(in use, maximum)`.
 pub type DbProbe = Arc<dyn Fn() -> (u64, u64) + Send + Sync>;
 
@@ -736,8 +741,11 @@ impl TaskSystem {
         };
         let now = chrono::Utc::now().timestamp();
         let lease = crate::tasks::queue::QueuePolicy::DEFAULT;
-        loop {
-            let rows = match journal.recoverable(i64::MAX, 50).await {
+        // A page that moves nothing means another owner has the rows, and a page
+        // that fails to write must stop rather than re-claim its own row on the
+        // next read: either way, spinning here would replay work.
+        for _ in 0..RECOVERY_MAX_PAGES {
+            let rows = match journal.recoverable(i64::MAX, RECOVERY_PAGE).await {
                 Ok(rows) => rows,
                 Err(e) => {
                     tracing::warn!("could not read the run journal for recovery: {e}");
@@ -748,11 +756,13 @@ impl TaskSystem {
                 return;
             }
             if !self.recover_rows(journal.as_ref(), rows, now, lease).await {
-                // A full page with nothing claimed means another process owns
-                // these rows; stop instead of spinning on them.
                 return;
             }
         }
+        tracing::warn!(
+            pages = RECOVERY_MAX_PAGES,
+            "stopped recovering durable runs at the page cap"
+        );
     }
 
     /// Replay one page of recoverable rows, returning whether anything moved.
@@ -777,17 +787,19 @@ impl TaskSystem {
                 continue;
             }
             let Some(key) = JobKey::from_slug(&row.kind) else {
-                let _ = journal
-                    .finish(
-                        &row.id,
-                        row.attempt,
-                        "interrupted",
-                        Some("no job is registered under this name any more"),
-                        None,
-                        None,
-                        now,
-                    )
-                    .await;
+                if !Self::close_recovered_row(
+                    journal,
+                    &row.id,
+                    row.attempt,
+                    "interrupted",
+                    Some("no job is registered under this name any more"),
+                    None,
+                    now,
+                )
+                .await
+                {
+                    return false;
+                }
                 progressed = true;
                 continue;
             };
@@ -795,17 +807,19 @@ impl TaskSystem {
                 .job(key)
                 .is_some_and(|job| job.spec.durability == Durability::Durable);
             if !replayable {
-                let _ = journal
-                    .finish(
-                        &row.id,
-                        row.attempt,
-                        "interrupted",
-                        Some("this job is not safe to replay"),
-                        None,
-                        None,
-                        now,
-                    )
-                    .await;
+                if !Self::close_recovered_row(
+                    journal,
+                    &row.id,
+                    row.attempt,
+                    "interrupted",
+                    Some("this job is not safe to replay"),
+                    None,
+                    now,
+                )
+                .await
+                {
+                    return false;
+                }
                 progressed = true;
                 continue;
             }
@@ -820,8 +834,10 @@ impl TaskSystem {
                 Ok(true) => progressed = true,
                 Ok(false) => continue,
                 Err(e) => {
+                    // A claim that cannot be written is not going to succeed on
+                    // the same row in a tight loop; stop this pass instead.
                     tracing::warn!(run = %row.id, "could not claim a run for recovery: {e}");
-                    continue;
+                    return false;
                 }
             }
 
@@ -851,36 +867,73 @@ impl TaskSystem {
             {
                 Ok(_) => {
                     // The old attempt is closed as interrupted, so the next
-                    // start does not read it as pending work.
-                    let _ = journal
-                        .finish(
-                            &row.id,
-                            row.attempt.saturating_add(1),
-                            "interrupted",
-                            Some("recovered after a restart"),
-                            row.processed,
-                            None,
-                            now,
-                        )
-                        .await;
+                    // start does not read it as pending work. A write that fails
+                    // here would make the next read re-claim and replay the row
+                    // again, so this pass stops instead.
+                    if !Self::close_recovered_row(
+                        journal,
+                        &row.id,
+                        row.attempt.saturating_add(1),
+                        "interrupted",
+                        Some("recovered after a restart"),
+                        row.processed,
+                        now,
+                    )
+                    .await
+                    {
+                        return false;
+                    }
                     tracing::info!(job = %row.kind, run = %row.id, "recovered a durable run");
                 }
                 Err(e) => {
-                    let _ = journal
-                        .finish(
-                            &row.id,
-                            row.attempt.saturating_add(1),
-                            "failed",
-                            Some(&format!("could not be recovered: {e}")),
-                            None,
-                            None,
-                            now,
-                        )
-                        .await;
+                    if !Self::close_recovered_row(
+                        journal,
+                        &row.id,
+                        row.attempt.saturating_add(1),
+                        "failed",
+                        Some(&format!("could not be recovered: {e}")),
+                        None,
+                        now,
+                    )
+                    .await
+                    {
+                        return false;
+                    }
                 }
             }
         }
         progressed
+    }
+
+    /// Close a recovered row, reporting whether it was written. Every close in
+    /// the recovery pass has to fail closed: an unwritten row is a row the next
+    /// read returns again, and re-claiming it would replay the work.
+    async fn close_recovered_row(
+        journal: &dyn crate::repository::job_run::JobRunRepository,
+        id: &str,
+        expected_attempt: i32,
+        phase: &str,
+        error: Option<&str>,
+        processed: Option<i64>,
+        now: i64,
+    ) -> bool {
+        match journal
+            .finish(id, expected_attempt, phase, error, processed, None, now)
+            .await
+        {
+            Ok(true) => true,
+            Ok(false) => {
+                tracing::warn!(
+                    run = %id,
+                    "a recovered row no longer belongs to this recovery pass"
+                );
+                false
+            }
+            Err(e) => {
+                tracing::warn!(run = %id, "could not close a recovered run: {e}");
+                false
+            }
+        }
     }
 
     /// Fill the lifetime counters a restart emptied, from the journal.
