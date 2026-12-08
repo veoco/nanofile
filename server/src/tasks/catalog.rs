@@ -51,6 +51,9 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "file",
             }),
+            // Request-scoped but long: under load it steps aside at a file
+            // boundary instead of only slowing down.
+            spike: SpikePolicy::Yield,
             force_safe: true,
             idempotent: true,
             ..client_job(key, "reindex")
@@ -88,6 +91,7 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "file",
             }),
+            spike: SpikePolicy::Yield,
             force_safe: false,
             // An upload is waiting for the file to be searchable, so this is
             // never deferred; the backfill is the pass that waits for idle.
@@ -140,11 +144,11 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "file",
             }),
+            spike: SpikePolicy::Yield,
             force_safe: false,
             quiet: Some(QuietPolicy {
                 min_idle_for_secs: 30,
                 max_deferral_hours: 0,
-                on_spike: SpikePolicy::Yield,
             }),
             idempotent: true,
         },
@@ -176,6 +180,7 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "file",
             }),
+            spike: SpikePolicy::Yield,
             force_safe: false,
             quiet: None,
             idempotent: true,
@@ -203,11 +208,11 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "file",
             }),
+            spike: SpikePolicy::Yield,
             force_safe: false,
             quiet: Some(QuietPolicy {
                 min_idle_for_secs: 30,
                 max_deferral_hours: 0,
-                on_spike: SpikePolicy::Yield,
             }),
             idempotent: true,
         },
@@ -236,10 +241,10 @@ pub fn policy(key: JobKey) -> JobSpec {
             }),
             // Interruptible at a repository boundary.
             resumable: true,
+            spike: SpikePolicy::Yield,
             quiet: Some(QuietPolicy {
                 min_idle_for_secs: 60,
                 max_deferral_hours: 24,
-                on_spike: SpikePolicy::Yield,
             }),
             ..housekeeping(key, "gc", Trigger::Manual)
         },
@@ -257,11 +262,9 @@ pub fn policy(key: JobKey) -> JobSpec {
             }),
             // Interruptible at a repository boundary.
             resumable: true,
-            quiet: Some(QuietPolicy {
-                min_idle_for_secs: 30,
-                max_deferral_hours: 0,
-                on_spike: SpikePolicy::Throttle,
-            }),
+            // Submitted by hand, so there is nothing to defer at start; under
+            // load it slows its batches instead.
+            spike: SpikePolicy::Throttle,
             ..housekeeping(key, "usage reconcile", Trigger::Manual)
         },
         JobKey::BlockEncryptionConvert => JobSpec {
@@ -276,13 +279,9 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "batch",
             }),
-            // Optional work: it may wait indefinitely, so the deferral cap is
-            // zero — never force it.
-            quiet: Some(QuietPolicy {
-                min_idle_for_secs: 30,
-                max_deferral_hours: 0,
-                on_spike: SpikePolicy::Throttle,
-            }),
+            // The startup path and the operator decide when it runs; under load
+            // it slows its batches rather than parking.
+            spike: SpikePolicy::Throttle,
             // The pass checkpoints between batches and records each finished
             // repository, so a cancel stops it at a safe point and a restart
             // resumes from the progress log instead of repeating the walk.
@@ -333,6 +332,7 @@ fn client_job(key: JobKey, name: &'static str) -> JobSpec {
         resumable: false,
         cancellable: false,
         chunkable: None,
+        spike: SpikePolicy::Continue,
         force_safe: false,
         quiet: None,
         idempotent: false,
@@ -365,6 +365,7 @@ fn housekeeping(key: JobKey, name: &'static str, trigger: Trigger) -> JobSpec {
         resumable: false,
         cancellable: false,
         chunkable: None,
+        spike: SpikePolicy::Continue,
         force_safe: false,
         // Latency-sensitive jobs must never be gated on idle; the rest are
         // cheap enough that gating would not pay for itself.
@@ -420,6 +421,23 @@ mod tests {
     }
 
     /// Deferral is only declared where something can act on it.
+    /// The reaction to load is declared per job, not inferred from whether it
+    /// has a quiet policy: a hand-submitted pass can throttle without deferring.
+    #[test]
+    fn only_the_passes_that_should_park_declare_yield() {
+        assert_eq!(policy(JobKey::GarbageCollection).spike, SpikePolicy::Yield);
+        assert_eq!(policy(JobKey::IndexBackfill).spike, SpikePolicy::Yield);
+        assert_eq!(policy(JobKey::UsageReconcile).spike, SpikePolicy::Throttle);
+        assert_eq!(
+            policy(JobKey::BlockEncryptionConvert).spike,
+            SpikePolicy::Throttle
+        );
+        assert_eq!(policy(JobKey::Copy).spike, SpikePolicy::Continue);
+        // A manual-only pass cannot be deferred, so it declares no quiet policy.
+        assert!(policy(JobKey::UsageReconcile).quiet.is_none());
+        assert!(policy(JobKey::BlockEncryptionConvert).quiet.is_none());
+    }
+
     /// A job says it can be interrupted without harm only if it has the
     /// checkpoint that interruption would land on.
     #[test]

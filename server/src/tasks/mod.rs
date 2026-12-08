@@ -1650,8 +1650,7 @@ pub mod test_support {
 #[cfg(test)]
 mod tests {
     use self::spec::{
-        ChunkPolicy, Dedup, Durability, JobSpec, QuietPolicy, RetryPolicy, SpikePolicy,
-        TimeoutPolicy, Trigger,
+        ChunkPolicy, Dedup, Durability, JobSpec, QuietPolicy, RetryPolicy, TimeoutPolicy, Trigger,
     };
     use super::*;
 
@@ -3064,7 +3063,6 @@ mod tests {
                     quiet: Some(QuietPolicy {
                         min_idle_for_secs: 1,
                         max_deferral_hours: 1,
-                        on_spike: SpikePolicy::Yield,
                     }),
                     idempotent: true,
                     retry: RetryPolicy::Never,

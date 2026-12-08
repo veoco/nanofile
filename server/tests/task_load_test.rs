@@ -16,7 +16,7 @@ use server::tasks::registry::RegisteredJob;
 use server::tasks::run::{JobState, Outcome, Params, Viewer};
 use server::tasks::spec::{
     ChunkPolicy, Dedup, Durability, History, JobKey, JobSpec, Priority, Resource, RetryPolicy,
-    TimeoutPolicy, Trigger, Visibility,
+    SpikePolicy, TimeoutPolicy, Trigger, Visibility,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -84,6 +84,7 @@ fn heavy_spec() -> JobSpec {
             max_chunk_ms: CHUNK.as_millis() as u64,
             unit: "chunk",
         }),
+        spike: SpikePolicy::Yield,
         force_safe: true,
         quiet: None,
         idempotent: true,

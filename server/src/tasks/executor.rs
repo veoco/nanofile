@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::context::{BudgetSignal, JobContext, LivenessTick, ProgressSink};
 use super::registry::RegisteredJob;
 use super::run::{JobFailure, JobRun, JobState, Outcome, Params, RunId};
-use super::spec::{SpikePolicy, TimeoutPolicy};
+use super::spec::TimeoutPolicy;
 use super::store::RunStore;
 
 /// How often progress writes are coalesced for one run.
@@ -49,11 +49,7 @@ pub async fn execute(
         PROGRESS_THROTTLE,
         tick.clone(),
     );
-    // A job that declared no reaction still parks when it can be interrupted;
-    // only an explicit Throttle/Continue declaration opts out.
-    let spike = spec
-        .quiet
-        .map_or(SpikePolicy::Yield, |quiet| quiet.on_spike);
+    let spike = spec.spike;
     let ctx = JobContext::new(
         run.id.clone(),
         spec.key,
@@ -326,8 +322,8 @@ mod tests {
     use super::*;
     use crate::tasks::run::Origin;
     use crate::tasks::spec::{
-        Dedup, Durability, History, JobKey, JobSpec, Priority, Resource, RetryPolicy, Trigger,
-        Visibility,
+        Dedup, Durability, History, JobKey, JobSpec, Priority, Resource, RetryPolicy, SpikePolicy,
+        Trigger, Visibility,
     };
     use crate::tasks::store::RunLimits;
     use std::pin::Pin;
@@ -362,6 +358,7 @@ mod tests {
                 resumable: true,
                 cancellable: true,
                 chunkable: None,
+                spike: SpikePolicy::Yield,
                 force_safe: false,
                 quiet: None,
                 idempotent: true,

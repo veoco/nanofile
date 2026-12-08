@@ -137,6 +137,7 @@ mod tests {
             resumable: false,
             cancellable: false,
             chunkable: None,
+            spike: SpikePolicy::Continue,
             force_safe: false,
             quiet: None,
             idempotent: true,
@@ -189,7 +190,6 @@ mod tests {
         bad.spec.quiet = Some(QuietPolicy {
             min_idle_for_secs: 30,
             max_deferral_hours: 24,
-            on_spike: SpikePolicy::Yield,
         });
         // No chunk policy, so the quiet policy could never act.
         assert_eq!(
@@ -208,7 +208,6 @@ mod tests {
         good.spec.quiet = Some(QuietPolicy {
             min_idle_for_secs: 30,
             max_deferral_hours: 24,
-            on_spike: SpikePolicy::Yield,
         });
         assert!(registry.register(good).is_ok());
     }

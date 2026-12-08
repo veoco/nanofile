@@ -293,7 +293,6 @@ pub struct QuietPolicy {
     /// After this long spent deferred, run anyway — unless the job is not
     /// `force_safe`, then report instead. `0` means never force (optional work).
     pub max_deferral_hours: u64,
-    pub on_spike: SpikePolicy,
 }
 
 /// How long a run may take, and how long it may stall. A single wall-clock
@@ -450,6 +449,10 @@ pub struct JobSpec {
     pub cancellable: bool,
     /// `None` means the job cannot honour a `QuietPolicy`.
     pub chunkable: Option<ChunkPolicy>,
+    /// What to do when load rises around a running job. Independent of
+    /// [`QuietPolicy`], which is about when the job may start: a pass submitted
+    /// by hand can be throttled without ever being deferred.
+    pub spike: SpikePolicy,
     /// Whether `max_deferral` may force this job to run while the server is busy;
     /// `false` where a forced run is unsafe (GC racing a concurrent upload).
     pub force_safe: bool,
@@ -583,6 +586,7 @@ mod tests {
             resumable: false,
             cancellable: false,
             chunkable: None,
+            spike: SpikePolicy::Continue,
             force_safe: false,
             quiet: None,
             idempotent: true,
@@ -596,7 +600,6 @@ mod tests {
         s.quiet = Some(QuietPolicy {
             min_idle_for_secs: 30,
             max_deferral_hours: 24,
-            on_spike: SpikePolicy::Yield,
         });
         assert_eq!(
             s.validate(),
@@ -623,7 +626,6 @@ mod tests {
         s.quiet = Some(QuietPolicy {
             min_idle_for_secs: 30,
             max_deferral_hours: 24,
-            on_spike: SpikePolicy::Yield,
         });
         assert_eq!(
             s.validate(),
