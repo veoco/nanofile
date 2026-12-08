@@ -92,16 +92,17 @@ pub async fn reindex(
     let _ = state.text_indexer()?;
 
     let rl_key = format!("reindex:{}", auth.user_id);
-    // Two-phase on purpose: the slot is consumed only once the task has been
-    // accepted. Recording at submit time (the late check below) keeps the
-    // budget coupled to work actually queued; a rejected dedup does not spend it.
-    if state.auth_limiters.reindex.is_limited(&rl_key) {
+    // Reserve the slot before the fallible submit, atomically: checking and
+    // recording in two steps let concurrent requests each see the same free
+    // budget. The slot is refunded below when the task system refuses the run,
+    // so only work that was actually queued is charged.
+    if !state.auth_limiters.reindex.check_and_record(&rl_key) {
         return Err(AppError::TooManyRequests);
     }
 
     // Per-repo dedup: only one reindex at a time per repo, enforced by the task
     // system from the job's declared dedup key — no second map to keep in step.
-    let task_id = state
+    let submitted = state
         .tasks
         .submit_with_details(
             JobKey::Reindex,
@@ -111,10 +112,14 @@ pub async fn reindex(
             None,
             vec![("repo_id", serde_json::json!(req.repo_id.clone()))],
         )
-        .await?;
-
-    // Dedup passed — consume a rate-limit slot.
-    state.auth_limiters.reindex.record_attempt(&rl_key);
+        .await;
+    let task_id = match submitted {
+        Ok(task_id) => task_id,
+        Err(error) => {
+            state.auth_limiters.reindex.release_one(&rl_key);
+            return Err(error);
+        }
+    };
 
     Ok(Json(ReindexResponse {
         status: "ok".to_string(),

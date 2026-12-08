@@ -110,6 +110,27 @@ impl GenericRateLimiter {
         true
     }
 
+    /// Give back the most recent attempt recorded under `key`.
+    ///
+    /// For a caller that reserves its slot before fallible work: a refused
+    /// submission must not spend the caller's budget. The newest entry is the
+    /// one this request recorded; if two concurrent releases interleave they may
+    /// refund each other's slot, which keeps the count bounded while never
+    /// charging work that was not queued.
+    pub fn release_one(&self, key: &str) {
+        if self.disabled() {
+            return;
+        }
+        let mut map = self.lock();
+        let Some(entries) = map.get_mut(key) else {
+            return;
+        };
+        entries.pop();
+        if entries.is_empty() {
+            map.remove(key);
+        }
+    }
+
     pub fn clear(&self, key: &str) {
         let mut map = self.lock();
         map.remove(key);
@@ -119,6 +140,20 @@ impl GenericRateLimiter {
 #[cfg(test)]
 mod tests {
     use super::{GenericRateLimiter, MAX_KEYS};
+
+    /// A slot reserved before fallible work can be given back, so a rejected
+    /// submission does not consume the caller's budget.
+    #[test]
+    fn a_released_slot_can_be_used_again() {
+        let limiter = GenericRateLimiter::new(1, 3600);
+        assert!(limiter.check_and_record("k"));
+        assert!(!limiter.check_and_record("k"), "the budget is one");
+        limiter.release_one("k");
+        assert!(
+            limiter.check_and_record("k"),
+            "the released slot is available again"
+        );
+    }
 
     /// Raising the budget takes effect immediately without forgetting who has been trying:
     /// a save that cleared counters would clear every lockout.
