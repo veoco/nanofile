@@ -212,7 +212,8 @@ pub enum Trigger {
     },
     /// Never runs on its own; only when an administrator triggers it.
     Manual,
-    /// Runs once at startup as a background job, not blocking `AppState` construction.
+    /// Reserved for work started at boot; the startup passes are submitted
+    /// explicitly by the server's construction path, which knows when to do it.
     StartupOnly,
     /// Submitted by a request. The handler owns admission, not the clock.
     OnDemand,
@@ -225,9 +226,10 @@ pub enum OverlapPolicy {
     /// Leave the tick unserved: a job that cannot keep up should not pile up.
     #[default]
     Skip,
-    /// Start anyway, bounded by `max_concurrent`.
+    /// Start anyway, bounded by `max_concurrent`. The run queues behind the
+    /// job's own permit, exactly like `Allow`; the two differ in declared intent.
     Queue,
-    /// Always start a fresh run.
+    /// Always start a fresh run, bounded by `max_concurrent`.
     Allow,
 }
 
@@ -429,8 +431,9 @@ pub struct JobSpec {
     pub resource: Resource,
     /// Simultaneous runs of *this* job.
     pub max_concurrent: usize,
-    /// How many queued runs may exist per submitter before a 429. `0` means
-    /// unlimited (bounded only by the store's retention).
+    /// How many active runs of this job one submitter may have before a 429;
+    /// `0` means unlimited. No catalog job sets a limit today, so the global and
+    /// per-user admission caps are what bound submissions.
     pub queue_depth: usize,
     pub timeout: TimeoutPolicy,
     pub retry: RetryPolicy,
