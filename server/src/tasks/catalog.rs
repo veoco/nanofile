@@ -12,6 +12,13 @@ use super::spec::{
     Resource, RetryPolicy, SpikePolicy, TimeoutPolicy, Trigger, Visibility,
 };
 
+/// How long a housekeeping pass may run in total.
+///
+/// These bodies are idempotent and usually finish in seconds; the ceiling is
+/// only there so a pass wedged on a database or a filesystem cannot hold the
+/// job's single run slot, which would silently skip every later tick.
+const HOUSEKEEPING_MAX_SECS: u64 = 1800;
+
 fn fixed_timer(interval_secs: u64) -> Trigger {
     Trigger::Periodic {
         interval_secs,
@@ -351,7 +358,7 @@ fn housekeeping(key: JobKey, name: &'static str, trigger: Trigger) -> JobSpec {
         queue_depth: 0,
         timeout: TimeoutPolicy {
             no_progress_for_secs: None,
-            max_total_secs: None,
+            max_total_secs: Some(HOUSEKEEPING_MAX_SECS),
         },
         retry: RetryPolicy::Never,
         dedup: Dedup::None,
@@ -581,6 +588,24 @@ mod tests {
                 policy(key).history,
                 History::EveryRun,
                 "{key:?} is submitted by a caller and must leave a row"
+            );
+        }
+    }
+
+    /// A housekeeping pass that hangs must not own the job's only run slot
+    /// forever: the ceiling is what makes the skipped ticks recoverable.
+    #[test]
+    fn every_housekeeping_pass_has_a_ceiling() {
+        for key in [
+            JobKey::TokenExpiryCheck,
+            JobKey::PasswordCacheCleanup,
+            JobKey::ExpiredDataCleanup,
+            JobKey::IndexCommit,
+            JobKey::ZipTaskCleanup,
+        ] {
+            assert!(
+                policy(key).timeout.max_total_secs.is_some(),
+                "{key:?} can hang forever and skip every later tick"
             );
         }
     }

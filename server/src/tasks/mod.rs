@@ -1537,7 +1537,9 @@ impl TaskSystem {
             return false;
         }
         if overlap == OverlapPolicy::Skip && self.inner.store.count_active(job.key(), None) > 0 {
-            tracing::debug!(
+            // A warning rather than debug: a skipped tick is how a wedged run
+            // hides, and the default log level would keep that invisible.
+            tracing::warn!(
                 job = job.name(),
                 "skipping a tick: the previous run is still active"
             );
