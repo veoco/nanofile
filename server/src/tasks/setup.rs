@@ -328,7 +328,7 @@ pub fn install_default_jobs(
         let repos = repos.clone();
         let block_store = block_store.clone();
         let temp_file_manager = temp_file_manager.clone();
-        move |_ctx, _params| {
+        move |ctx, _params| {
             let db = db.clone();
             let repos = repos.clone();
             let block_store = block_store.clone();
@@ -369,10 +369,23 @@ pub fn install_default_jobs(
                     "expired upload links",
                     repos.upload_link.delete_expired(now).await,
                 );
-                part(
-                    "stale file locks",
-                    crate::fs::core::prune_all_stale_file_locks(repos.as_ref(), db.as_ref()).await,
-                );
+                // One unreadable library must not stop the sweep for the rest: the
+                // count of unreadable libraries is part of the report.
+                match crate::fs::core::prune_all_stale_file_locks(repos.as_ref(), db.as_ref())
+                    .await
+                {
+                    Ok((count, unreadable)) => {
+                        removed += count;
+                        if unreadable > 0 {
+                            parts.push(format!(
+                                "{count} stale file locks ({unreadable} libraries unreadable)"
+                            ));
+                        } else {
+                            parts.push(format!("{count} stale file locks"));
+                        }
+                    }
+                    Err(e) => failures.push(format!("stale file locks ({e})")),
+                }
 
                 if temp_upload_ttl_hours > 0 {
                     let ttl = Duration::from_secs(temp_upload_ttl_hours.saturating_mul(3600));
@@ -391,7 +404,7 @@ pub fn install_default_jobs(
                     parts.push(format!("{expired_reservations} expired reservations"));
                 }
 
-                cleanup_outcome(&parts, &failures, removed)
+                cleanup_outcome(&ctx, &parts, &failures, removed)
             }
         }
     }));
@@ -910,17 +923,33 @@ pub fn install_default_jobs(
 
 /// What an expired-data pass reports: every part is named, including one that
 /// could not be run, so a failed part never hides what the others did.
+///
+/// Only a pass where every part failed is a failed run. A partial pass already
+/// committed the deletions it did make, so it reports success with the failures
+/// named and keeps its count: marking it failed would both hide the work done and
+/// drop the only number that says how much was cleaned up.
 fn cleanup_outcome(
+    ctx: &crate::tasks::context::JobContext,
     parts: &[String],
     failures: &[String],
     removed: u64,
 ) -> Result<Outcome, JobFailure> {
     if !failures.is_empty() {
-        return Err(JobFailure::App(base::error::AppError::Internal(format!(
-            "removed {}; could not clean up {}",
-            parts.join(", "),
-            failures.join(", ")
-        ))));
+        ctx.set_detail("failed_parts", serde_json::json!(failures.len()));
+        if parts.is_empty() {
+            return Err(JobFailure::App(base::error::AppError::Internal(format!(
+                "could not clean up {}",
+                failures.join(", ")
+            ))));
+        }
+        return Ok(Outcome::success(
+            format!(
+                "Removed {}; could not clean up {}",
+                parts.join(", "),
+                failures.join(", ")
+            ),
+            Some(removed),
+        ));
     }
     Ok(if removed > 0 {
         Outcome::success(format!("Removed {}", parts.join(", ")), Some(removed))
@@ -1101,11 +1130,12 @@ mod tests {
     /// Every part is named, so the report says what the pass looked at.
     #[test]
     fn a_pass_that_removed_something_reports_each_part() {
+        let ctx = crate::tasks::test_support::cancelled_context();
         let parts = vec![
             "3 expired tokens".to_string(),
             "2 expired share links".to_string(),
         ];
-        let outcome = cleanup_outcome(&parts, &[], 5).unwrap();
+        let outcome = cleanup_outcome(&ctx, &parts, &[], 5).unwrap();
         assert_eq!(
             outcome.message,
             "Removed 3 expired tokens, 2 expired share links"
@@ -1118,11 +1148,12 @@ mod tests {
     /// part, including one that is switched off.
     #[test]
     fn a_pass_with_nothing_to_do_says_what_it_checked() {
+        let ctx = crate::tasks::test_support::cancelled_context();
         let parts = vec![
             "0 expired tokens".to_string(),
             "temporary uploads never expire".to_string(),
         ];
-        let outcome = cleanup_outcome(&parts, &[], 0).unwrap();
+        let outcome = cleanup_outcome(&ctx, &parts, &[], 0).unwrap();
         assert!(outcome.idle);
         assert_eq!(
             outcome.message,
@@ -1130,21 +1161,46 @@ mod tests {
         );
     }
 
-    /// One part failing must not hide what the others did: the error names both.
+    /// One part failing must not hide what the others did. The deletions the
+    /// pass did make are already committed, so the run succeeds and keeps its
+    /// count while naming the part that failed.
     #[test]
     fn a_failing_part_does_not_hide_the_others() {
+        let ctx = crate::tasks::test_support::cancelled_context();
         let parts = vec!["3 expired tokens".to_string()];
         let failures = vec!["expired share links (the database is locked)".to_string()];
-        let failure = cleanup_outcome(&parts, &failures, 3).unwrap_err();
-        let message = failure.into_state();
-        let JobState::Failed(message) = message else {
-            panic!("a failed part is a failed run: {message:?}");
-        };
-        assert!(message.contains("3 expired tokens"), "{message}");
+        let outcome = cleanup_outcome(&ctx, &parts, &failures, 3).unwrap();
+        assert!(!outcome.idle);
+        assert_eq!(outcome.processed, Some(3));
         assert!(
-            message.contains("expired share links (the database is locked)"),
-            "{message}"
+            outcome.message.contains("3 expired tokens"),
+            "{}",
+            outcome.message
         );
+        assert!(
+            outcome
+                .message
+                .contains("expired share links (the database is locked)"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    /// A pass where nothing could be cleaned up is a failure, and its message
+    /// names every part that failed.
+    #[test]
+    fn a_pass_that_cleaned_up_nothing_fails() {
+        let ctx = crate::tasks::test_support::cancelled_context();
+        let failures = vec![
+            "expired tokens (the database is locked)".to_string(),
+            "stale file locks (the database is locked)".to_string(),
+        ];
+        let failure = cleanup_outcome(&ctx, &[], &failures, 0).unwrap_err();
+        let JobState::Failed(message) = failure.into_state() else {
+            panic!("a pass that cleaned nothing is a failed run");
+        };
+        assert!(message.contains("expired tokens"), "{message}");
+        assert!(message.contains("stale file locks"), "{message}");
     }
 
     /// A pass that only dropped documents whose path left the tree did work; it

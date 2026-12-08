@@ -198,26 +198,43 @@ pub async fn prune_stale_file_locks(
         Err(e) => return Err(e),
     };
 
-    let mut removed = 0u64;
-    for lock in locks {
-        let key = lock_path_key(&lock.path);
-        let exists = match &head_root {
-            Some(root) if !key.is_empty() => {
-                match crate::fs::core::resolve_fs_id(repos, repo_id, root, key).await {
-                    Ok(_) => true,
-                    Err(AppError::NotFound(_)) => false,
-                    Err(e) => return Err(e),
-                }
-            }
-            _ => false,
-        };
-        if !exists {
-            repos
-                .locked_file
-                .delete_by_repo_and_path(repo_id, &lock.path)
-                .await?;
-            removed += 1;
+    // One shared walk for all the library's lock paths: resolving each one on its
+    // own cost a query per path segment, which made this the slowest part of the
+    // cleanup pass on a library with many locks.
+    let keys: Vec<&str> = locks.iter().map(|lock| lock_path_key(&lock.path)).collect();
+    let exists: Vec<bool> = match &head_root {
+        Some(root) => {
+            let targets: Vec<(String, String)> = keys
+                .iter()
+                .filter(|key| !key.is_empty())
+                .map(|key| (root.clone(), (*key).to_string()))
+                .collect();
+            let mut resolved = crate::fs::core::resolve_fs_ids_batch(repos, repo_id, &targets)
+                .await?
+                .into_iter();
+            keys.iter()
+                .map(|key| {
+                    if key.is_empty() {
+                        false
+                    } else {
+                        resolved.next().is_some_and(|fs_id| fs_id.is_some())
+                    }
+                })
+                .collect()
         }
+        None => vec![false; locks.len()],
+    };
+
+    let mut removed = 0u64;
+    for (lock, exists) in locks.iter().zip(exists) {
+        if exists {
+            continue;
+        }
+        repos
+            .locked_file
+            .delete_by_repo_and_path(repo_id, &lock.path)
+            .await?;
+        removed += 1;
     }
 
     if removed > 0 {
@@ -229,15 +246,30 @@ pub async fn prune_stale_file_locks(
 }
 
 /// Sweep every library that still has locks; the periodic cleanup's entry point.
+///
+/// One unreadable library is reported and skipped rather than failing the whole
+/// sweep: the other libraries still need their stale locks removed.
+///
+/// Returns `(removed, unreadable_libraries)`.
 pub async fn prune_all_stale_file_locks(
     repos: &Repositories,
     db: &DatabaseConnection,
-) -> Result<u64, AppError> {
+) -> Result<(u64, usize), AppError> {
     let mut removed = 0u64;
+    let mut unreadable = 0usize;
     for repo_id in repos.locked_file.find_repo_ids().await? {
-        removed += prune_stale_file_locks(repos, db, &repo_id).await?;
+        match prune_stale_file_locks(repos, db, &repo_id).await {
+            Ok(count) => removed += count,
+            Err(e) => {
+                tracing::warn!(
+                    repo_id = %repo_id,
+                    "could not clean up stale file locks: {e}"
+                );
+                unreadable += 1;
+            }
+        }
     }
-    Ok(removed)
+    Ok((removed, unreadable))
 }
 
 /// Upsert the repo's lock timestamp (clients use it for cache invalidation).
