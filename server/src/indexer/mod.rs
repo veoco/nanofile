@@ -730,6 +730,10 @@ impl TextIndexer {
         writer
             .commit()
             .map_err(|e| AppError::internal(format!("index commit: {e}")))?;
+        // The purge committed every pending write too; leaving the counter high
+        // would make the next IndexCommit fsync an empty index again and record a
+        // successful run for it.
+        self.pending.store(0, Ordering::Relaxed);
         Ok(())
     }
 

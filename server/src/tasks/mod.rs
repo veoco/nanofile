@@ -436,11 +436,12 @@ impl TaskSystem {
             },
         )?;
 
-        // Written down before it starts so a crash leaves a row: `Audit` is
-        // closed by recovery, `Durable` is resumed, a `Memory` or idle
-        // `Notable` run is not recorded at all. The condition has to match the
-        // terminal write below, or an `Audit` job's finish updates a row that
-        // was never inserted and the journal stays empty.
+        // Written down before it starts so a crash leaves a row: a `Durable`
+        // run is resumed, while an `Audit` run with every-run history is closed
+        // as interrupted by recovery. A `Memory` job, an idle `Notable` tick and
+        // a `Failures` job's success are not recorded at all. The condition has
+        // to match the terminal write below, or a job's finish updates a row
+        // that was never inserted and the journal stays empty.
         let journaled_from_the_start =
             job.spec.durability >= Durability::Audit && job.spec.history.journals_from_the_start();
         if let Some(journal) = self.journal()

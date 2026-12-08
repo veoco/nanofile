@@ -1411,10 +1411,17 @@ async fn run_server(
         mgr.shutdown().await;
     }
 
-    if let Some(ref indexer) = state.indexer
-        && let Err(e) = indexer.commit()
-    {
-        tracing::error!("Failed to commit indexer during shutdown: {e}");
+    if let Some(ref indexer) = state.indexer {
+        // A commit wedged on fsync must not hold the restart open: this is the
+        // last step of shutdown, and the debounced commits already wrote the
+        // documents. A timeout loses at most the trailing writes, which the next
+        // start re-indexes.
+        match tokio::time::timeout(std::time::Duration::from_secs(30), indexer.commit_async()).await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::error!("Failed to commit indexer during shutdown: {e}"),
+            Err(_) => tracing::error!("Timed out committing the indexer during shutdown"),
+        }
     }
 
     // DB connection is dropped when `state` goes out of scope;
