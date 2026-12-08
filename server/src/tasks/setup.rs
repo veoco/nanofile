@@ -674,7 +674,7 @@ pub fn install_default_jobs(
                             report.counts.skipped,
                             report.counts.failed,
                             0,
-                            0,
+                            report.skipped_repos,
                             report.counts.total(),
                             "image",
                             "nothing to tag",

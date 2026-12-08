@@ -171,6 +171,9 @@ impl ScanCounts {
 pub struct BackfillReport {
     pub repos_scanned: u64,
     pub files_checked: u64,
+    /// Libraries the pass could not read; reported rather than silently leaving
+    /// their images untagged.
+    pub skipped_repos: u64,
     pub counts: ScanCounts,
 }
 
@@ -658,51 +661,88 @@ impl FaceTagService {
         if repos.is_empty() {
             return Ok(BackfillReport::default());
         }
-        let start = {
-            let mut cursor = cursor
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let start = *cursor % repos.len();
-            *cursor = (start + 1) % repos.len();
-            start
-        };
+        // A stable order keeps the cursor meaningful while libraries come and go.
+        let mut repos = repos;
+        repos.sort_by(|a, b| a.id.cmp(&b.id));
+        let start = *cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            % repos.len();
         let deadline = Instant::now() + BACKFILL_BUDGET;
+        let repo_count = repos.len() as u64;
+        let decodable = crate::sandbox::worker::helper().is_some();
         let mut report = BackfillReport::default();
-        for repo in repos.iter().cycle().skip(start).take(repos.len()) {
-            if Instant::now() >= deadline {
-                break;
-            }
+        for offset in 0..repos.len() {
+            let index = (start + offset) % repos.len();
+            let repo = &repos[index];
             if let Some(ctx) = ctx {
                 ctx.checkpoint()
                     .await
                     .map_err(|_| AppError::OperationFailed("face-tag backfill cancelled".into()))?;
             }
+            if Instant::now() >= deadline {
+                break;
+            }
+            // Advance only for a library this pass is actually going to look at:
+            // advancing before the checks skipped the library after an
+            // over-budget one on every pass.
+            *cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = (index + 1) % repos.len();
+            if let Some(ctx) = ctx {
+                ctx.report(report.repos_scanned, Some(repo_count));
+            }
             let Some(head_id) = repo.head_commit_id.as_deref() else {
                 continue;
             };
-            let Some(head) = self
+            let head = match self
                 .repos
                 .commit
                 .find_by_repo_and_commit_id(&repo.id, head_id)
-                .await?
-            else {
-                continue;
+                .await
+            {
+                Ok(Some(head)) => head,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(repo_id = %repo.id, "cannot read the library's head: {e}");
+                    report.skipped_repos += 1;
+                    continue;
+                }
             };
             if head.root_id == infra::common::EMPTY_SHA1 {
                 continue;
             }
             report.repos_scanned += 1;
-            let entries = crate::indexer::collect_file_entries_under(
+            let entries = match crate::indexer::collect_file_entries_under(
                 &self.repos,
                 &repo.id,
                 &head.root_id,
                 "",
             )
-            .await?;
+            .await
+            {
+                Ok(entries) => entries,
+                Err(e) => {
+                    tracing::warn!(
+                        repo_id = %repo.id,
+                        "cannot walk the library's tree: {e}"
+                    );
+                    report.skipped_repos += 1;
+                    continue;
+                }
+            };
             report.files_checked += entries.len() as u64;
             for entry in entries {
                 if Instant::now() >= deadline {
                     break;
+                }
+                // A checkpoint per image, not only per library: a single scan can
+                // take up to the worker's wall clock, and this is the only place
+                // a cancellation or a park lands.
+                if let Some(ctx) = ctx {
+                    ctx.checkpoint().await.map_err(|_| {
+                        AppError::OperationFailed("face-tag backfill cancelled".into())
+                    })?;
                 }
                 let ext = std::path::Path::new(&entry.path)
                     .extension()
@@ -712,25 +752,42 @@ impl FaceTagService {
                 if !crate::thumbnail_util::is_thumbnail_image_ext(&ext) {
                     continue;
                 }
-                if let Some(scan) = self
-                    .repos
-                    .face_tags
-                    .find_scan(&repo.id, &entry.path)
-                    .await?
-                    && !needs_scan(
-                        &scan,
-                        &entry.fs_id,
-                        &ext,
-                        false,
-                        crate::sandbox::worker::helper().is_some(),
-                    )
+                let previous = match self.repos.face_tags.find_scan(&repo.id, &entry.path).await {
+                    Ok(previous) => previous,
+                    Err(e) => {
+                        tracing::warn!(
+                            repo_id = %repo.id,
+                            path = %entry.path,
+                            "cannot read the scan record: {e}"
+                        );
+                        report.counts.failed += 1;
+                        continue;
+                    }
+                };
+                if let Some(scan) = previous
+                    // The scan job waits out a failed row; the backfill must too,
+                    // or a broken worker makes it re-read every failed image on
+                    // every 300-second pass.
+                    && !needs_scan(&scan, &entry.fs_id, &ext, true, decodable)
                 {
                     continue;
                 }
-                let result = self
+                match self
                     .scan_one(ctx, &repo.id, &entry.path, &entry.fs_id)
-                    .await?;
-                report.counts.add(result);
+                    .await
+                {
+                    Ok(result) => report.counts.add(result),
+                    // One image's database trouble is not a verdict on the
+                    // library: report it and keep going with the others.
+                    Err(e) => {
+                        tracing::warn!(
+                            repo_id = %repo.id,
+                            path = %entry.path,
+                            "face-tag backfill could not scan one image: {e}"
+                        );
+                        report.counts.failed += 1;
+                    }
+                }
             }
         }
         Ok(report)

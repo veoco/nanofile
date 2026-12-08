@@ -89,43 +89,41 @@ impl FaceTagRepository for DbFaceTagRepository {
             .await?)
     }
 
+    /// Write the row for one path, replacing an existing one in a single
+    /// statement: the scan job and the backfill can reach the same path at the
+    /// same time, and a read-then-insert pair made the loser fail on the unique
+    /// index instead of just writing the newer verdict.
     async fn upsert_scan(&self, repo_id: &str, record: &ScanRecord) -> Result<(), AppError> {
-        let db = self.db.as_ref();
-        let existing = self.find_scan(repo_id, &record.file_path).await?;
-        match existing {
-            Some(row) => {
-                face_tag_scan::Entity::update_many()
-                    .filter(face_tag_scan::Column::Id.eq(row.id))
-                    .set(face_tag_scan::ActiveModel {
-                        fs_id: Set(record.fs_id.clone()),
-                        model_version: Set(record.model_version),
-                        status: Set(record.status.clone()),
-                        reason: Set(record.reason.clone()),
-                        face_count: Set(record.face_count),
-                        max_score: Set(record.max_score),
-                        attempted_at: Set(record.attempted_at),
-                        ..Default::default()
-                    })
-                    .exec(db)
-                    .await?;
-            }
-            None => {
-                face_tag_scan::Entity::insert(face_tag_scan::ActiveModel {
-                    id: sea_orm::NotSet,
-                    repo_id: Set(repo_id.to_string()),
-                    file_path: Set(record.file_path.clone()),
-                    fs_id: Set(record.fs_id.clone()),
-                    model_version: Set(record.model_version),
-                    status: Set(record.status.clone()),
-                    reason: Set(record.reason.clone()),
-                    face_count: Set(record.face_count),
-                    max_score: Set(record.max_score),
-                    attempted_at: Set(record.attempted_at),
-                })
-                .exec(db)
-                .await?;
-            }
-        }
+        face_tag_scan::Entity::insert(face_tag_scan::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: Set(repo_id.to_string()),
+            file_path: Set(record.file_path.clone()),
+            fs_id: Set(record.fs_id.clone()),
+            model_version: Set(record.model_version),
+            status: Set(record.status.clone()),
+            reason: Set(record.reason.clone()),
+            face_count: Set(record.face_count),
+            max_score: Set(record.max_score),
+            attempted_at: Set(record.attempted_at),
+        })
+        .on_conflict(
+            OnConflict::columns([
+                face_tag_scan::Column::RepoId,
+                face_tag_scan::Column::FilePath,
+            ])
+            .update_columns([
+                face_tag_scan::Column::FsId,
+                face_tag_scan::Column::ModelVersion,
+                face_tag_scan::Column::Status,
+                face_tag_scan::Column::Reason,
+                face_tag_scan::Column::FaceCount,
+                face_tag_scan::Column::MaxScore,
+                face_tag_scan::Column::AttemptedAt,
+            ])
+            .to_owned(),
+        )
+        .exec(self.db.as_ref())
+        .await?;
         Ok(())
     }
 
