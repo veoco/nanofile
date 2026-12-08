@@ -378,7 +378,9 @@ pub struct TaskConfig {
     #[serde(default = "default_task_max_active_per_user")]
     pub max_active_per_user: u64,
     /// Byte budget for retained job runs (0 = unlimited). A run carries the
-    /// request that submitted it, so a count cap alone does not bound memory.
+    /// request that submitted it, so a count cap alone does not bound memory;
+    /// when the budget is full of live work, a new submission is refused with
+    /// HTTP 429 instead of growing past it.
     /// Env: NANOFILE_TASKS_MAX_RETAINED_BYTES
     #[serde(default = "default_task_max_retained_bytes")]
     pub max_retained_bytes: u64,

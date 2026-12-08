@@ -3,6 +3,9 @@
 //! One sweeper enforces retention, so no read path garbage-collects under a lock.
 //! Two budgets, not one: a count cap alone does not bound memory when a run
 //! carries a thousand file names, and a byte cap alone does not bound the scan.
+//! Active runs are never evicted, so the byte budget is also a submission limit:
+//! when the table is full of live work and the incoming run would not fit, the
+//! submission is refused instead of growing past the memory the operator set.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -15,9 +18,13 @@ use super::spec::JobKey;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RunLimits {
-    /// Maximum number of runs (active runs are never evicted).
+    /// Maximum number of runs (active runs are never evicted; only terminal
+    /// runs are evicted and the table may grow past the count while work is
+    /// live).
     pub max_retained: usize,
-    /// Maximum total footprint in bytes, as measured by [`JobRun::bytes`].
+    /// Maximum total footprint in bytes, as measured by [`JobRun::bytes`]. A run
+    /// that would take the table past this while every row is active is refused
+    /// with [`AppError::TooManyRequests`].
     pub max_retained_bytes: usize,
     /// How long a terminal run stays readable.
     pub terminal_ttl_secs: i64,
@@ -184,7 +191,9 @@ impl RunStore {
         }
 
         let mut runs = self.write();
-        self.evict_until_room(&mut runs, size);
+        if !self.make_room(&mut runs, size) {
+            return Err(AppError::TooManyRequests);
+        }
         runs.insert(run.id.clone(), run);
         self.inner.bytes.fetch_add(size, Ordering::Relaxed);
         Ok(())
@@ -248,7 +257,9 @@ impl RunStore {
             )));
         }
 
-        self.evict_until_room(&mut runs, size);
+        if !self.make_room(&mut runs, size) {
+            return Err(AppError::TooManyRequests);
+        }
         runs.insert(run.id.clone(), run);
         self.inner.bytes.fetch_add(size, Ordering::Relaxed);
         Ok(())
@@ -382,14 +393,20 @@ impl RunStore {
         count
     }
 
-    fn evict_until_room(&self, runs: &mut HashMap<RunId, JobRun>, incoming: usize) {
+    /// Evict terminal runs until both budgets have room for `incoming`.
+    ///
+    /// Returns whether the bytes budget could be met. The count budget may be
+    /// exceeded by live work (that is what its own admission caps are for), but
+    /// the bytes budget is the memory bound: carrying it past the configured
+    /// size would make the limit advisory, so the caller refuses the run.
+    fn make_room(&self, runs: &mut HashMap<RunId, JobRun>, incoming: usize) -> bool {
         let limits = self.limits();
         loop {
             let over_count = limits.max_retained > 0 && runs.len() >= limits.max_retained;
             let over_bytes = limits.max_retained_bytes > 0
                 && self.inner.bytes.load(Ordering::Relaxed) + incoming > limits.max_retained_bytes;
             if !over_count && !over_bytes {
-                return;
+                return true;
             }
             let Some(oldest) = runs
                 .values()
@@ -397,10 +414,7 @@ impl RunStore {
                 .min_by_key(|run| (run.finished_at.unwrap_or(run.created_at), run.id.clone()))
                 .map(|run| run.id.clone())
             else {
-                // Everything left is active: the budget cannot be met without
-                // discarding live work, so let the table grow past it. Active
-                // runs are bounded by the admission caps instead.
-                return;
+                return !over_bytes;
             };
             if let Some(removed) = runs.remove(&oldest) {
                 self.inner
@@ -762,8 +776,28 @@ mod tests {
             max_retained_bytes: probe,
             terminal_ttl_secs: 3600,
         });
-        // Active runs are never evicted, so the insert still succeeds.
-        assert!(s.insert(run_at(1, 200)).is_ok());
         assert_eq!(s.limits().max_retained_bytes, probe);
+        // The table is full of live work and cannot be shrunk: the next insert is
+        // refused rather than silently growing past the operator's memory bound.
+        assert!(matches!(
+            s.insert(run_at(1, 200)),
+            Err(AppError::TooManyRequests)
+        ));
+    }
+
+    /// The byte budget is a memory bound, not an eviction hint: when every row is
+    /// active and the new run does not fit, it is refused.
+    #[test]
+    fn an_active_run_that_would_exceed_the_byte_budget_is_refused() {
+        let probe = run_at(1, 0).bytes();
+        let s = store(0, probe * 2, 3600);
+        s.insert(run_at(1, 100)).unwrap();
+        s.insert(run_at(1, 200)).unwrap();
+        assert!(matches!(
+            s.insert(run_at(1, 300)),
+            Err(AppError::TooManyRequests)
+        ));
+        assert_eq!(s.len(), 2, "the live runs are kept");
+        assert_eq!(s.count_active_all(None), 2);
     }
 }
