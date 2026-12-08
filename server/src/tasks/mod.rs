@@ -1233,8 +1233,8 @@ impl TaskSystem {
     }
 
     /// Ask a run to stop. Only a job declared `cancellable` honours this; for
-    /// anything else the request is refused, because cancelling a move between
-    /// its two commits would lose data.
+    /// anything else the request is refused, because a body that has not
+    /// declared where the interruption may land must not be interrupted.
     pub fn cancel(&self, id: &RunId, viewer: Viewer) -> Result<(), AppError> {
         let run = self
             .inner
@@ -1244,9 +1244,7 @@ impl TaskSystem {
         if run.state.is_terminal() {
             return Err(AppError::Conflict("task has already finished".into()));
         }
-        let cancellable = self
-            .job(run.key)
-            .is_some_and(|job| job.spec.cancellable || job.spec.resumable);
+        let cancellable = self.job(run.key).is_some_and(|job| job.spec.cancellable);
         if !cancellable {
             return Err(AppError::Conflict(format!(
                 "{} cannot be cancelled",
@@ -1314,8 +1312,10 @@ impl TaskSystem {
             active
                 .iter()
                 .filter(|run| {
+                    // Only a job with a checkpoint observes its token, and that
+                    // is the boundary the cancel is allowed to land on.
                     self.job(run.key)
-                        .is_some_and(|job| job.spec.resumable || job.spec.cancellable)
+                        .is_some_and(|job| job.spec.chunkable.is_some())
                 })
                 .filter_map(|run| cancels.get(&run.id).cloned())
                 .collect()

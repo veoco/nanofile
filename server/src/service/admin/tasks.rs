@@ -472,7 +472,7 @@ fn job_details(spec: &JobSpec, t: &I18n) -> Vec<DetailRow> {
     rows.push(detail("admin.detail_interrupt", interrupt_label(t, spec)));
     rows.push(detail(
         "admin.detail_cancel",
-        t.tr(if spec.cancellable || spec.resumable {
+        t.tr(if spec.cancellable {
             "admin.detail_cancel_yes"
         } else {
             "admin.detail_cancel_no"

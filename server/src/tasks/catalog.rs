@@ -234,6 +234,8 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "repository",
             }),
+            // Interruptible at a repository boundary.
+            resumable: true,
             quiet: Some(QuietPolicy {
                 min_idle_for_secs: 60,
                 max_deferral_hours: 24,
@@ -253,6 +255,8 @@ pub fn policy(key: JobKey) -> JobSpec {
                 max_chunk_ms: 500,
                 unit: "repository",
             }),
+            // Interruptible at a repository boundary.
+            resumable: true,
             quiet: Some(QuietPolicy {
                 min_idle_for_secs: 30,
                 max_deferral_hours: 0,
@@ -283,6 +287,7 @@ pub fn policy(key: JobKey) -> JobSpec {
             // repository, so a cancel stops it at a safe point and a restart
             // resumes from the progress log instead of repeating the walk.
             cancellable: true,
+            resumable: true,
             ..housekeeping(key, "block encryption convert", Trigger::Manual)
         },
     }
@@ -353,7 +358,9 @@ fn housekeeping(key: JobKey, name: &'static str, trigger: Trigger) -> JobSpec {
         // though recording it is useful history.
         durability: Durability::Audit,
         history: History::EveryRun,
-        resumable: true,
+        // These bodies never touch the context, so they have no interrupt
+        // point: the boundary lets them finish or aborts them.
+        resumable: false,
         cancellable: false,
         chunkable: None,
         force_safe: false,
@@ -411,6 +418,21 @@ mod tests {
     }
 
     /// Deferral is only declared where something can act on it.
+    /// A job says it can be interrupted without harm only if it has the
+    /// checkpoint that interruption would land on.
+    #[test]
+    fn a_resumable_job_has_a_checkpoint() {
+        for key in JobKey::ALL {
+            let spec = policy(*key);
+            if spec.resumable {
+                assert!(
+                    spec.chunkable.is_some(),
+                    "{key:?} claims it can be interrupted but has no checkpoint"
+                );
+            }
+        }
+    }
+
     #[test]
     fn only_background_jobs_are_deferrable() {
         for key in JobKey::ALL {

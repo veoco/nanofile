@@ -442,9 +442,11 @@ pub struct JobSpec {
     pub durability: Durability,
     /// How much of each run survives in the history.
     pub history: History,
-    /// Whether a run may be interrupted at a checkpoint without harm.
+    /// Whether a run may be interrupted at a checkpoint without harm. Requires
+    /// a [`ChunkPolicy`]: that is the boundary the interrupt lands on.
     pub resumable: bool,
-    /// Whether a caller may ask for a run to stop.
+    /// Whether a caller may ask for a run to stop. The body must observe its
+    /// cancellation token, so this also needs a checkpoint.
     pub cancellable: bool,
     /// `None` means the job cannot honour a `QuietPolicy`.
     pub chunkable: Option<ChunkPolicy>,
@@ -461,6 +463,8 @@ pub struct JobSpec {
 pub enum SpecError {
     /// A `QuietPolicy` on a job with no checkpoint: the policy would be a lie.
     DeferrableWithoutChunks(JobKey),
+    /// An interruptible run with no checkpoint: nothing would ever observe it.
+    ResumableWithoutChunks(JobKey),
     /// A `QuietPolicy` on a job that is never deferred.
     QuietOnNonBackground(JobKey),
     /// `Durable` without idempotency: a replayed destructive run is data loss.
@@ -481,6 +485,12 @@ impl std::fmt::Display for SpecError {
                 f,
                 "job {:?} declares a quiet policy but has no chunk policy: load awareness \
                  needs a checkpoint to act on",
+                k
+            ),
+            Self::ResumableWithoutChunks(k) => write!(
+                f,
+                "job {:?} declares that it can be interrupted but has no chunk policy: \
+                 there is no checkpoint for the interruption to land on",
                 k
             ),
             Self::QuietOnNonBackground(k) => write!(
@@ -525,6 +535,9 @@ impl JobSpec {
                 return Err(SpecError::QuietOnNonBackground(self.key));
             }
         }
+        if (self.resumable || self.cancellable) && self.chunkable.is_none() {
+            return Err(SpecError::ResumableWithoutChunks(self.key));
+        }
         if self.durability == Durability::Durable && !self.idempotent {
             return Err(SpecError::DurableWithoutIdempotency(self.key));
         }
@@ -557,8 +570,8 @@ mod tests {
             visibility: Visibility::Owner,
             durability: Durability::Memory,
             history: History::EveryRun,
-            resumable: true,
-            cancellable: true,
+            resumable: false,
+            cancellable: false,
             chunkable: None,
             force_safe: false,
             quiet: None,
@@ -606,6 +619,22 @@ mod tests {
             s.validate(),
             Err(SpecError::QuietOnNonBackground(JobKey::Reindex))
         );
+    }
+
+    /// An interrupt declaration without a checkpoint is refused.
+    #[test]
+    fn resumable_requires_a_checkpoint() {
+        let mut s = spec(JobKey::GarbageCollection);
+        s.resumable = true;
+        assert_eq!(
+            s.validate(),
+            Err(SpecError::ResumableWithoutChunks(JobKey::GarbageCollection))
+        );
+        s.chunkable = Some(ChunkPolicy {
+            max_chunk_ms: 200,
+            unit: "repo",
+        });
+        assert_eq!(s.validate(), Ok(()));
     }
 
     /// The rule that keeps a destructive job out of crash recovery.
