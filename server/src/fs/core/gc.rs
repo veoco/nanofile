@@ -282,7 +282,15 @@ impl GcManager {
             Self::sweep_expired_pending(repos, block_store, &policy, now, ctx).await?;
 
         let all_repos = repos.repo.find_all().await?;
+        let total_repos = all_repos.len() as u64;
+        let mut examined = 0u64;
         for repo_model in &all_repos {
+            examined += 1;
+            if let Some(ctx) = ctx {
+                // One library is the unit of progress: the admin page then says
+                // how far a long pass has gone instead of a bare "running".
+                ctx.report(examined, Some(total_repos));
+            }
             // A repository boundary is the natural place to wait: the previous
             // repository is done, so a later run can simply continue from here.
             checkpoint(ctx).await?;
@@ -396,7 +404,8 @@ impl GcManager {
         now: i64,
         ctx: Option<&crate::tasks::context::JobContext>,
     ) -> Result<Option<GcReport>, AppError> {
-        let Some(plan) = Self::plan_repo(repos, block_store, repo_model, policy, now).await? else {
+        let Some(plan) = Self::plan_repo(repos, block_store, repo_model, policy, now, ctx).await?
+        else {
             return Ok(None);
         };
         Ok(Some(
@@ -636,12 +645,17 @@ impl GcManager {
         repo_model: &repo::Model,
         policy: GcPolicy,
         now: i64,
+        ctx: Option<&crate::tasks::context::JobContext>,
     ) -> Result<Option<RepoPlan>, AppError> {
+        // Planning one large library can take long enough to stall the watchdog:
+        // the reads below check in between steps, not only at library boundaries.
+        checkpoint(ctx).await?;
         // GC needs every commit, so it passes `None` to fetch all rows.
         let commits = repos
             .commit
             .find_by_repo_id_ordered_by_ctime_desc(&repo_model.id, None)
             .await?;
+        checkpoint(ctx).await?;
         // A library without commits is not necessarily empty: an upload can write
         // blocks and die before its first commit, and an audit is the only pass
         // that can find them. Planning with an empty live set is what collects
@@ -677,6 +691,7 @@ impl GcManager {
         } else {
             None
         };
+        checkpoint(ctx).await?;
 
         // Block ids referenced by this repository's retained history; rebuilt per
         // repository because there is no cross-repository sharing. `reachable` is
@@ -701,8 +716,10 @@ impl GcManager {
             &keep,
             &trash_roots,
             &mut alive_blocks,
+            ctx,
         )
         .await?;
+        checkpoint(ctx).await?;
 
         let mut plan = RepoPlan {
             repo_id: repo_model.id.clone(),
@@ -741,6 +758,7 @@ impl GcManager {
                 .collect();
         }
 
+        checkpoint(ctx).await?;
         plan.blocks = match policy.mode {
             GcMode::Audit => {
                 // Stream the disk blocks so the full list is never materialised;
@@ -1211,6 +1229,7 @@ impl GcManager {
         keep: &std::collections::HashSet<i64>,
         trash_roots: &[String],
         alive_blocks: &mut std::collections::HashSet<[u8; 20]>,
+        ctx: Option<&crate::tasks::context::JobContext>,
     ) -> Result<(std::collections::HashSet<[u8; 20]>, bool), AppError> {
         if commits.is_empty() && trash_roots.is_empty() {
             return Ok((std::collections::HashSet::new(), true));
@@ -1245,6 +1264,7 @@ impl GcManager {
         // Chunked so the peak memory is one batch of object JSON, not the repository.
         let mut complete = true;
         for chunk in ids.chunks(500) {
+            checkpoint(ctx).await?;
             let objects = crate::fs::core::tree::fetch_fs_object_map(repos, repo_id, chunk).await?;
             if objects.len() != chunk.len() {
                 complete = false;
@@ -1969,6 +1989,7 @@ mod tests {
                 ..base
             },
             10_000,
+            None,
         )
         .await
         .expect("nothing to prune means nothing to read");
@@ -1983,6 +2004,7 @@ mod tests {
                 ..base
             },
             10_000,
+            None,
         )
         .await;
         assert!(
@@ -2020,7 +2042,7 @@ mod tests {
             verify_head: false,
             ..GcPolicy::new(0)
         };
-        let plan = GcManager::plan_repo(&repos, &store, &repo_model, policy, 10_000)
+        let plan = GcManager::plan_repo(&repos, &store, &repo_model, policy, 10_000, None)
             .await
             .expect("plan succeeds")
             .expect("repo has commits");
@@ -2139,6 +2161,7 @@ mod tests {
                 ..base
             },
             10_000,
+            None,
         )
         .await
         .unwrap()
@@ -2152,6 +2175,7 @@ mod tests {
                 ..base
             },
             10_000,
+            None,
         )
         .await
         .unwrap()
@@ -3419,7 +3443,7 @@ mod tests {
             upload_activity_ttl: None,
             ..GcPolicy::new(0)
         };
-        let plan = GcManager::plan_repo(&repos, &store, &repo_model, policy, 10_000)
+        let plan = GcManager::plan_repo(&repos, &store, &repo_model, policy, 10_000, None)
             .await
             .expect("plan succeeds")
             .expect("repo has commits");
