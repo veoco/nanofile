@@ -642,10 +642,10 @@ impl GcManager {
             .commit
             .find_by_repo_id_ordered_by_ctime_desc(&repo_model.id, None)
             .await?;
-        if commits.is_empty() {
-            return Ok(None);
-        }
-
+        // A library without commits is not necessarily empty: an upload can write
+        // blocks and die before its first commit, and an audit is the only pass
+        // that can find them. Planning with an empty live set is what collects
+        // them, and what makes the recorded audit real rather than a claim.
         let keep = Self::compute_keep_commits(
             &commits,
             repo_model.head_commit_id.as_deref(),
@@ -1212,7 +1212,7 @@ impl GcManager {
         trash_roots: &[String],
         alive_blocks: &mut std::collections::HashSet<[u8; 20]>,
     ) -> Result<(std::collections::HashSet<[u8; 20]>, bool), AppError> {
-        if commits.is_empty() {
+        if commits.is_empty() && trash_roots.is_empty() {
             return Ok((std::collections::HashSet::new(), true));
         }
 
@@ -2988,6 +2988,30 @@ mod tests {
         assert!(
             !store.has_block(REPO, &orphan_id).await,
             "orphan block must be deleted"
+        );
+    }
+
+    /// A library with no commits can still hold blocks: an upload that wrote them
+    /// and died before its first commit. An audit is the only pass that can find
+    /// them, and it must not record the library as audited while skipping them.
+    #[tokio::test]
+    async fn an_audit_collects_the_blocks_of_a_library_without_commits() {
+        let db = setup_gc_test_db(0, 0).await;
+        let repos = crate::repository::Repositories::new_for_tests(Arc::new(db.clone()));
+        let (_dir, store) = temp_block_store();
+
+        let abandoned = store
+            .write_block(REPO, b"first upload that never committed")
+            .await
+            .unwrap();
+
+        let removed = GcManager::garbage_collect(&repos, &store, GcPolicy::immediate())
+            .await
+            .expect("gc succeeds");
+        assert_eq!(removed, 1, "the abandoned block should be collected");
+        assert!(
+            !store.has_block(REPO, &abandoned).await,
+            "nothing can reference a block of a library without commits"
         );
     }
 
