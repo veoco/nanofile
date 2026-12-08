@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::context::{BudgetSignal, JobContext, LivenessTick, ProgressSink};
 use super::registry::RegisteredJob;
-use super::run::{JobFailure, JobRun, JobState, Outcome, Params};
+use super::run::{JobFailure, JobRun, JobState, Outcome, Params, RunId};
 use super::spec::TimeoutPolicy;
 use super::store::RunStore;
 
@@ -64,7 +64,7 @@ pub async fn execute(
 
     loop {
         let started_at = mark_running(store, run, attempt);
-        match attempt_once(job, &ctx, params.clone(), &tick).await {
+        match attempt_once(job, &ctx, params.clone(), &tick, store, &run.id).await {
             Ok(outcome) => {
                 let finished_at =
                     mark_terminal(store, run, JobState::Succeeded, Some(outcome.clone()));
@@ -139,6 +139,8 @@ async fn attempt_once(
     ctx: &JobContext,
     params: Params,
     tick: &LivenessTick,
+    store: &RunStore,
+    run_id: &RunId,
 ) -> Result<Outcome, JobFailure> {
     let body = (job.run)(ctx.clone(), params);
     // Panic isolation: a body that panics must still land in a terminal state
@@ -150,7 +152,7 @@ async fn attempt_once(
             no_progress_for_secs: None,
             max_total_secs: None,
         } => guarded.await,
-        policy => watch(guarded, policy, tick).await,
+        policy => watch(guarded, policy, tick, store, run_id).await,
     };
     flatten(caught)
 }
@@ -159,7 +161,18 @@ type Caught = Result<Result<Outcome, JobFailure>, Box<dyn std::any::Any + Send>>
 
 /// Run `body` under the timeout policy: `no_progress_for` fails a run that stopped
 /// getting anywhere, and `max_total` is the backstop.
-async fn watch<F>(body: F, policy: TimeoutPolicy, tick: &LivenessTick) -> Caught
+///
+/// A run parked at its load gate is not stalled: tokio cannot suspend a task, so
+/// a job that stepped aside reports no progress on purpose. The stored state is
+/// what tells the watchdog apart from a body that stopped checking in, so a
+/// legitimately yielded run is never turned into a timeout.
+async fn watch<F>(
+    body: F,
+    policy: TimeoutPolicy,
+    tick: &LivenessTick,
+    store: &RunStore,
+    run_id: &RunId,
+) -> Caught
 where
     F: Future<Output = Caught>,
 {
@@ -180,10 +193,19 @@ where
             result = &mut body => return result,
             _ = sleep_opt(progress_window), if progress_window.is_some() => {
                 let now = tick.get();
-                if now == seen {
-                    return Ok(Err(JobFailure::TimedOut));
+                if now != seen {
+                    seen = now;
+                    continue;
                 }
-                seen = now;
+                // Yielded is a live state: the run parked at a checkpoint while
+                // the server was busy, and will bump the tick when it resumes.
+                if store
+                    .get(run_id)
+                    .is_some_and(|run| run.state == JobState::Yielded)
+                {
+                    continue;
+                }
+                return Ok(Err(JobFailure::TimedOut));
             }
             _ = sleep_opt(total_left), if total_left.is_some() => {
                 return Ok(Err(JobFailure::TimedOut));
@@ -651,5 +673,61 @@ mod tests {
         )
         .await;
         assert_eq!(report.state, JobState::TimedOut);
+    }
+
+    /// A run parked at its load gate is alive, not stalled: the no-progress
+    /// watchdog must not turn a legitimate yield into a timeout.
+    #[tokio::test(start_paused = true)]
+    async fn a_run_parked_for_load_is_not_timed_out() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+
+        let gauge = crate::tasks::admission::LoadGauge::new();
+        let gate = crate::tasks::admission::YieldGate::new(
+            gauge.clone(),
+            crate::tasks::admission::LoadThresholds {
+                max_inflight_requests: 0,
+                max_db_utilization: 0.0,
+                max_worker_busy_pct: 0,
+            },
+        );
+        gate.set_enabled(true);
+        let busy = gauge.request_guard();
+        let release = tokio::spawn(async move {
+            // Long enough to cross the no-progress window, then calm again.
+            tokio::time::sleep(Duration::from_secs(40)).await;
+            drop(busy);
+        });
+
+        let job = job_with(
+            RetryPolicy::Never,
+            TimeoutPolicy {
+                no_progress_for_secs: Some(30),
+                max_total_secs: None,
+            },
+            |ctx, _p| {
+                Box::pin(async move {
+                    ctx.checkpoint().await?;
+                    Ok(Outcome::ok())
+                })
+            },
+        );
+
+        let report = execute(
+            &job,
+            &run,
+            serde_json::json!({}),
+            &store,
+            CancellationToken::new(),
+            Some(gate),
+        )
+        .await;
+        release.await.unwrap();
+        assert_eq!(
+            report.state,
+            JobState::Succeeded,
+            "a parked run is not a stalled one"
+        );
     }
 }
