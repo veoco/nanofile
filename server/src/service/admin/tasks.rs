@@ -110,6 +110,8 @@ pub struct ActiveRunRow {
     pub time_label: String,
     /// What the run is doing now, in the job's own words.
     pub message: String,
+    /// Whether the job declared that a caller may ask the run to stop.
+    pub cancellable: bool,
 }
 
 /// One recorded run, from the durable journal.
@@ -618,6 +620,8 @@ pub struct RunsQuery {
     pub kind: Option<String>,
     /// `succeeded` or `failed`.
     pub outcome: Option<String>,
+    /// What a POST redirect landed with, so the page can confirm the action.
+    pub action: Option<String>,
 }
 
 /// The filter the run list was opened with, as a reader chose it.
@@ -828,7 +832,12 @@ fn owner_label(t: &I18n, owners: &HashMap<i32, String>, owner: Option<i32>) -> S
 }
 
 /// One row for a run that is still going.
-fn active_run_row(run: &JobRun, owners: &HashMap<i32, String>, t: &I18n) -> ActiveRunRow {
+fn active_run_row(
+    run: &JobRun,
+    owners: &HashMap<i32, String>,
+    t: &I18n,
+    cancellable: bool,
+) -> ActiveRunRow {
     // A run that has not started yet is still queued, and saying when it was
     // submitted is the only time it has.
     let (time_ts, time_key, time_label) = match run.started_at {
@@ -845,6 +854,7 @@ fn active_run_row(run: &JobRun, owners: &HashMap<i32, String>, t: &I18n) -> Acti
         time_key,
         time_label: time_label.to_string(),
         message: run.progress.message.clone(),
+        cancellable,
     }
 }
 
@@ -917,7 +927,10 @@ pub async fn runs_page(
 
     let active = active_runs
         .iter()
-        .map(|run| active_run_row(run, &owners, t))
+        .map(|run| {
+            let cancellable = tasks.job(run.key).is_some_and(|job| job.spec.cancellable);
+            active_run_row(run, &owners, t, cancellable)
+        })
         .collect();
     let runs = journal
         .iter()
@@ -1387,6 +1400,7 @@ mod tests {
         let choice = RunListChoice::from_query(&RunsQuery {
             kind: Some("Share Link Cleanup!".to_string()),
             outcome: Some("exploded".to_string()),
+            action: None,
         });
         assert!(choice.kind.is_none(), "a slug is lower-case words");
         assert!(choice.outcome.is_none());
@@ -1394,6 +1408,7 @@ mod tests {
         let choice = RunListChoice::from_query(&RunsQuery {
             kind: Some("share-link-cleanup".to_string()),
             outcome: Some("failed".to_string()),
+            action: None,
         });
         assert_eq!(choice.kind.as_deref(), Some("share-link-cleanup"));
         assert_eq!(choice.outcome, Some(RunOutcome::Failed));

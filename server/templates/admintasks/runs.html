@@ -101,6 +101,14 @@
            so the numbers line up down the list the way the file list's sizes
            do. #}
         <div class="nf-prow-meta flex items-center gap-3">
+            {# Only a job that declared a checkpoint may be asked to stop; the
+               task system refuses the rest and the page would be lying. #}
+            {% if row.cancellable %}
+            <form action="/sysadmin/tasks/runs/{{ row.id }}/cancel/" method="POST" class="cancel-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token.as_deref().unwrap_or("") }}">
+                <button type="submit" class="btn btn-line btn-sm">{{ t.tr("admin.active_cancel") }}</button>
+            </form>
+            {% endif %}
             <span class="w-[80px] text-right" data-fact="progress"
                   title="{{ t.tr("admin.fact_progress") }}">{{ row.progress }}</span>
             <span class="w-[112px] text-right" data-fact="{{ row.time_key }}"

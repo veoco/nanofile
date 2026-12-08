@@ -782,3 +782,99 @@ async fn a_refused_trigger_reports_on_the_registry() {
         );
     }
 }
+
+/// The run list offers a cancel for a job that declared a checkpoint, and the
+/// task system answers whether the request could be made.
+#[tokio::test]
+async fn a_cancellable_run_offers_cancel_and_reports_the_request() {
+    let (server, admin) = admin_server().await;
+    let run = server::tasks::run::JobRun::queued(
+        JobKey::Reindex,
+        server::tasks::Origin::Request,
+        server::tasks::Visibility::Admin,
+        None,
+        serde_json::json!({"repo_id": "r1"}),
+        "cancel me",
+        None,
+        chrono::Utc::now().timestamp(),
+    );
+    let id = run.id.as_str().to_string();
+    server
+        .state
+        .tasks
+        .store()
+        .insert(run)
+        .expect("the test run fits the store");
+
+    let (_, html) = page(&server, &admin, RUNS).await;
+    assert!(html.contains(&format!("data-run=\"{id}\"")), "no run row");
+    assert!(
+        html.contains(&format!("/sysadmin/tasks/runs/{id}/cancel/")),
+        "the row offers no cancel"
+    );
+    let csrf = csrf_of(&html);
+
+    let resp = admin
+        .post(format!(
+            "{}/sysadmin/tasks/runs/{id}/cancel/",
+            server.base_url
+        ))
+        .form(&[("csrf_token", &csrf)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302);
+    assert_eq!(
+        resp.headers()["location"],
+        "/sysadmin/tasks/?action=cancel_requested"
+    );
+
+    let (status, html) = page(&server, &admin, "/sysadmin/tasks/?action=cancel_requested").await;
+    assert_eq!(status, 200);
+    assert!(html.contains("Cancellation requested"), "{html}");
+}
+
+/// A job that cannot be interrupted reports why instead of pretending.
+#[tokio::test]
+async fn a_run_that_cannot_be_cancelled_says_so() {
+    let (server, admin) = admin_server().await;
+    let run = server::tasks::run::JobRun::queued(
+        JobKey::Copy,
+        server::tasks::Origin::Request,
+        server::tasks::Visibility::Admin,
+        None,
+        serde_json::json!({"repo_id": "r1"}),
+        "not cancellable",
+        None,
+        chrono::Utc::now().timestamp(),
+    );
+    let id = run.id.as_str().to_string();
+    server.state.tasks.store().insert(run).unwrap();
+
+    let (_, html) = page(&server, &admin, RUNS).await;
+    assert!(
+        !html.contains(&format!("/sysadmin/tasks/runs/{id}/cancel/")),
+        "a job without a checkpoint must not offer a cancel"
+    );
+    // The runs page embeds a CSRF token only when it renders a form; the
+    // registry page always has one.
+    let (_, registry) = page(&server, &admin, REGISTRY).await;
+    let csrf = csrf_of(&registry);
+
+    let resp = admin
+        .post(format!(
+            "{}/sysadmin/tasks/runs/{id}/cancel/",
+            server.base_url
+        ))
+        .form(&[("csrf_token", &csrf)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302);
+    assert_eq!(
+        resp.headers()["location"],
+        "/sysadmin/tasks/?action=cancel_failed"
+    );
+    let (_, html) = page(&server, &admin, "/sysadmin/tasks/?action=cancel_failed").await;
+    assert!(html.contains("cannot be cancelled"), "{html}");
+}

@@ -238,6 +238,10 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
             "/sysadmin/tasks/{name}/trigger/",
             axum::routing::post(admintasks::trigger_task),
         )
+        .route(
+            "/sysadmin/tasks/runs/{id}/cancel/",
+            axum::routing::post(admintasks::cancel_run),
+        )
         // Admin — system management. `{section}` is validated against the
         // catalog, so an unknown one lands on the first page rather than 404ing.
         .route("/sysadmin/settings/", get(system_settings::settings_page))

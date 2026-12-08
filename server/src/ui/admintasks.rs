@@ -144,6 +144,12 @@ async fn render_runs(
         )
         .await?;
 
+    let (success, error) = match query.action.as_deref() {
+        Some("cancel_requested") => (Some(t.tr("admin.task_cancel_requested").to_string()), None),
+        Some("cancel_failed") => (None, Some(t.tr("admin.task_cancel_failed").to_string())),
+        _ => (None, None),
+    };
+
     let ctx = crate::ui::ctx::build_page_ctx(state, user).await?;
 
     let tpl = RunsTemplate {
@@ -161,8 +167,8 @@ async fn render_runs(
         retention_hint: page.retention_hint,
         recent_limit: page.recent_limit,
         load: page.load,
-        error: None,
-        success: None,
+        error,
+        success,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,
@@ -210,6 +216,42 @@ async fn render_registered(
         .render()
         .map_err(|e| AppError::internal(e.to_string()))?;
     Ok(Html(html).into_response())
+}
+
+/// POST /sysadmin/tasks/runs/{id}/cancel/ — ask a cancellable run to stop.
+///
+/// The task system owns the decision: a job that did not declare a checkpoint to
+/// land on refuses the request, and the page says so rather than pretending.
+pub async fn cancel_run(
+    user: WebUser,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
+) -> Result<Response, AppError> {
+    if !user.is_admin {
+        return Ok(Redirect::to("/libraries/").into_response());
+    }
+    crate::middleware::csrf::check_form_csrf(
+        &state,
+        &user.session_token,
+        form.get("csrf_token").map(|s| s.as_str()),
+    )?;
+
+    let action = match state.tasks.cancel(
+        &crate::tasks::run::RunId::from_client(id),
+        crate::tasks::run::Viewer::admin(user.user_id),
+    ) {
+        Ok(()) => "cancel_requested",
+        Err(error) => {
+            tracing::debug!(%error, "a run could not be cancelled");
+            "cancel_failed"
+        }
+    };
+    Ok((
+        StatusCode::FOUND,
+        [("Location", format!("/sysadmin/tasks/?action={action}"))],
+    )
+        .into_response())
 }
 
 /// POST /sysadmin/tasks/{name}/trigger/ — queue a job to run now: the run is
