@@ -1,12 +1,12 @@
-﻿//! Persistence for automatic people tags.
+//! Persistence for automatic people tags.
 //!
 //! The scan row is the "already looked at" record; the exclusion row is the
 //! user's correction. Neither stores a face crop, embedding or identity.
 
 use async_trait::async_trait;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    sea_query::OnConflict,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, Set, Statement, sea_query::OnConflict,
 };
 use std::sync::Arc;
 
@@ -34,6 +34,11 @@ pub trait FaceTagRepository: Send + Sync {
     ) -> Result<Option<face_tag_scan::Model>, AppError>;
     async fn upsert_scan(&self, repo_id: &str, record: &ScanRecord) -> Result<(), AppError>;
     async fn delete_by_path_prefix(&self, repo_id: &str, path: &str) -> Result<(), AppError>;
+    /// Forget everything recorded for one exact path, for a path that no longer
+    /// exists in the tree; descendants are not touched.
+    async fn delete_path(&self, repo_id: &str, file_path: &str) -> Result<(), AppError>;
+    /// Every path this library has a scan record for, for reverse reconciliation.
+    async fn list_paths(&self, repo_id: &str) -> Result<Vec<String>, AppError>;
     async fn update_paths_for_rename(
         &self,
         old_path: &str,
@@ -154,6 +159,31 @@ impl FaceTagRepository for DbFaceTagRepository {
                 .map_err(|e| AppError::Internal(e.to_string()))?;
         }
         Ok(())
+    }
+
+    async fn delete_path(&self, repo_id: &str, file_path: &str) -> Result<(), AppError> {
+        for table in ["face_tag_scans", "face_tag_exclusions"] {
+            let sql = format!("DELETE FROM {table} WHERE repo_id = ? AND file_path = ?");
+            self.db
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Sqlite,
+                    sql,
+                    [repo_id.into(), file_path.into()],
+                ))
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    async fn list_paths(&self, repo_id: &str) -> Result<Vec<String>, AppError> {
+        Ok(face_tag_scan::Entity::find()
+            .filter(face_tag_scan::Column::RepoId.eq(repo_id))
+            .all(self.db.as_ref())
+            .await?
+            .into_iter()
+            .map(|row| row.file_path)
+            .collect())
     }
 
     async fn update_paths_for_rename(

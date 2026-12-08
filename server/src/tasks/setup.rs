@@ -734,7 +734,7 @@ pub fn install_default_jobs(
                             report.counts.indexed,
                             report.counts.skipped,
                             report.counts.failed,
-                            0,
+                            report.stale_deleted,
                             report.skipped_repos,
                             report.counts.total(),
                             "image",

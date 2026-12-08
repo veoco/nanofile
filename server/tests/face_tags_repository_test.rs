@@ -190,3 +190,31 @@ async fn scan_rows_are_upserted_by_repo_and_path() {
     assert_eq!(count, 1, "upsert must not insert a second row");
     let _ = db.close().await;
 }
+
+/// Forgetting one path takes its own record and exclusion, not its descendants
+/// and not a sibling sharing the prefix. The backfill's reverse reconciliation
+/// uses this to drop records for paths HEAD no longer holds.
+#[tokio::test]
+async fn delete_path_removes_one_path_and_its_exclusion() {
+    let db = database().await;
+    let repo = DbFaceTagRepository::new(Arc::new(db.clone()));
+    for path in ["/a", "/a/b", "/ab"] {
+        repo.upsert_scan("repo-1", &scan(path)).await.expect("scan");
+    }
+    repo.exclude("repo-1", "/a", "person_any")
+        .await
+        .expect("exclude");
+
+    repo.delete_path("repo-1", "/a").await.expect("delete");
+
+    let mut paths = repo.list_paths("repo-1").await.expect("paths");
+    paths.sort();
+    assert_eq!(paths, vec!["/a/b".to_string(), "/ab".to_string()]);
+    assert!(
+        repo.list_exclusions("repo-1", "/a")
+            .await
+            .expect("exclusions")
+            .is_empty(),
+        "the deleted path's exclusion goes with it"
+    );
+}

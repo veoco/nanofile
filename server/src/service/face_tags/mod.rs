@@ -174,6 +174,8 @@ pub struct BackfillReport {
     /// Libraries the pass could not read; reported rather than silently leaving
     /// their images untagged.
     pub skipped_repos: u64,
+    /// Records dropped because their path is gone from HEAD.
+    pub stale_deleted: u64,
     pub counts: ScanCounts,
 }
 
@@ -206,16 +208,33 @@ impl FaceTagService {
         let total = targets.len() as u64;
         let mut done = 0u64;
         let mut counts = ScanCounts::default();
+        // The batch was planned against a tree that may have moved since. Every
+        // path is resolved against the current HEAD below; without a head no path
+        // in the batch can exist, so any record it left behind is dropped.
+        let head_root = match crate::fs::core::repo_head(&self.repos, repo_id).await {
+            Ok(head) if head.head_commit_id.is_some() => head.root_id,
+            Ok(_) | Err(AppError::NotFound(_)) => {
+                for target in targets {
+                    self.forget_path(repo_id, &target.path).await?;
+                }
+                return Ok(ScanCounts {
+                    skipped: total,
+                    ..Default::default()
+                });
+            }
+            Err(e) => return Err(e),
+        };
         let owned: Vec<ScanTarget> = targets.to_vec();
         let mut stream = futures::stream::iter(owned.into_iter().map(|target| {
             let ctx = ctx.cloned();
+            let head_root = head_root.clone();
             async move {
                 if let Some(ctx) = &ctx {
                     ctx.checkpoint()
                         .await
                         .map_err(|_| AppError::OperationFailed("face-tag scan cancelled".into()))?;
                 }
-                self.scan_one(ctx.as_ref(), repo_id, &target.path, &target.fs_id)
+                self.scan_one(ctx.as_ref(), repo_id, &target.path, &head_root)
                     .await
             }
         }))
@@ -238,40 +257,55 @@ impl FaceTagService {
         Ok(counts)
     }
 
+    /// Drop every record this subsystem keeps for a path that no longer exists.
+    async fn forget_path(&self, repo_id: &str, path: &str) -> Result<(), AppError> {
+        self.repos.face_tags.delete_path(repo_id, path).await?;
+        if let Err(e) = self
+            .repos
+            .file_tag
+            .delete_by_path_prefix(repo_id, path)
+            .await
+        {
+            tracing::warn!("face-tags {path}: cannot drop its tags: {e}");
+        }
+        Ok(())
+    }
+
     async fn scan_one(
         &self,
         ctx: Option<&JobContext>,
         repo_id: &str,
         path: &str,
-        fs_id: &str,
+        head_root: &str,
     ) -> Result<ScanCounts, AppError> {
         let config = self.config.get();
         if !config.face_tags.enabled {
             return Ok(ScanCounts::default());
         }
 
-        // Most callers already know the content id; a manual batch may not.
-        let resolved_fs_id;
-        let fs_id = if fs_id.is_empty() {
-            let head = match crate::fs::core::repo_head(&self.repos, repo_id).await {
-                Ok(head) if head.head_commit_id.is_some() => head,
-                // Empty library or a dangling head: count this entry as failed,
-                // matching the pre-helper behaviour.
-                Ok(_) | Err(AppError::NotFound(_)) => {
-                    return Ok(ScanCounts {
-                        failed: 1,
-                        ..Default::default()
-                    });
-                }
-                Err(e) => return Err(e),
-            };
-            resolved_fs_id =
-                crate::fs::core::tree::resolve_fs_id(&self.repos, repo_id, &head.root_id, path)
-                    .await?;
-            resolved_fs_id.as_str()
-        } else {
-            fs_id
+        // Resolve the path against the current HEAD instead of trusting the
+        // content id the batch captured: the queued batch can outlive a delete,
+        // a rename or an overwrite, and scanning the old content would recreate a
+        // record for a path that no longer exists (or label new pixels with an
+        // old verdict).
+        let Some((fs_id, is_dir, ..)) =
+            crate::fs::core::resolve_file_entry_with_head(&self.repos, repo_id, head_root, path)
+                .await?
+        else {
+            self.forget_path(repo_id, path).await?;
+            return Ok(ScanCounts {
+                skipped: 1,
+                ..Default::default()
+            });
         };
+        if is_dir {
+            self.forget_path(repo_id, path).await?;
+            return Ok(ScanCounts {
+                skipped: 1,
+                ..Default::default()
+            });
+        }
+        let fs_id = fs_id.as_str();
 
         let filename = path.rsplit_once('/').map(|(_, name)| name).unwrap_or(path);
         let ext = extension_of(filename);
@@ -732,6 +766,32 @@ impl FaceTagService {
                 }
             };
             report.files_checked += entries.len() as u64;
+            // Reverse reconciliation: a path deleted while a scan of it was queued
+            // leaves a record nothing will visit again. Compare the records with
+            // HEAD and drop the difference, tags included.
+            let head_paths: std::collections::HashSet<&str> =
+                entries.iter().map(|entry| entry.path.as_str()).collect();
+            match self.repos.face_tags.list_paths(&repo.id).await {
+                Ok(recorded) => {
+                    for recorded_path in recorded {
+                        if head_paths.contains(recorded_path.as_str()) {
+                            continue;
+                        }
+                        match self.forget_path(&repo.id, &recorded_path).await {
+                            Ok(()) => report.stale_deleted += 1,
+                            Err(e) => tracing::warn!(
+                                repo_id = %repo.id,
+                                path = %recorded_path,
+                                "cannot drop a stale face-tag record: {e}"
+                            ),
+                        }
+                    }
+                }
+                Err(e) => tracing::warn!(
+                    repo_id = %repo.id,
+                    "cannot list the face-tag records for reconciliation: {e}"
+                ),
+            }
             for entry in entries {
                 if Instant::now() >= deadline {
                     break;
@@ -773,7 +833,7 @@ impl FaceTagService {
                     continue;
                 }
                 match self
-                    .scan_one(ctx, &repo.id, &entry.path, &entry.fs_id)
+                    .scan_one(ctx, &repo.id, &entry.path, &head.root_id)
                     .await
                 {
                     Ok(result) => report.counts.add(result),
