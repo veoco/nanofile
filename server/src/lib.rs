@@ -362,13 +362,14 @@ impl AppState {
             };
         // The registry page says why the notification job is missing; "switched
         // off" and "on but without a key" are different answers for an operator.
-        let notification_skip = notification_manager.is_none().then(|| {
-            if config.notification.enabled {
-                crate::tasks::spec::SkipReason::NotificationsUnconfigured
-            } else {
-                crate::tasks::spec::SkipReason::NotificationsOff
-            }
-        });
+        let notification_skip =
+            notification_manager
+                .is_none()
+                .then_some(if config.notification.enabled {
+                    crate::tasks::spec::SkipReason::NotificationsUnconfigured
+                } else {
+                    crate::tasks::spec::SkipReason::NotificationsOff
+                });
 
         let auth_limiters = AuthRateLimiters::new(&config.auth);
         let pow = Arc::new(PowStore::new());
