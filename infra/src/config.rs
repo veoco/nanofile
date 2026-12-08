@@ -1523,6 +1523,9 @@ fn default_log_max_backups() -> u32 {
 pub struct GcConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// How often the periodic pass runs, in hours. At least 1 and at most
+    /// [`GcConfig::MAX_INTERVAL_HOURS`]: a zero interval would make the
+    /// executor submit a pass every second.
     #[serde(default = "default_gc_interval_hours")]
     pub interval_hours: u64,
     /// How a pass finds the blocks it deletes.
@@ -1566,6 +1569,31 @@ pub struct GcConfig {
 }
 
 impl GcConfig {
+    /// The longest interval the pass accepts: one year. Anything longer is a
+    /// typo, and the trigger multiplies the value by 3600.
+    pub const MAX_INTERVAL_HOURS: u64 = 24 * 365;
+
+    /// Reject an interval the executor would turn into a hot loop (zero) or a
+    /// number of is longer than the executor can represent.
+    pub fn validate_interval(&self) -> Result<(), String> {
+        if self.interval_hours == 0 {
+            return Err(
+                "gc.interval_hours must be at least 1; set gc.enabled = false to turn the \
+                 periodic pass off"
+                    .to_string(),
+            );
+        }
+        if self.interval_hours > Self::MAX_INTERVAL_HOURS {
+            return Err(format!(
+                "gc.interval_hours = {} is longer than {} hours (one year); the executor's \
+                 interval would be meaningless",
+                self.interval_hours,
+                Self::MAX_INTERVAL_HOURS
+            ));
+        }
+        Ok(())
+    }
+
     /// Reject a mode the runtime parser would read as `audit` only because of a typo
     /// or stray whitespace. Case and surrounding whitespace are accepted.
     pub fn validate_mode(&self) -> Result<(), String> {
@@ -2057,6 +2085,7 @@ impl Config {
         self.server.validate_encrypted_library()?;
         self.storage.validate_block_encryption_mode()?;
         self.gc.validate_mode()?;
+        self.gc.validate_interval()?;
         self.gc
             .validate_pending_ttl(self.storage.temp_upload_ttl_hours)?;
 
@@ -3165,6 +3194,27 @@ request_timeout_secs = 600
         assert!(config.gc.validate_pending_ttl(0).is_err());
         config.gc.pending_ttl_hours = 0;
         assert!(config.gc.validate_pending_ttl(0).is_ok());
+    }
+
+    /// The periodic pass must not be configured into a one-second loop, and its
+    /// unit conversion must have room: the trigger multiplies hours by 3600.
+    #[test]
+    fn the_gc_interval_is_bounded() {
+        let mut gc = GcConfig::default();
+        assert!(gc.validate_interval().is_ok());
+
+        gc.interval_hours = 0;
+        assert!(gc.validate_interval().is_err(), "zero is a hot loop");
+
+        gc.interval_hours = GcConfig::MAX_INTERVAL_HOURS;
+        assert!(gc.validate_interval().is_ok());
+        gc.interval_hours = GcConfig::MAX_INTERVAL_HOURS + 1;
+        assert!(gc.validate_interval().is_err(), "a year is the ceiling");
+
+        // The whole config validation wires it in.
+        let mut config = Config::default();
+        config.gc.interval_hours = 0;
+        assert!(config.validate().is_err());
     }
 
     #[test]

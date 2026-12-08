@@ -371,7 +371,7 @@ pub fn install_default_jobs(
                 );
 
                 if temp_upload_ttl_hours > 0 {
-                    let ttl = Duration::from_secs(temp_upload_ttl_hours * 3600);
+                    let ttl = Duration::from_secs(temp_upload_ttl_hours.saturating_mul(3600));
                     let dropped = temp_file_manager
                         .cleanup_stale(&repos, ttl, &block_store)
                         .await;
@@ -452,7 +452,7 @@ pub fn install_default_jobs(
         jobs.push(job_with_trigger(
             JobKey::GarbageCollection,
             Trigger::Periodic {
-                interval_secs: gc_config.interval_hours * 3600,
+                interval_secs: gc_config.interval_hours.saturating_mul(3600),
                 overlap: super::spec::OverlapPolicy::Skip,
             },
             {
