@@ -221,7 +221,9 @@ pub async fn trigger_task(
     axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
 ) -> Result<Response, AppError> {
     if !user.is_admin {
-        return Err(AppError::Forbidden);
+        // The two pages redirect a non-admin; the form posts back exactly like
+        // the pages it came from, so it lands in the same place.
+        return Ok(Redirect::to("/libraries/").into_response());
     }
 
     crate::middleware::csrf::check_form_csrf(
