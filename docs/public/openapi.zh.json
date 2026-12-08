@@ -2184,7 +2184,7 @@
     "/api/reindex/": {
       "post": {
         "summary": "重建资料库索引",
-        "description": "启动后台全文重建。\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务：前一个仍在排队或运行时再次提交返回 `409`。请求按用户每小时限流（`auth.reindex_max_per_hour`），超限返回 `429`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
+        "description": "启动后台全文重建。\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务：前一个仍在排队或运行时再次提交返回 `409`。请求按用户每小时限流（`auth.reindex_max_per_hour`），超限返回 `429`。重建会重新读取资料库中的每个文件，因此通过 `POST /api/index-file-text/` 注入的文本会被提取结果替换；只想刷新单个文件时改用单文件重建接口，以保留注入文本。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-reindex",
         "tags": [
           "元数据与搜索"
@@ -4947,7 +4947,7 @@
     "/api/v2.1/query-copy-move-progress/": {
       "get": {
         "summary": "查询复制/移动进度",
-        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。\n\n**Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。",
+        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：复制或移动会一直执行到提交，没有可安全停止的检查点，服务端只能让它执行完。\n\n**Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。",
         "operationId": "get-api-v2-1-query-copy-move-progress",
         "tags": [
           "文件与批量操作"

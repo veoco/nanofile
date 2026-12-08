@@ -2184,7 +2184,7 @@
     "/api/reindex/": {
       "post": {
         "summary": "Rebuild a library's index",
-        "description": "Starts a background full-text rebuild.\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`. Owner or administrator\nonly; requires `search.reindex`. One rebuild per library at a time: submitting a\nsecond one while the first is still queued or running answers `409`. The request\nis rate limited per user per hour (`auth.reindex_max_per_hour`); exceeding it\nanswers `429`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Starts a background full-text rebuild.\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`. Owner or administrator\nonly; requires `search.reindex`. One rebuild per library at a time: submitting a\nsecond one while the first is still queued or running answers `409`. The request\nis rate limited per user per hour (`auth.reindex_max_per_hour`); exceeding it\nanswers `429`. A rebuild re-reads every file in the library, so text injected\nwith `POST /api/index-file-text/` is replaced by the extractor's output; use the\nper-file reindex route to refresh one file without dropping that text.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "post-api-reindex",
         "tags": [
           "Metadata and search"
@@ -4947,7 +4947,7 @@
     "/api/v2.1/query-copy-move-progress/": {
       "get": {
         "summary": "Query copy or move progress",
-        "description": "Reports one asynchronous copy/move task. Only the task's owner can read it; an\nunknown, expired or foreign id is a `404`.\n\n`state` is `processing`, `completed` or `failed`. While the task is in flight\n`done_count` is `0`: the run records its completion, not per-entry progress, and\na completed task reports `done_count` equal to `total`. `cancelable` is always\n`false`: a move is a single commit, and interrupting it would lose the entry, so\nthere is nothing safe to cancel.\n\n**Seafile** — same route. The official reference also documents\ncancellation.",
+        "description": "Reports one asynchronous copy/move task. Only the task's owner can read it; an\nunknown, expired or foreign id is a `404`.\n\n`state` is `processing`, `completed` or `failed`. While the task is in flight\n`done_count` is `0`: the run records its completion, not per-entry progress, and\na completed task reports `done_count` equal to `total`. `cancelable` is always\n`false`: a copy or a move runs to its commit without a checkpoint to stop at, so\nthe server can only let it finish.\n\n**Seafile** — same route. The official reference also documents\ncancellation.",
         "operationId": "get-api-v2-1-query-copy-move-progress",
         "tags": [
           "Files and batch operations"
