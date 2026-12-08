@@ -233,15 +233,20 @@ pub enum OverlapPolicy {
     Allow,
 }
 
-/// Who a job competes with. The pools are separate because a background job that
-/// shares one with an interactive job can block it for its whole duration, and
-/// tokio cannot preempt it.
+/// Who a job competes with.
+///
+/// There is no separate pool: every job shares one runtime and one global active
+/// cap. What the priority actually buys is admission headroom — a background job
+/// may fill at most three quarters of the cap, so a large background backlog
+/// cannot turn work a caller is waiting on into a 429.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Priority {
-    /// Request-scoped work whose caller is waiting: overload is a 429, not a delay.
+    /// Request-scoped work whose caller is waiting.
     Interactive,
+    /// Neither interactive nor background: it may use the whole cap.
     Normal,
-    /// Heavy work that may be deferred while the server is busy; a small dedicated pool.
+    /// Heavy work that may be deferred while the server is busy, and is held to
+    /// the reserved share of the global cap.
     Background,
 }
 
@@ -252,7 +257,11 @@ impl Priority {
     }
 }
 
-/// The resource a job mostly contends for, used to pick a load signal.
+/// The resource a job mostly contends for.
+///
+/// Declared for the administrator's page: the load signals admission reads are
+/// process-wide (requests in flight, the database pool, worker occupancy), so the
+/// resource does not select one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resource {
     BlockIo,
@@ -378,6 +387,9 @@ pub enum Durability {
 /// How much of a job's run belongs in the history: an event somebody asked for
 /// gets a row per run, a heartbeat on a timer does not, because "nothing was
 /// expired" rows bury the rows that matter.
+///
+/// This only describes a recorded job. A `Durability::Memory` job writes no
+/// journal row at all, whatever this says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum History {
     /// A row per run: queued, running, then terminal — for anything somebody
@@ -443,6 +455,10 @@ pub struct JobSpec {
     pub history: History,
     /// Whether a run may be interrupted at a checkpoint without harm. Requires
     /// a [`ChunkPolicy`]: that is the boundary the interrupt lands on.
+    ///
+    /// This is a declaration about the body's safety, not a resume mechanism:
+    /// recovery only replays `Durability::Durable` runs, and a resumable pass
+    /// that is not durable continues inside its own next pass.
     pub resumable: bool,
     /// Whether a caller may ask for a run to stop. The body must observe its
     /// cancellation token, so this also needs a checkpoint.
@@ -454,7 +470,8 @@ pub struct JobSpec {
     /// by hand can be throttled without ever being deferred.
     pub spike: SpikePolicy,
     /// Whether `max_deferral` may force this job to run while the server is busy;
-    /// `false` where a forced run is unsafe (GC racing a concurrent upload).
+    /// `false` where a forced run is unsafe (GC racing a concurrent upload). Only
+    /// consulted for a job that declares a [`QuietPolicy`].
     pub force_safe: bool,
     pub quiet: Option<QuietPolicy>,
     /// Whether re-running is harmless. Gates `Durability::Durable`.

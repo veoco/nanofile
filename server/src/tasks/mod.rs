@@ -410,6 +410,7 @@ impl TaskSystem {
         for (name, value) in details {
             run.set_detail(name, value);
         }
+        run.priority = job.spec.priority;
         let id = run.id.clone();
 
         // Admission and the insert happen in one step: a refusal leaves no trace to sweep, and —
@@ -426,6 +427,7 @@ impl TaskSystem {
             &Admission {
                 key,
                 owner,
+                priority: job.spec.priority,
                 queue_depth: job.spec.queue_depth,
                 max_active_total: limits.max_active_total,
                 max_active_per_user: limits.max_active_per_user,

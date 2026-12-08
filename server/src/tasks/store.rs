@@ -14,7 +14,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use base::error::AppError;
 
 use super::run::{JobRun, JobState, RunId, Viewer};
-use super::spec::JobKey;
+use super::spec::{JobKey, Priority};
 
 /// The account a run gets when a generation boundary closes it after its result
 /// was committed.
@@ -100,6 +100,9 @@ pub struct Admission<'a> {
     pub key: JobKey,
     /// The submitting user; also what the per-user cap counts.
     pub owner: Option<i32>,
+    /// What the work competes with: background jobs may only fill part of the
+    /// global cap, so an interactive submission still finds a slot.
+    pub priority: Priority,
     /// How many active runs of this job one owner may have; `0` is unlimited.
     pub queue_depth: usize,
     pub max_active_total: usize,
@@ -248,6 +251,20 @@ impl RunStore {
                 >= admission.max_active_per_user
         {
             return Err(AppError::TooManyRequests);
+        }
+        // Keep headroom for work a caller is waiting on: a background pass may
+        // only fill three quarters of the global cap. Without this a large sync
+        // could queue enough background runs to turn a copy or a move into a 429.
+        if admission.max_active_total > 0 && admission.priority == Priority::Background {
+            let background_cap = (admission.max_active_total * 3 / 4).max(1);
+            let background = runs
+                .values()
+                .filter(active)
+                .filter(|r| r.priority == Priority::Background)
+                .count();
+            if background >= background_cap {
+                return Err(AppError::TooManyRequests);
+            }
         }
         if let Some((field, value)) = admission.dedup
             && runs.values().filter(active).any(|r| {
@@ -702,6 +719,7 @@ mod tests {
             Admission {
                 key: JobKey::Reindex,
                 owner: Some(1),
+                priority: Priority::Normal,
                 queue_depth: 0,
                 max_active_total: 0,
                 max_active_per_user: 0,
@@ -758,6 +776,7 @@ mod tests {
         let admission = Admission {
             key: JobKey::Copy,
             owner: Some(1),
+            priority: Priority::Normal,
             queue_depth: 1,
             max_active_total: 0,
             max_active_per_user: 0,
@@ -840,5 +859,42 @@ mod tests {
         ));
         assert_eq!(s.len(), 2, "the live runs are kept");
         assert_eq!(s.count_active_all(None), 2);
+    }
+
+    /// Background work may not fill the global cap: the reserved share is what
+    /// keeps a submission a caller is waiting on from being refused.
+    #[test]
+    fn background_work_cannot_fill_the_global_cap() {
+        let s = store(100, 0, 3600);
+        let admission = |priority| Admission {
+            key: JobKey::GarbageCollection,
+            owner: Some(1),
+            priority,
+            queue_depth: 0,
+            max_active_total: 4,
+            max_active_per_user: 0,
+            dedup: None,
+            job_name: "gc",
+        };
+        for _ in 0..3 {
+            let mut run = run_at(1, 100);
+            run.priority = Priority::Background;
+            s.reserve(run, &admission(Priority::Background)).unwrap();
+        }
+
+        let mut fourth = run_at(1, 100);
+        fourth.priority = Priority::Background;
+        assert!(
+            matches!(
+                s.reserve(fourth, &admission(Priority::Background)),
+                Err(AppError::TooManyRequests)
+            ),
+            "three quarters of four is the background share"
+        );
+        assert!(
+            s.reserve(run_at(1, 100), &admission(Priority::Interactive))
+                .is_ok(),
+            "interactive work still finds the reserved slot"
+        );
     }
 }

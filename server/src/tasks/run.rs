@@ -10,7 +10,7 @@ use std::sync::Arc;
 use base::error::AppError;
 use serde::Serialize;
 
-use super::spec::{JobKey, Visibility};
+use super::spec::{JobKey, Priority, Visibility};
 
 /// Identity of one execution, and the string a client polls with.
 ///
@@ -224,6 +224,9 @@ pub struct JobRun {
     pub origin: Origin,
     /// Denormalized from the spec so the store can filter without the registry.
     pub visibility: Visibility,
+    /// Denormalized as well: admission reserves part of the global cap for work a
+    /// caller is waiting on, so it has to count each active run's priority.
+    pub priority: Priority,
     /// `None` for a system job.
     pub owner: Option<i32>,
     pub state: JobState,
@@ -283,6 +286,7 @@ impl JobRun {
             key,
             origin,
             visibility,
+            priority: Priority::Normal,
             owner,
             state: JobState::Queued,
             progress: Progress::default(),
