@@ -53,7 +53,7 @@ process applies them.
 **Task Management** — in the user menu, next to System Settings — is two pages:
 
 - **Task list** puts the server's load measurements first (requests in flight, jobs
-  running, queued tasks, database connections, busy workers, live tasks), then the
+  running, the runtime queue depth, database connections, busy workers, live tasks), then the
   runs themselves: what is running now and what the server actually did. The
   finished list keeps runs with something to report, so a cleanup pass that found
   nothing to do does not bury them. Filter by job and by success/failure.
@@ -74,7 +74,7 @@ summary and full error are one disclosure away.
 ## Load and disk
 
 - The top of **Task Management → Task list** is the quickest read of server load:
-  in-flight requests, running jobs, queued tasks, database connections, busy workers
+  in-flight requests, running jobs, the runtime queue depth, database connections, busy workers
   and live tasks.
 - The left rail's storage meter shows the signed-in account's usage against its
   quota. If a size looks wrong after an upgrade, run the manual **Usage reconcile**

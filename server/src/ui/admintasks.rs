@@ -46,6 +46,8 @@ pub struct RunsTemplate {
     /// How long a run stays readable, in the reader's words: the journal's
     /// policy, not a per-job setting.
     pub retention_hint: String,
+    /// How many finished runs are listed.
+    pub recent_limit: u64,
     pub load: LoadRow,
     pub error: Option<String>,
     pub success: Option<String>,
@@ -157,6 +159,7 @@ async fn render_runs(
         outcome_filters: page.outcome_filters,
         filtered: page.filtered,
         retention_hint: page.retention_hint,
+        recent_limit: page.recent_limit,
         load: page.load,
         error: None,
         success: None,

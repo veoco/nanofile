@@ -40,6 +40,9 @@ pub struct RunsPage {
     /// How long a run stays readable, in the reader's words: the journal's
     /// policy, not a per-job setting.
     pub retention_hint: String,
+    /// How many finished runs the page lists. The journal keeps far more;
+    /// saying so prevents a truncated list from reading as all history.
+    pub recent_limit: u64,
     pub load: LoadRow,
 }
 
@@ -726,6 +729,10 @@ fn run_name(slug: &str, t: &I18n) -> String {
 /// filter by: a bounded window, not a `GROUP BY` over the journal.
 const KIND_WINDOW: u64 = 500;
 
+/// Finished runs shown on the task page. The journal retains thousands; the
+/// page is a console, not the history itself.
+const RECENT_RUNS: u64 = 20;
+
 /// The verdict of a chosen filter as a query value: written out because these
 /// are the words the query string and the state badges share.
 fn outcome_query(outcome: Option<RunOutcome>) -> Option<&'static str> {
@@ -891,7 +898,7 @@ pub async fn runs_page(
     };
     let journal = repos
         .job_run
-        .recent_matching(20, &filter)
+        .recent_matching(RECENT_RUNS, &filter)
         .await
         .unwrap_or_default();
     // What the filter can offer is what the journal holds: a chip for a job
@@ -944,6 +951,7 @@ pub async fn runs_page(
         outcome_filters,
         filtered: choice.kind.is_some() || choice.outcome.is_some(),
         retention_hint,
+        recent_limit: RECENT_RUNS,
         load: LoadRow::from_tasks(tasks),
     })
 }

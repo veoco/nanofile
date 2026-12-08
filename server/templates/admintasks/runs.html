@@ -143,6 +143,9 @@
             </div>
         </div>
     </div>
+    <p class="px-3.5 pb-1 text-[12px] text-ink-3">
+        {{ t.trf("admin.runs_showing_window", [("count", &recent_limit.to_string())]) }}
+    </p>
     {% if runs.is_empty() %}
     <p class="px-3.5 py-3 text-[12px] text-ink-3">
         {% if filtered %}{{ t.tr("admin.runs_none_matching") }}{% else %}{{ t.tr("admin.runs_none") }}{% endif %}
