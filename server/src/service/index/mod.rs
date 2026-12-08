@@ -119,6 +119,11 @@ pub struct BackfillReport {
     pub repos_scanned: u64,
     pub files_checked: u64,
     pub counts: IndexCounts,
+    /// Documents removed because the HEAD tree no longer holds their path.
+    pub stale_deleted: u64,
+    /// Libraries this pass could not read; they are reported rather than
+    /// silently leaving their documents unmaintained.
+    pub skipped_repos: u64,
 }
 
 /// The read → extract → write pipeline over one index.
@@ -302,11 +307,10 @@ impl IndexService {
         let start = *cursor.lock().unwrap_or_else(|e| e.into_inner()) % repos.len();
         let deadline = Instant::now() + BACKFILL_BUDGET;
 
+        let repo_count = repos.len() as u64;
         for offset in 0..repos.len() {
             let index = (start + offset) % repos.len();
             let repo = &repos[index];
-            // Advance past this repository even if the pass stops inside it.
-            *cursor.lock().unwrap_or_else(|e| e.into_inner()) = (index + 1) % repos.len();
 
             if ctx.is_some_and(JobContext::is_cancelled) {
                 return Err(AppError::OperationFailed(ABORTED.into()));
@@ -314,20 +318,43 @@ impl IndexService {
             if Instant::now() >= deadline {
                 break;
             }
+            // Advance only once this repository is actually going to be looked
+            // at. Advancing before the checks above skipped whichever library
+            // followed an over-budget one, on every pass: its cursor was already
+            // past the library it never reached.
+            *cursor.lock().unwrap_or_else(|e| e.into_inner()) = (index + 1) % repos.len();
+            if let Some(ctx) = ctx {
+                // Liveness per library, so the watchdog sees a pass that is
+                // working through a large set rather than one long silence.
+                ctx.report(report.repos_scanned, Some(repo_count));
+            }
+
             if repo.head_commit_id.is_none() {
                 continue;
             }
-            let Ok(root) = self.head_root(&repo.id).await else {
-                continue;
+            let root = match self.head_root(&repo.id).await {
+                Ok(root) => root,
+                Err(e) => {
+                    tracing::warn!(repo_id = %repo.id, "cannot read the library's head: {e}");
+                    report.skipped_repos += 1;
+                    continue;
+                }
             };
             if root == infra::common::EMPTY_SHA1 {
                 continue;
             }
             report.repos_scanned += 1;
 
-            let Ok(entries) = collect_file_entries_under(&self.repos, &repo.id, &root, "").await
-            else {
-                continue;
+            let entries = match collect_file_entries_under(&self.repos, &repo.id, &root, "").await {
+                Ok(entries) => entries,
+                Err(e) => {
+                    tracing::warn!(
+                        repo_id = %repo.id,
+                        "cannot walk the library's tree: {e}"
+                    );
+                    report.skipped_repos += 1;
+                    continue;
+                }
             };
             report.files_checked += entries.len() as u64;
 
@@ -358,11 +385,14 @@ impl IndexService {
                 && !stale.is_empty()
             {
                 match self.indexer.delete_files(&repo.id, &stale).await {
-                    Ok(()) => tracing::info!(
-                        repo_id = %repo.id,
-                        paths = stale.len(),
-                        "removed stale full-text index documents"
-                    ),
+                    Ok(()) => {
+                        report.stale_deleted += stale.len() as u64;
+                        tracing::info!(
+                            repo_id = %repo.id,
+                            paths = stale.len(),
+                            "removed stale full-text index documents"
+                        );
+                    }
                     Err(e) => tracing::warn!(
                         repo_id = %repo.id,
                         "could not remove stale index documents: {e}"

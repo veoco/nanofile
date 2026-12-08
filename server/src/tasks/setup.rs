@@ -673,6 +673,8 @@ pub fn install_default_jobs(
                             report.counts.indexed,
                             report.counts.skipped,
                             report.counts.failed,
+                            0,
+                            0,
                             report.counts.total(),
                             "image",
                             "nothing to tag",
@@ -728,6 +730,8 @@ pub fn install_default_jobs(
                         report.counts.indexed,
                         report.counts.skipped + report.counts.gone,
                         report.counts.failed,
+                        report.stale_deleted,
+                        report.skipped_repos,
                         report.counts.indexed,
                         "file",
                         "nothing to index",
@@ -943,6 +947,8 @@ fn finish_backfill(
     indexed: u64,
     skipped: u64,
     failed: u64,
+    stale_deleted: u64,
+    skipped_repos: u64,
     progress: u64,
     unit: &str,
     idle_verb: &str,
@@ -951,18 +957,29 @@ fn finish_backfill(
     ctx.set_detail("checked", serde_json::json!(files_checked));
     ctx.set_detail("repos", serde_json::json!(repos_scanned));
     ctx.set_detail("indexed", serde_json::json!(indexed));
-    if indexed == 0 && failed == 0 {
+    ctx.set_detail("stale", serde_json::json!(stale_deleted));
+    ctx.set_detail("skipped_repos", serde_json::json!(skipped_repos));
+    // A pass that only cleaned up documents, or that could not read a library,
+    // still did something worth recording; "nothing to do" means all three
+    // counters are zero.
+    if indexed == 0 && failed == 0 && stale_deleted == 0 && skipped_repos == 0 {
         return Outcome::idle(format!(
             "checked {files_checked} {unit}(s) in {repos_scanned} librar(ies), {idle_verb}"
         ));
     }
-    Outcome::success(
-        format!(
-            "Checked {files_checked} {unit}(s) in {repos_scanned} librar(ies): \
-             {done_verb} {indexed}, skipped {skipped}, failed {failed}"
-        ),
-        Some(progress),
-    )
+    let mut message = format!(
+        "Checked {files_checked} {unit}(s) in {repos_scanned} librar(ies): \
+         {done_verb} {indexed}, skipped {skipped}, failed {failed}"
+    );
+    if stale_deleted > 0 {
+        message.push_str(&format!("; removed {stale_deleted} stale document(s)"));
+    }
+    if skipped_repos > 0 {
+        message.push_str(&format!(
+            "; {skipped_repos} librar(y/ies) could not be read"
+        ));
+    }
+    Outcome::success(message, Some(progress))
 }
 
 fn map_abort(ctx: &crate::tasks::context::JobContext, e: base::error::AppError) -> JobFailure {
@@ -1065,5 +1082,80 @@ mod tests {
             message.contains("expired share links (the database is locked)"),
             "{message}"
         );
+    }
+
+    /// A pass that only dropped documents whose path left the tree did work; it
+    /// must not read as "nothing to index" and leave no record.
+    #[test]
+    fn a_pass_that_only_cleaned_up_is_not_idle() {
+        let ctx = crate::tasks::test_support::cancelled_context();
+        let outcome = finish_backfill(
+            &ctx,
+            10,
+            1,
+            0,
+            0,
+            0,
+            3,
+            0,
+            0,
+            "file",
+            "nothing to index",
+            "indexed",
+        );
+        assert!(!outcome.idle);
+        assert!(
+            outcome.message.contains("removed 3 stale"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    /// A library the pass could not read is reported rather than silently
+    /// leaving its documents unmaintained.
+    #[test]
+    fn a_pass_that_could_not_read_a_library_says_so() {
+        let ctx = crate::tasks::test_support::cancelled_context();
+        let outcome = finish_backfill(
+            &ctx,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            2,
+            0,
+            "file",
+            "nothing to index",
+            "indexed",
+        );
+        assert!(!outcome.idle);
+        assert!(
+            outcome.message.contains("could not be read"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    /// A tick that found nothing and lost nothing is still the idle pass it was.
+    #[test]
+    fn a_pass_with_nothing_to_report_is_still_idle() {
+        let ctx = crate::tasks::test_support::cancelled_context();
+        let outcome = finish_backfill(
+            &ctx,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            "file",
+            "nothing to index",
+            "indexed",
+        );
+        assert!(outcome.idle);
     }
 }
