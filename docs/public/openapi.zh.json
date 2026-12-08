@@ -2035,7 +2035,7 @@
     "/api/reindex-progress/": {
       "get": {
         "summary": "重建进度",
-        "description": "`state` 为 `running`、`completed` 或 `failed`。`error` 只在任务失败时非空，`finished_at` 在任务结束前为 `null`，因此 `running` 时两者都是 `null`；任务结束后 `finished_at` 是 Unix 时间戳。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。\n\n**Seafile** —— 元数据配置、标签、标签文件、文件标签、记录与 related-users 都是官方记录的上游路由。元数据的视图、列、标签链接、标签合并、Seafile 的 OCR 接口与人脸识别接口没有实现。Nanofile 可选的 `[ocr]` 服务于自己的全文索引，不是这套 API。搜索接口与参考一致；索引控制是 Nanofile 自己 `/api/` 下的路由。",
+        "description": "`state` 为 `running`、`completed` 或 `failed`。`indexed` 与 `skipped` 在任务完成时才填入；运行中或失败后两者都是 `0`。`error` 只在任务失败时非空，`finished_at` 在任务结束前为 `null`，因此 `running` 时两者都是 `null`；任务结束后 `finished_at` 是 Unix 时间戳。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。\n\n**Seafile** —— 元数据配置、标签、标签文件、文件标签、记录与 related-users 都是官方记录的上游路由。元数据的视图、列、标签链接、标签合并、Seafile 的 OCR 接口与人脸识别接口没有实现。Nanofile 可选的 `[ocr]` 服务于自己的全文索引，不是这套 API。搜索接口与参考一致；索引控制是 Nanofile 自己 `/api/` 下的路由。",
         "operationId": "get-api-reindex-progress",
         "tags": [
           "元数据与搜索"
@@ -2076,8 +2076,16 @@
                       "example": "…"
                     },
                     "done_count": {
-                      "type": "integer",
-                      "example": 4
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "example": 0
+                        },
+                        {
+                          "type": "integer",
+                          "example": 4
+                        }
+                      ]
                     },
                     "total": {
                       "type": "integer",
@@ -2085,7 +2093,7 @@
                     },
                     "indexed": {
                       "type": "integer",
-                      "example": 4
+                      "example": 0
                     },
                     "skipped": {
                       "type": "integer",
@@ -2121,9 +2129,9 @@
                   "example": {
                     "state": "failed",
                     "repo_id": "…",
-                    "done_count": 4,
+                    "done_count": 0,
                     "total": 10,
-                    "indexed": 4,
+                    "indexed": 0,
                     "skipped": 0,
                     "error": "reindex interrupted by a server restart",
                     "finished_at": 1760000000,
@@ -2133,9 +2141,9 @@
                 "example": {
                   "state": "failed",
                   "repo_id": "…",
-                  "done_count": 4,
+                  "done_count": 0,
                   "total": 10,
-                  "indexed": 4,
+                  "indexed": 0,
                   "skipped": 0,
                   "error": "reindex interrupted by a server restart",
                   "finished_at": 1760000000,
@@ -2176,7 +2184,7 @@
     "/api/reindex/": {
       "post": {
         "summary": "重建资料库索引",
-        "description": "启动后台全文重建。\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务；请求按用户每小时限流（`auth.reindex_max_per_hour`）。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
+        "description": "启动后台全文重建。\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务：前一个仍在排队或运行时再次提交返回 `409`。请求按用户每小时限流（`auth.reindex_max_per_hour`），超限返回 `429`。\n\n**Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。",
         "operationId": "post-api-reindex",
         "tags": [
           "元数据与搜索"
@@ -2242,6 +2250,18 @@
           },
           "403": {
             "description": "凭据缺少该接口所需的能力或资料库权限。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "与资料库或条目的当前状态冲突。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "被限流，请稍后重试。",
             "content": {
               "application/json": {}
             }
@@ -4120,7 +4140,7 @@
     "/api/v2.1/copy-move-task/": {
       "post": {
         "summary": "复制或移动任务",
-        "description": "桌面端的合并入口。\n\n请求体是批量请求体加 `\"operation\": \"copy\"`（默认）或 `\"move\"`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n也接受 `application/x-www-form-urlencoded`，即官方桌面客户端发送的单条目字段：`src_repo_id`、`src_parent_dir`、`dst_repo_id`、`dst_parent_dir`、`src_dirent_name`（单个名称，代替 `src_dirents` 数组）、可选的 `dirent_type`（`file` 或 `dir`；其他值返回 `400`，服务端会自行判断类型）以及 `operation`。JSON 请求体同样可以用字符串 `src_dirent_name` 代替数组。\n\n`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。\n\n`{\"task_id\": \"…\"}`。需要 `file.write`。",
+        "description": "桌面端的合并入口。\n\n请求体是批量请求体加 `\"operation\": \"copy\"`（默认）或 `\"move\"`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n也接受 `application/x-www-form-urlencoded`，即官方桌面客户端发送的单条目字段：`src_repo_id`、`src_parent_dir`、`dst_repo_id`、`dst_parent_dir`、`src_dirent_name`（单个名称，代替 `src_dirents` 数组）、可选的 `dirent_type`（`file` 或 `dir`；其他值返回 `400`，服务端会自行判断类型）以及 `operation`。JSON 请求体同样可以用字符串 `src_dirent_name` 代替数组。\n\n`src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。\n\n`{\"task_id\": \"…\"}`。需要 `file.write`。提交超出服务器的活跃任务预算返回 `429`。",
         "operationId": "post-api-v2-1-copy-move-task",
         "tags": [
           "文件与批量操作"
@@ -4284,6 +4304,12 @@
           },
           "403": {
             "description": "凭据缺少该接口所需的能力或资料库权限。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "被限流，请稍后重试。",
             "content": {
               "application/json": {}
             }
@@ -4921,7 +4947,7 @@
     "/api/v2.1/query-copy-move-progress/": {
       "get": {
         "summary": "查询复制/移动进度",
-        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n`state` 是 `processing`、`completed` 或 `failed`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。\n\n**Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。",
+        "description": "报告一个异步复制/移动任务。只有任务所有者能读；未知、过期或他人的 id 返回 `404`。\n\n`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。\n\n**Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。",
         "operationId": "get-api-v2-1-query-copy-move-progress",
         "tags": [
           "文件与批量操作"
@@ -4971,7 +4997,7 @@
                     },
                     "done_count": {
                       "type": "integer",
-                      "example": 1
+                      "example": 0
                     },
                     "failed_count": {
                       "type": "integer",
@@ -4989,7 +5015,7 @@
                     "successful": false,
                     "description": "",
                     "total": 3,
-                    "done_count": 1,
+                    "done_count": 0,
                     "failed_count": 0,
                     "cancelable": false
                   }
@@ -5001,7 +5027,7 @@
                   "successful": false,
                   "description": "",
                   "total": 3,
-                  "done_count": 1,
+                  "done_count": 0,
                   "failed_count": 0,
                   "cancelable": false
                 }
@@ -5207,7 +5233,7 @@
     "/api/v2.1/repos/async-batch-copy-item/": {
       "post": {
         "summary": "批量复制（异步，v2.1）",
-        "description": "请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n`{\"task_id\": \"…\"}`。用 [`query-copy-move-progress`](/nanofile/zh/reference/api/operations/get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。",
+        "description": "请求体同同步复制。启动后台任务。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库复制返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n`{\"task_id\": \"…\"}`。用 [`query-copy-move-progress`](/nanofile/zh/reference/api/operations/get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。提交超出服务器的活跃任务预算（服务端总量或每账户上限）返回 `429`。",
         "operationId": "post-api-v2-1-repos-async-batch-copy-item",
         "tags": [
           "文件与批量操作"
@@ -5321,6 +5347,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "被限流，请稍后重试。",
+            "content": {
+              "application/json": {}
+            }
           }
         },
         "security": [
@@ -5336,7 +5368,7 @@
     "/api/v2.1/repos/async-batch-move-item/": {
       "post": {
         "summary": "批量移动（异步，v2.1）",
-        "description": "请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n`{\"task_id\": \"…\"}`。需要 `file.write`。",
+        "description": "请求体同同步移动。`src_repo_id` 必须等于 `dst_repo_id`：任务只在单个资料库内执行，跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n`{\"task_id\": \"…\"}`。需要 `file.write`。提交超出服务器的活跃任务预算返回 `429`。",
         "operationId": "post-api-v2-1-repos-async-batch-move-item",
         "tags": [
           "文件与批量操作"
@@ -5447,6 +5479,12 @@
           },
           "403": {
             "description": "凭据缺少该接口所需的能力或资料库权限。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "被限流，请稍后重试。",
             "content": {
               "application/json": {}
             }

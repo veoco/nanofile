@@ -377,8 +377,10 @@ Starts a background full-text rebuild.
 **Body** (JSON) — `{"repo_id": "…"}`.
 
 **Response `200`** — `{"status": "ok", "task_id": "…"}`. Owner or administrator
-only; requires `search.reindex`. One rebuild per library at a time; the request
-is rate limited per user per hour (`auth.reindex_max_per_hour`).
+only; requires `search.reindex`. One rebuild per library at a time: submitting a
+second one while the first is still queued or running answers `409`. The request
+is rate limited per user per hour (`auth.reindex_max_per_hour`); exceeding it
+answers `429`.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 
@@ -392,9 +394,9 @@ is rate limited per user per hour (`auth.reindex_max_per_hour`).
 {
   "state": "failed",
   "repo_id": "…",
-  "done_count": 4,
+  "done_count": 0,
   "total": 10,
-  "indexed": 4,
+  "indexed": 0,
   "skipped": 0,
   "error": "reindex interrupted by a server restart",
   "finished_at": 1760000000,
@@ -408,7 +410,7 @@ is rate limited per user per hour (`auth.reindex_max_per_hour`).
   "repo_id": "…",
   "done_count": 4,
   "total": 10,
-  "indexed": 4,
+  "indexed": 0,
   "skipped": 0,
   "error": null,
   "finished_at": null,
@@ -416,9 +418,11 @@ is rate limited per user per hour (`auth.reindex_max_per_hour`).
 }
 ```
 
-`state` is `running`, `completed` or `failed`. `error` is `null` unless the task
-failed, and `finished_at` is `null` until it ends, so a `running` task shows both
-as `null`; when the task ended, `finished_at` is a Unix timestamp. Only the
+`state` is `running`, `completed` or `failed`. `indexed` and `skipped` are
+filled in when the run completes; while it is running or after a failure both
+are `0`. `error` is `null` unless the task failed, and `finished_at` is `null`
+until it ends, so a `running` task shows both as `null`; when the task ended,
+`finished_at` is a Unix timestamp. Only the
 task's creator or an administrator can read it; others get `404`. Requires
 `search.reindex`.
 

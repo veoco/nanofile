@@ -314,7 +314,7 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 }
 ```
 
-**响应 `200`** —— `{"task_id": "…"}`。用 [`query-copy-move-progress`](#get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。
+**响应 `200`** —— `{"task_id": "…"}`。用 [`query-copy-move-progress`](#get-api-v2-1-query-copy-move-progress) 轮询。需要 `file.write`。提交超出服务器的活跃任务预算（服务端总量或每账户上限）返回 `429`。
 
 ## 批量移动（异步，v2.1） {#post-api-v2-1-repos-async-batch-move-item}
 
@@ -334,7 +334,7 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 }
 ```
 
-**响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。
+**响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。提交超出服务器的活跃任务预算返回 `429`。
 
 ## 复制或移动任务 {#post-api-v2-1-copy-move-task}
 
@@ -363,7 +363,7 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
 
 `src_repo_id` 必须等于 `dst_repo_id`：跨库操作返回 `400`。
 
-**响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。
+**响应 `200`** —— `{"task_id": "…"}`。需要 `file.write`。提交超出服务器的活跃任务预算返回 `429`。
 
 ## 查询复制/移动进度 {#get-api-v2-1-query-copy-move-progress}
 
@@ -381,12 +381,12 @@ Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择
   "successful": false,
   "description": "",
   "total": 3,
-  "done_count": 1,
+  "done_count": 0,
   "failed_count": 0,
   "cancelable": false
 }
 ```
 
-`state` 是 `processing`、`completed` 或 `failed`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。
+`state` 是 `processing`、`completed` 或 `failed`。任务执行期间 `done_count` 为 `0`：任务记录的是完成与否，而不是逐条进度；完成时 `done_count` 等于 `total`。`cancelable` 永远是 `false`：移动是一个提交，中途打断会丢条目，所以没有可以安全取消的东西。
 
 **Seafile** —— 路由相同。官方参考还有用于取消的 `DELETE /api/v2.1/copy-move-task/`；Nanofile 没有实现取消。

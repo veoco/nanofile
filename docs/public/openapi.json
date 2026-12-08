@@ -2035,7 +2035,7 @@
     "/api/reindex-progress/": {
       "get": {
         "summary": "Reindex progress",
-        "description": "`state` is `running`, `completed` or `failed`. `error` is `null` unless the task\nfailed, and `finished_at` is `null` until it ends, so a `running` task shows both\nas `null`; when the task ended, `finished_at` is a Unix timestamp. Only the\ntask's creator or an administrator can read it; others get `404`. Requires\n`search.reindex`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.\n\n**Seafile** — metadata config, tags, tag files, file tags, records and\nrelated-users are the documented upstream routes. The metadata *views*, columns,\ntag links, tag merge, the Seafile OCR endpoints and face-recognition endpoints\nare not implemented. Nanofile's optional `[ocr]` feature feeds its own full-text\nindex and is not this API. The search endpoints match the reference; the indexing\ncontrols are Nanofile's own `/api/` routes.",
+        "description": "`state` is `running`, `completed` or `failed`. `indexed` and `skipped` are\nfilled in when the run completes; while it is running or after a failure both\nare `0`. `error` is `null` unless the task failed, and `finished_at` is `null`\nuntil it ends, so a `running` task shows both as `null`; when the task ended,\n`finished_at` is a Unix timestamp. Only the\ntask's creator or an administrator can read it; others get `404`. Requires\n`search.reindex`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.\n\n**Seafile** — metadata config, tags, tag files, file tags, records and\nrelated-users are the documented upstream routes. The metadata *views*, columns,\ntag links, tag merge, the Seafile OCR endpoints and face-recognition endpoints\nare not implemented. Nanofile's optional `[ocr]` feature feeds its own full-text\nindex and is not this API. The search endpoints match the reference; the indexing\ncontrols are Nanofile's own `/api/` routes.",
         "operationId": "get-api-reindex-progress",
         "tags": [
           "Metadata and search"
@@ -2076,8 +2076,16 @@
                       "example": "…"
                     },
                     "done_count": {
-                      "type": "integer",
-                      "example": 4
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "example": 0
+                        },
+                        {
+                          "type": "integer",
+                          "example": 4
+                        }
+                      ]
                     },
                     "total": {
                       "type": "integer",
@@ -2085,7 +2093,7 @@
                     },
                     "indexed": {
                       "type": "integer",
-                      "example": 4
+                      "example": 0
                     },
                     "skipped": {
                       "type": "integer",
@@ -2121,9 +2129,9 @@
                   "example": {
                     "state": "failed",
                     "repo_id": "…",
-                    "done_count": 4,
+                    "done_count": 0,
                     "total": 10,
-                    "indexed": 4,
+                    "indexed": 0,
                     "skipped": 0,
                     "error": "reindex interrupted by a server restart",
                     "finished_at": 1760000000,
@@ -2133,9 +2141,9 @@
                 "example": {
                   "state": "failed",
                   "repo_id": "…",
-                  "done_count": 4,
+                  "done_count": 0,
                   "total": 10,
-                  "indexed": 4,
+                  "indexed": 0,
                   "skipped": 0,
                   "error": "reindex interrupted by a server restart",
                   "finished_at": 1760000000,
@@ -2176,7 +2184,7 @@
     "/api/reindex/": {
       "post": {
         "summary": "Rebuild a library's index",
-        "description": "Starts a background full-text rebuild.\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`. Owner or administrator\nonly; requires `search.reindex`. One rebuild per library at a time; the request\nis rate limited per user per hour (`auth.reindex_max_per_hour`).\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
+        "description": "Starts a background full-text rebuild.\n\n`{\"status\": \"ok\", \"task_id\": \"…\"}`. Owner or administrator\nonly; requires `search.reindex`. One rebuild per library at a time: submitting a\nsecond one while the first is still queued or running answers `409`. The request\nis rate limited per user per hour (`auth.reindex_max_per_hour`); exceeding it\nanswers `429`.\n\n**Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.",
         "operationId": "post-api-reindex",
         "tags": [
           "Metadata and search"
@@ -2242,6 +2250,18 @@
           },
           "403": {
             "description": "The credential lacks the capability or library permission this call needs.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state of the library or entry.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry later.",
             "content": {
               "application/json": {}
             }
@@ -4120,7 +4140,7 @@
     "/api/v2.1/copy-move-task/": {
       "post": {
         "summary": "Copy or move task",
-        "description": "The desktop client's combined entry point.\n\nThe body is the batch body plus `\"operation\": \"copy\"` (default) or `\"move\"`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n`application/x-www-form-urlencoded` is also accepted, with the single-entry\nfields the official desktop client sends: `src_repo_id`, `src_parent_dir`,\n`dst_repo_id`, `dst_parent_dir`, `src_dirent_name` (one name instead of the\n`src_dirents` array), optional `dirent_type` (`file` or `dir`; any other value\nanswers `400`, and the server detects the type itself), and `operation`. The\nJSON body may likewise use `src_dirent_name` as a string in place of the array.\n\n`src_repo_id` must equal `dst_repo_id`: cross-library operations\nreturn `400`.\n\n`{\"task_id\": \"…\"}`. Requires `file.write`.",
+        "description": "The desktop client's combined entry point.\n\nThe body is the batch body plus `\"operation\": \"copy\"` (default) or `\"move\"`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n`application/x-www-form-urlencoded` is also accepted, with the single-entry\nfields the official desktop client sends: `src_repo_id`, `src_parent_dir`,\n`dst_repo_id`, `dst_parent_dir`, `src_dirent_name` (one name instead of the\n`src_dirents` array), optional `dirent_type` (`file` or `dir`; any other value\nanswers `400`, and the server detects the type itself), and `operation`. The\nJSON body may likewise use `src_dirent_name` as a string in place of the array.\n\n`src_repo_id` must equal `dst_repo_id`: cross-library operations\nreturn `400`.\n\n`{\"task_id\": \"…\"}`. Requires `file.write`. A submission\nbeyond the server's active-task budget answers `429`.",
         "operationId": "post-api-v2-1-copy-move-task",
         "tags": [
           "Files and batch operations"
@@ -4284,6 +4304,12 @@
           },
           "403": {
             "description": "The credential lacks the capability or library permission this call needs.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry later.",
             "content": {
               "application/json": {}
             }
@@ -4921,7 +4947,7 @@
     "/api/v2.1/query-copy-move-progress/": {
       "get": {
         "summary": "Query copy or move progress",
-        "description": "Reports one asynchronous copy/move task. Only the task's owner can read it; an\nunknown, expired or foreign id is a `404`.\n\n`state` is `processing`, `completed` or `failed`. `cancelable` is always `false`:\na move is a single commit, and interrupting it would lose the entry, so there is\nnothing safe to cancel.\n\n**Seafile** — same route. The official reference also documents\ncancellation.",
+        "description": "Reports one asynchronous copy/move task. Only the task's owner can read it; an\nunknown, expired or foreign id is a `404`.\n\n`state` is `processing`, `completed` or `failed`. While the task is in flight\n`done_count` is `0`: the run records its completion, not per-entry progress, and\na completed task reports `done_count` equal to `total`. `cancelable` is always\n`false`: a move is a single commit, and interrupting it would lose the entry, so\nthere is nothing safe to cancel.\n\n**Seafile** — same route. The official reference also documents\ncancellation.",
         "operationId": "get-api-v2-1-query-copy-move-progress",
         "tags": [
           "Files and batch operations"
@@ -4971,7 +4997,7 @@
                     },
                     "done_count": {
                       "type": "integer",
-                      "example": 1
+                      "example": 0
                     },
                     "failed_count": {
                       "type": "integer",
@@ -4989,7 +5015,7 @@
                     "successful": false,
                     "description": "",
                     "total": 3,
-                    "done_count": 1,
+                    "done_count": 0,
                     "failed_count": 0,
                     "cancelable": false
                   }
@@ -5001,7 +5027,7 @@
                   "successful": false,
                   "description": "",
                   "total": 3,
-                  "done_count": 1,
+                  "done_count": 0,
                   "failed_count": 0,
                   "cancelable": false
                 }
@@ -5207,7 +5233,7 @@
     "/api/v2.1/repos/async-batch-copy-item/": {
       "post": {
         "summary": "Batch copy (asynchronous, v2.1)",
-        "description": "Same body as the synchronous copy. Starts a background task. `src_repo_id`\nmust equal `dst_repo_id`: cross-library copy returns `400`, because the task\nruns inside one library. `src_dirents` holds at most 1000 names; repeated names\nare applied once, and a longer list answers `400` (`too many dirents`).\n\n`{\"task_id\": \"…\"}`. Poll it with\n[`query-copy-move-progress`](/nanofile/reference/api/operations/get-api-v2-1-query-copy-move-progress). Requires\n`file.write`.",
+        "description": "Same body as the synchronous copy. Starts a background task. `src_repo_id`\nmust equal `dst_repo_id`: cross-library copy returns `400`, because the task\nruns inside one library. `src_dirents` holds at most 1000 names; repeated names\nare applied once, and a longer list answers `400` (`too many dirents`).\n\n`{\"task_id\": \"…\"}`. Poll it with\n[`query-copy-move-progress`](/nanofile/reference/api/operations/get-api-v2-1-query-copy-move-progress). Requires\n`file.write`. A submission beyond the server's active-task budget (a\nserver-wide or per-account cap) answers `429`.",
         "operationId": "post-api-v2-1-repos-async-batch-copy-item",
         "tags": [
           "Files and batch operations"
@@ -5321,6 +5347,12 @@
             "content": {
               "application/json": {}
             }
+          },
+          "429": {
+            "description": "Rate limited; retry later.",
+            "content": {
+              "application/json": {}
+            }
           }
         },
         "security": [
@@ -5336,7 +5368,7 @@
     "/api/v2.1/repos/async-batch-move-item/": {
       "post": {
         "summary": "Batch move (asynchronous, v2.1)",
-        "description": "Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:\ncross-library move returns `400`, because the task runs inside one library.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\nRequires `file.write`.",
+        "description": "Same body as the synchronous move. `src_repo_id` must equal `dst_repo_id`:\ncross-library move returns `400`, because the task runs inside one library.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n`{\"task_id\": \"…\"}`. Requires `file.write`. A submission\nbeyond the server's active-task budget answers `429`.",
         "operationId": "post-api-v2-1-repos-async-batch-move-item",
         "tags": [
           "Files and batch operations"
@@ -5447,6 +5479,12 @@
           },
           "403": {
             "description": "The credential lacks the capability or library permission this call needs.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "429": {
+            "description": "Rate limited; retry later.",
             "content": {
               "application/json": {}
             }

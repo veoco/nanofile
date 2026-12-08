@@ -337,7 +337,7 @@
 
 **请求体**（JSON）—— `{"repo_id": "…"}`。
 
-**响应 `200`** —— `{"status": "ok", "task_id": "…"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务；请求按用户每小时限流（`auth.reindex_max_per_hour`）。
+**响应 `200`** —— `{"status": "ok", "task_id": "…"}`。仅所有者或管理员；需要 `search.reindex`。同一资料库同时只有一个重建任务：前一个仍在排队或运行时再次提交返回 `409`。请求按用户每小时限流（`auth.reindex_max_per_hour`），超限返回 `429`。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 
@@ -351,9 +351,9 @@
 {
   "state": "failed",
   "repo_id": "…",
-  "done_count": 4,
+  "done_count": 0,
   "total": 10,
-  "indexed": 4,
+  "indexed": 0,
   "skipped": 0,
   "error": "reindex interrupted by a server restart",
   "finished_at": 1760000000,
@@ -367,7 +367,7 @@
   "repo_id": "…",
   "done_count": 4,
   "total": 10,
-  "indexed": 4,
+  "indexed": 0,
   "skipped": 0,
   "error": null,
   "finished_at": null,
@@ -375,7 +375,7 @@
 }
 ```
 
-`state` 为 `running`、`completed` 或 `failed`。`error` 只在任务失败时非空，`finished_at` 在任务结束前为 `null`，因此 `running` 时两者都是 `null`；任务结束后 `finished_at` 是 Unix 时间戳。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。
+`state` 为 `running`、`completed` 或 `failed`。`indexed` 与 `skipped` 在任务完成时才填入；运行中或失败后两者都是 `0`。`error` 只在任务失败时非空，`finished_at` 在任务结束前为 `null`，因此 `running` 时两者都是 `null`；任务结束后 `finished_at` 是 Unix 时间戳。只有任务创建者或管理员能读；其他人返回 `404`。需要 `search.reindex`。
 
 **Nanofile** —— 此接口位于 `/api/` 下，不属于 Seafile 的 API。
 

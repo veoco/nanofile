@@ -373,7 +373,8 @@ are applied once, and a longer list answers `400` (`too many dirents`).
 
 **Response `200`** — `{"task_id": "…"}`. Poll it with
 [`query-copy-move-progress`](#get-api-v2-1-query-copy-move-progress). Requires
-`file.write`.
+`file.write`. A submission beyond the server's active-task budget (a
+server-wide or per-account cap) answers `429`.
 
 ## Batch move (asynchronous, v2.1) {#post-api-v2-1-repos-async-batch-move-item}
 
@@ -396,8 +397,8 @@ longer list answers `400` (`too many dirents`).
 }
 ```
 
-**Response `200`** — `{"task_id": "…"}`.
-Requires `file.write`.
+**Response `200`** — `{"task_id": "…"}`. Requires `file.write`. A submission
+beyond the server's active-task budget answers `429`.
 
 ## Copy or move task {#post-api-v2-1-copy-move-task}
 
@@ -434,7 +435,8 @@ JSON body may likewise use `src_dirent_name` as a string in place of the array.
 `src_repo_id` must equal `dst_repo_id`: cross-library operations
 return `400`.
 
-**Response `200`** — `{"task_id": "…"}`. Requires `file.write`.
+**Response `200`** — `{"task_id": "…"}`. Requires `file.write`. A submission
+beyond the server's active-task budget answers `429`.
 
 ## Query copy or move progress {#get-api-v2-1-query-copy-move-progress}
 
@@ -453,15 +455,17 @@ unknown, expired or foreign id is a `404`.
   "successful": false,
   "description": "",
   "total": 3,
-  "done_count": 1,
+  "done_count": 0,
   "failed_count": 0,
   "cancelable": false
 }
 ```
 
-`state` is `processing`, `completed` or `failed`. `cancelable` is always `false`:
-a move is a single commit, and interrupting it would lose the entry, so there is
-nothing safe to cancel.
+`state` is `processing`, `completed` or `failed`. While the task is in flight
+`done_count` is `0`: the run records its completion, not per-entry progress, and
+a completed task reports `done_count` equal to `total`. `cancelable` is always
+`false`: a move is a single commit, and interrupting it would lose the entry, so
+there is nothing safe to cancel.
 
 **Seafile** — same route. The official reference also documents
 `DELETE /api/v2.1/copy-move-task/` to cancel; Nanofile does not implement
