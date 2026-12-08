@@ -382,6 +382,9 @@ impl TaskSystem {
             .job(key)
             .ok_or_else(|| AppError::Internal(format!("job {key:?} is not registered")))?;
         let now = chrono::Utc::now().timestamp();
+        // One shared submission: the store, the journal write and the executor
+        // all read it, and a large file list must not be copied per holder.
+        let params = Arc::new(params);
 
         let mut run = JobRun::queued(
             key,
@@ -508,7 +511,7 @@ impl TaskSystem {
         &self,
         job: Arc<RegisteredJob>,
         run: JobRun,
-        params: Params,
+        params: Arc<Params>,
         cancel: CancellationToken,
     ) {
         let permits = self

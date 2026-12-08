@@ -657,13 +657,13 @@ mod tests {
 
         let mut first = run_at(1, 100);
         first.key = JobKey::Reindex;
-        first.params = Some(serde_json::json!({"repo_id": "r1"}));
+        first.set_params(serde_json::json!({"repo_id": "r1"}));
         let first_id = first.id.clone();
         assert!(s.reserve(first, &admission(&repo)).is_ok());
 
         let mut duplicate = run_at(1, 110);
         duplicate.key = JobKey::Reindex;
-        duplicate.params = Some(serde_json::json!({"repo_id": "r1"}));
+        duplicate.set_params(serde_json::json!({"repo_id": "r1"}));
         assert!(matches!(
             s.reserve(duplicate, &admission(&repo)),
             Err(AppError::Conflict(_))
@@ -673,11 +673,11 @@ mod tests {
         let other_repo = serde_json::json!("r2");
         let mut elsewhere = run_at(1, 120);
         elsewhere.key = JobKey::Reindex;
-        elsewhere.params = Some(serde_json::json!({"repo_id": "r2"}));
+        elsewhere.set_params(serde_json::json!({"repo_id": "r2"}));
         assert!(s.reserve(elsewhere, &admission(&other_repo)).is_ok());
 
         let mut other_job = run_at(1, 125);
-        other_job.params = Some(serde_json::json!({"repo_id": "r1"}));
+        other_job.set_params(serde_json::json!({"repo_id": "r1"}));
         let copy_admission = Admission {
             key: JobKey::Copy,
             ..admission(&repo)
@@ -691,7 +691,7 @@ mod tests {
         });
         let mut again = run_at(1, 130);
         again.key = JobKey::Reindex;
-        again.params = Some(serde_json::json!({"repo_id": "r1"}));
+        again.set_params(serde_json::json!({"repo_id": "r1"}));
         assert!(s.reserve(again, &admission(&repo)).is_ok());
     }
 

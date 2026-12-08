@@ -4,6 +4,8 @@
 //! executor; nothing else writes the state machine, so a handler cannot leave a
 //! run stuck.
 
+use std::sync::Arc;
+
 use base::error::AppError;
 use serde::Serialize;
 
@@ -232,7 +234,14 @@ pub struct JobRun {
     pub attempt: u32,
     /// The submit-time input, dropped once the run reaches a terminal state;
     /// `expected_total` and `summary` keep what a wire projection still needs.
-    pub params: Option<Params>,
+    /// Shared rather than owned: the store, the executor and a recovery pass all
+    /// hold the same submission, and a large batch would otherwise be copied per
+    /// holder.
+    pub params: Option<Arc<Params>>,
+    /// Heap size of the input, measured once when the run is built. Recomputing
+    /// it by serializing under the store's write lock would make every progress
+    /// write pay for the whole submission again.
+    pub params_bytes: usize,
     /// `total` as the submitting handler knew it, kept past the params drop.
     pub expected_total: Option<u64>,
     /// Human summary, also kept past the params drop.
@@ -256,11 +265,13 @@ impl JobRun {
         origin: Origin,
         visibility: Visibility,
         owner: Option<i32>,
-        params: Params,
+        params: impl Into<Arc<Params>>,
         summary: impl Into<String>,
         expected_total: Option<u64>,
         now: i64,
     ) -> Self {
+        let params = params.into();
+        let params_bytes = params.to_string().len();
         Self {
             id: RunId::new(),
             key,
@@ -274,6 +285,7 @@ impl JobRun {
             finished_at: None,
             attempt: 1,
             params: Some(params),
+            params_bytes,
             expected_total,
             summary: summary.into(),
             details: serde_json::Map::new(),
@@ -320,7 +332,7 @@ impl JobRun {
                 JobState::Failed(e) => e.len(),
                 _ => 0,
             }
-            + self.params.as_ref().map_or(0, |p| p.to_string().len())
+            + self.params_bytes
             + self
                 .details
                 .iter()
@@ -328,10 +340,19 @@ impl JobRun {
                 .sum::<usize>()
     }
 
+    /// Replace the submit-time input, keeping its accounted size in step with
+    /// the value. Used where a run is rebuilt from a journal row.
+    pub fn set_params(&mut self, params: impl Into<Arc<Params>>) {
+        let params = params.into();
+        self.params_bytes = params.to_string().len();
+        self.params = Some(params);
+    }
+
     /// Release the submit-time input once the run can no longer need it; a wire
     /// projection reads `expected_total`/`summary` instead.
     pub fn drop_params(&mut self) {
         self.params = None;
+        self.params_bytes = 0;
     }
 }
 

@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -35,7 +36,7 @@ pub struct RunReport {
 pub async fn execute(
     job: &RegisteredJob,
     run: &JobRun,
-    params: Params,
+    params: Arc<Params>,
     store: &RunStore,
     cancel: CancellationToken,
     gate: Option<super::admission::YieldGate>,
@@ -137,12 +138,12 @@ pub async fn execute(
 async fn attempt_once(
     job: &RegisteredJob,
     ctx: &JobContext,
-    params: Params,
+    params: Arc<Params>,
     tick: &LivenessTick,
     store: &RunStore,
     run_id: &RunId,
 ) -> Result<Outcome, JobFailure> {
-    let body = (job.run)(ctx.clone(), params);
+    let body = (job.run)(ctx.clone(), params.as_ref().clone());
     // Panic isolation: a body that panics must still land in a terminal state
     // and release its slot.
     let guarded = AssertUnwindSafe(body).catch_unwind();
@@ -361,7 +362,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -395,7 +396,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -424,7 +425,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -459,7 +460,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -481,7 +482,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -517,7 +518,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -559,7 +560,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -593,7 +594,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -630,7 +631,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -666,7 +667,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             None,
@@ -717,7 +718,7 @@ mod tests {
         let report = execute(
             &job,
             &run,
-            serde_json::json!({}),
+            Arc::new(serde_json::json!({})),
             &store,
             CancellationToken::new(),
             Some(gate),
