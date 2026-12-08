@@ -446,6 +446,9 @@ impl AppState {
             tokio::spawn(async move { mail.log_startup_diagnostics() });
         }
 
+        // One gate for the passes that rewrite or delete blocks. Process-lifetime
+        // in practice; it only has to outlive the job bodies of one generation.
+        let block_maintenance = crate::fs::core::block_maintenance::BlockMaintenanceGate::new();
         // Bind this generation's job bodies and start their intervals; the policies come
         // from the catalog and the bodies capture the resources built above.
         if let Err(e) = crate::tasks::setup::install_default_jobs(
@@ -456,6 +459,7 @@ impl AppState {
             notification_manager.as_ref(),
             &password_manager,
             &config.gc,
+            &block_maintenance,
             &block_store,
             indexer.as_ref(),
             config.index.enabled,

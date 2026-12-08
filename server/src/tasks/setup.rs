@@ -39,6 +39,7 @@ pub fn install_default_jobs(
     notification_manager: Option<&NotificationManager>,
     password_manager: &Arc<PasswordManager>,
     gc_config: &GcConfig,
+    block_maintenance: &crate::fs::core::block_maintenance::BlockMaintenanceGate,
     block_store: &DynBlockStorage,
     indexer: Option<&TextIndexer>,
     index_enabled: bool,
@@ -447,6 +448,7 @@ pub fn install_default_jobs(
     // pass has no interval to show, and the switch is a restart-time setting.
     if gc_config.enabled {
         let mut policy = GcPolicy::new(gc_config.min_block_age_secs);
+        let block_maintenance = block_maintenance.clone();
         // `Config::validate` has already rejected anything but the two known
         // words; the fallback here is the safe one, never the cheap one.
         policy.mode = gc_config.mode.parse().unwrap_or_default();
@@ -464,7 +466,18 @@ pub fn install_default_jobs(
                 move |ctx, _params| {
                     let repos = repos.clone();
                     let block_store = block_store.clone();
+                    let block_maintenance = block_maintenance.clone();
                     async move {
+                        // The legacy-block conversion owns the store while it
+                        // rewrites every block: a collection now would delete
+                        // blocks out from under it. Skip this pass; the next
+                        // tick finds the conversion finished.
+                        let Some(_maintenance) = block_maintenance.try_hold() else {
+                            return Ok(Outcome::success(
+                                "skipped: a block conversion is rewriting the store",
+                                None,
+                            ));
+                        };
                         // The pass checks in at every repository boundary, so it
                         // parks while the server is busy; a cancellation lands there.
                         let report = GcManager::garbage_collect_report(
@@ -525,6 +538,7 @@ pub fn install_default_jobs(
     // marker, so a restart continues instead of walking the store again.
     if enc_mode == BlockEncryptionMode::Lazy {
         let block_dir = block_dir.to_path_buf();
+        let block_maintenance = block_maintenance.clone();
         jobs.push(job_with_trigger(
             JobKey::BlockEncryptionConvert,
             Trigger::Manual,
@@ -533,7 +547,12 @@ pub fn install_default_jobs(
                 move |ctx, _params| {
                     let block_store = block_store.clone();
                     let block_dir = block_dir.clone();
+                    let block_maintenance = block_maintenance.clone();
                     async move {
+                        // Wait for a running collection rather than fail: this is
+                        // the one-shot migration out of the lazy window, and a
+                        // failed pass would leave the store there until a restart.
+                        let _maintenance = block_maintenance.hold().await;
                         let report = BlockEncryptionConverter::convert_legacy_blocks(
                             &block_store,
                             &block_dir,

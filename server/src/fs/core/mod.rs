@@ -2,6 +2,7 @@
 //! manipulation.
 
 pub mod block_encryption_convert;
+pub mod block_maintenance;
 pub mod block_migration;
 pub mod block_verify;
 pub mod dir_order;
