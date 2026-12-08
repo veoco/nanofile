@@ -68,10 +68,27 @@ pub async fn execute(
 
     let mut attempt = 1u32;
     let attempts_allowed = spec.retry.attempts().max(1);
+    // The hard ceiling covers the whole run, retries included: a timeout that
+    // restarted per attempt would let a retrying job run for
+    // attempts × max_total.
+    let total_deadline = spec
+        .timeout
+        .max_total_secs
+        .map(|secs| tokio::time::Instant::now() + Duration::from_secs(secs));
 
     loop {
         let started_at = mark_running(store, run, attempt);
-        match attempt_once(job, &ctx, params.clone(), &tick, store, &run.id).await {
+        match attempt_once(
+            job,
+            &ctx,
+            params.clone(),
+            &tick,
+            store,
+            &run.id,
+            total_deadline,
+        )
+        .await
+        {
             Ok(outcome) => {
                 let finished_at =
                     mark_terminal(store, run, JobState::Succeeded, Some(outcome.clone()));
@@ -148,6 +165,7 @@ async fn attempt_once(
     tick: &LivenessTick,
     store: &RunStore,
     run_id: &RunId,
+    total_deadline: Option<tokio::time::Instant>,
 ) -> Result<Outcome, JobFailure> {
     // The body closure itself runs inside the guard too: a panic while it builds
     // its future must land in the same terminal state as a panic inside it.
@@ -164,7 +182,7 @@ async fn attempt_once(
             no_progress_for_secs: None,
             max_total_secs: None,
         } => guarded.await,
-        policy => watch(guarded, policy, tick, store, run_id).await,
+        policy => watch(guarded, policy, total_deadline, tick, store, run_id).await,
     };
     flatten(caught)
 }
@@ -181,6 +199,7 @@ type Caught = Result<Result<Outcome, JobFailure>, Box<dyn std::any::Any + Send>>
 async fn watch<F>(
     body: F,
     policy: TimeoutPolicy,
+    total_deadline: Option<tokio::time::Instant>,
     tick: &LivenessTick,
     store: &RunStore,
     run_id: &RunId,
@@ -188,15 +207,14 @@ async fn watch<F>(
 where
     F: Future<Output = Caught>,
 {
-    let started = tokio::time::Instant::now();
     let mut seen = tick.get();
     tokio::pin!(body);
 
     loop {
         let progress_window = policy.no_progress_for_secs.map(Duration::from_secs);
-        let total_left = policy.max_total_secs.map(|max| {
-            Duration::from_secs(max)
-                .checked_sub(started.elapsed())
+        let total_left = total_deadline.map(|deadline| {
+            deadline
+                .checked_duration_since(tokio::time::Instant::now())
                 .unwrap_or(Duration::ZERO)
         });
 
@@ -683,6 +701,56 @@ mod tests {
         )
         .await;
         assert_eq!(report.state, JobState::Succeeded);
+    }
+
+    /// The hard ceiling covers every attempt: a retry does not get a fresh
+    /// max_total window.
+    #[tokio::test(start_paused = true)]
+    async fn max_total_covers_every_attempt() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = attempts.clone();
+        let job = job_with(
+            RetryPolicy::Fixed {
+                attempts: 2,
+                delay_secs: 0,
+            },
+            TimeoutPolicy {
+                no_progress_for_secs: None,
+                max_total_secs: Some(50),
+            },
+            move |_ctx, _p| {
+                let counter = counter.clone();
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        // The first attempt spends most of the run's budget.
+                        return Err(JobFailure::App(base::error::AppError::Internal(
+                            "first try".into(),
+                        )));
+                    }
+                    Ok(Outcome::success("second try", None))
+                })
+            },
+        );
+
+        let report = execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+        assert_eq!(
+            report.state,
+            JobState::TimedOut,
+            "the second attempt has only the run's remaining budget"
+        );
+        assert_eq!(report.attempts, 2);
     }
 
     /// The hard ceiling applies even to a body that is reporting progress.
