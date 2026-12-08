@@ -76,6 +76,20 @@ fn extension_of(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The error that stops a scan batch.
+///
+/// A cancelled checkpoint is the caller asking the run to stop, so it keeps its
+/// meaning and the body maps it back onto `JobFailure::Cancelled`; anything else
+/// (the database, the filesystem) is passed through so the run fails visibly
+/// instead of reporting a success made of per-file failures.
+fn scan_stop(error: AppError, ctx: Option<&JobContext>) -> AppError {
+    if ctx.is_some_and(JobContext::is_cancelled) {
+        AppError::OperationFailed("face-tag scan cancelled".to_string())
+    } else {
+        error
+    }
+}
+
 /// What one file's scan produced, before the tags are materialised.
 enum ScanOutcome {
     Count(crate::face_tags::engine::DetectionSummary),
@@ -207,10 +221,11 @@ impl FaceTagService {
         while let Some(result) = stream.next().await {
             match result {
                 Ok(one) => counts.add(one),
-                Err(error) => {
-                    tracing::warn!("face-tag scan failed for one file: {error}");
-                    counts.failed += 1;
-                }
+                // A per-file checkpoint or a database error is not a verdict on
+                // one image: the batch cannot continue, and a cancellation has to
+                // reach the body so the run records `Cancelled` rather than a
+                // success made of failed files.
+                Err(error) => return Err(scan_stop(error, ctx)),
             }
             done += 1;
             if let Some(ctx) = ctx {
@@ -855,5 +870,20 @@ mod tests {
             0,
         );
         assert!(!needs_scan(&refused, "abc", "heic", true, true));
+    }
+
+    /// A cancelled checkpoint stops the batch as a cancellation, so the run is
+    /// recorded as cancelled rather than as a success made of failed files.
+    #[tokio::test]
+    async fn a_cancelled_batch_stops_as_a_cancellation() {
+        let ctx = crate::tasks::test_support::cancelled_context();
+        let stopped = scan_stop(AppError::internal("database is locked"), Some(&ctx));
+        assert!(matches!(stopped, AppError::OperationFailed(_)));
+
+        let passed = scan_stop(AppError::internal("database is locked"), None);
+        assert!(
+            matches!(passed, AppError::Internal(_)),
+            "a database error is not a verdict on one image"
+        );
     }
 }
