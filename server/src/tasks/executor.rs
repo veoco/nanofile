@@ -283,6 +283,11 @@ fn mark_running(store: &RunStore, run: &JobRun, attempt: u32) -> i64 {
     let id = run.id.clone();
     let mut started_at = now;
     store.update(&id, |r| {
+        if r.state == JobState::Interrupted {
+            // The generation boundary already recorded the verdict; a body that
+            // was queued behind the abort must not move the run back to Running.
+            return;
+        }
         r.state = JobState::Running;
         r.started_at.get_or_insert(now);
         started_at = r.started_at.unwrap_or(now);
@@ -701,6 +706,39 @@ mod tests {
         )
         .await;
         assert_eq!(report.state, JobState::Succeeded);
+    }
+
+    /// A run interrupted at a generation boundary is not moved back to Running
+    /// by a body that starts after the boundary.
+    #[tokio::test]
+    async fn starting_a_body_does_not_reopen_an_interrupted_run() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        store.update(&run.id, |stored| {
+            stored.state = JobState::Interrupted;
+            stored.finished_at = Some(1);
+        });
+        let job = job_with(RetryPolicy::Never, TimeoutPolicy::default(), |_ctx, _p| {
+            Box::pin(async { Ok(Outcome::ok()) })
+        });
+
+        execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+
+        let stored = store.get(&run.id).unwrap();
+        assert_eq!(
+            stored.state,
+            JobState::Interrupted,
+            "the boundary verdict must stay"
+        );
     }
 
     /// The hard ceiling covers every attempt: a retry does not get a fresh
