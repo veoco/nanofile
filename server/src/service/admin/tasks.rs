@@ -416,7 +416,7 @@ fn deferral_label(t: &I18n, spec: &JobSpec) -> String {
     )
 }
 
-/// How finely a job can be interrupted, which is what load awareness acts on.
+/// Where a job can step aside, and the budget for handing the runtime back.
 fn interrupt_label(t: &I18n, spec: &JobSpec) -> String {
     let Some(chunk) = spec.chunkable else {
         return t.tr("admin.detail_not_interruptible").to_string();

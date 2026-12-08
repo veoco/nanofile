@@ -269,14 +269,19 @@ pub enum Resource {
     DbWrite,
 }
 
-/// How finely a job can be interrupted: tokio cannot suspend a running task, so
-/// a job only steps aside at a checkpoint, and one without a `ChunkPolicy`
-/// cannot honour a `QuietPolicy` — the catalog refuses that at startup.
+/// Where a job can be interrupted.
+///
+/// tokio cannot suspend a running task, so a job only steps aside at a
+/// checkpoint, and one without a `ChunkPolicy` cannot honour a `QuietPolicy` —
+/// the catalog refuses that at startup. The boundary is the named unit; the
+/// budget below only decides when the runtime is handed back inside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChunkPolicy {
-    /// Upper bound on how long one indivisible unit may run — this *is* the
-    /// reaction time, enforced at the checkpoint even when the server is quiet.
-    /// `0` means the job did not bound its unit.
+    /// How long a step may run before the runtime is handed back, checked at the
+    /// next checkpoint. This is a yield budget, not a hard ceiling on one unit:
+    /// a blocking read or a child process that never checks in can run longer, so
+    /// a body that wants to be interruptible inside such a step has to check in
+    /// before it starts. `0` means the job did not bound its step.
     pub max_chunk_ms: u64,
     /// Name of one unit, for logs and the admin page.
     pub unit: &'static str,
