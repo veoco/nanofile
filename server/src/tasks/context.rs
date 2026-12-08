@@ -345,11 +345,15 @@ impl JobContext {
             .map_err(|e| JobFailure::App(base::error::AppError::internal(e.to_string())))
     }
 
-    /// An interruptible sleep, checked on both sides: cancellation does not sleep
-    /// out its pause.
+    /// An interruptible sleep: a cancellation wakes it instead of being noticed
+    /// only when the pause happens to end.
     pub async fn sleep(&self, duration: Duration) -> Result<(), JobFailure> {
         self.checkpoint().await?;
-        tokio::time::sleep(duration).await;
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err(JobFailure::Cancelled),
+            _ = tokio::time::sleep(duration) => {}
+        }
         self.checkpoint().await
     }
 }
@@ -648,6 +652,38 @@ mod tests {
             ctx.run_blocking(|| 7).await,
             Err(JobFailure::Cancelled)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancel_during_sleep_wakes_the_pause() {
+        let cancel = CancellationToken::new();
+        let (sink, _store, id, _tick) = sink(Duration::ZERO);
+        let ctx = JobContext::new(
+            id,
+            JobKey::Copy,
+            Some(1),
+            cancel.clone(),
+            sink,
+            BudgetSignal::full(),
+            None,
+            None,
+            SpikePolicy::Yield,
+        );
+        let canceller = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            canceller.cancel();
+        });
+
+        let started = tokio::time::Instant::now();
+        assert!(matches!(
+            ctx.sleep(Duration::from_secs(3_600)).await,
+            Err(JobFailure::Cancelled)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the pause must not sleep to its end after a cancel"
+        );
     }
 
     #[tokio::test]
