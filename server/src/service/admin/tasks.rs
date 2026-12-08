@@ -444,7 +444,7 @@ fn job_message(stats: &JobStats) -> Option<MessageRow> {
 
 /// The policies a job runs under, not every field of the spec: the visibility,
 /// dedup and idempotency rules stay in the catalog with their reasoning.
-fn job_details(spec: &JobSpec, t: &I18n) -> Vec<DetailRow> {
+fn job_details(spec: &JobSpec, t: &I18n, deferred_since: Option<i64>) -> Vec<DetailRow> {
     let detail = |label_key: &str, value: String| DetailRow {
         label: t.tr(label_key).to_string(),
         value,
@@ -469,6 +469,16 @@ fn job_details(spec: &JobSpec, t: &I18n) -> Vec<DetailRow> {
     rows.push(detail("admin.detail_timeout", timeout_label(t, spec)));
     rows.push(detail("admin.detail_retry", retry_label(t, spec)));
     rows.push(detail("admin.detail_deferrable", deferral_label(t, spec)));
+    if let Some(since) = deferred_since {
+        let minutes = chrono::Utc::now().timestamp().saturating_sub(since).max(0) / 60;
+        rows.push(detail(
+            "admin.detail_deferred",
+            t.trf(
+                "admin.detail_deferred_for",
+                &[("minutes", minutes.to_string())],
+            ),
+        ));
+    }
     rows.push(detail("admin.detail_interrupt", interrupt_label(t, spec)));
     rows.push(detail(
         "admin.detail_cancel",
@@ -514,7 +524,12 @@ fn last_duration(stats: &JobStats) -> Option<String> {
 }
 
 /// Row for a registered job.
-fn job_row(job: &RegisteredJob, stats: &JobStats, t: &I18n) -> RegisteredRow {
+fn job_row(
+    job: &RegisteredJob,
+    stats: &JobStats,
+    deferred_since: Option<i64>,
+    t: &I18n,
+) -> RegisteredRow {
     let spec = &job.spec;
     let name = t.tr(&job_name_key(spec.key)).to_string();
     RegisteredRow {
@@ -535,7 +550,7 @@ fn job_row(job: &RegisteredJob, stats: &JobStats, t: &I18n) -> RegisteredRow {
         last_run_ts: stats.last_run_at,
         last_duration: last_duration(stats),
         counters: job_counters(stats, t),
-        details: job_details(spec, t),
+        details: job_details(spec, t, deferred_since),
         last_message: job_message(stats),
         group_index: trigger_group_index(spec.trigger),
         interval_secs: match spec.trigger {
@@ -947,7 +962,14 @@ pub fn registry_page(
     let mut rows: Vec<RegisteredRow> = tasks
         .jobs()
         .iter()
-        .map(|job| job_row(job, &tasks.stats(job.spec.key), t))
+        .map(|job| {
+            job_row(
+                job,
+                &tasks.stats(job.spec.key),
+                tasks.deferred_since(job.spec.key),
+                t,
+            )
+        })
         .collect();
     // Services are listed too, since they run in the same system: they are not
     // jobs, so they carry no counters — the row builder keeps that true.
@@ -1104,6 +1126,49 @@ mod tests {
         );
     }
 
+    /// A job that has been waiting for a quiet server says so, and for how
+    /// long; the state the sampler tracks must not be invisible to the reader
+    /// who is asked to explain a stalled pass.
+    #[test]
+    fn a_deferred_job_says_how_long_it_has_waited() {
+        let tasks = crate::tasks::TaskSystem::new(
+            crate::tasks::TaskLimits::default(),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        tasks
+            .register(crate::tasks::registry::RegisteredJob::new(
+                crate::tasks::catalog::policy(crate::tasks::spec::JobKey::GarbageCollection),
+                std::sync::Arc::new(|_ctx, _params| {
+                    Box::pin(async { Ok(crate::tasks::run::Outcome::ok()) })
+                }),
+            ))
+            .unwrap();
+        let now = chrono::Utc::now().timestamp();
+        tasks.set_deferred_for_test(crate::tasks::spec::JobKey::GarbageCollection, now - 300);
+
+        for t in languages() {
+            let page = registry_page(&tasks, &[], t);
+            let row = page
+                .groups
+                .iter()
+                .flat_map(|group| group.rows.iter())
+                .find(|row| row.slug == "gc")
+                .expect("the gc row is on the page");
+            assert!(
+                row.details
+                    .iter()
+                    .any(|detail| detail.label == t.tr("admin.detail_deferred")),
+                "{} misses the deferred marker",
+                t.lang
+            );
+            assert!(
+                row.details.iter().any(|detail| detail.value.contains("5")),
+                "{} misses the waited time",
+                t.lang
+            );
+        }
+    }
+
     /// A startup job must not be filed under "manual", which says it never runs alone.
     #[test]
     fn a_startup_job_is_not_filed_under_manual() {
@@ -1130,7 +1195,7 @@ mod tests {
     fn all_rows(t: &I18n) -> Vec<RegisteredRow> {
         JobKey::ALL
             .iter()
-            .map(|key| job_row(&registered(*key), &JobStats::default(), t))
+            .map(|key| job_row(&registered(*key), &JobStats::default(), None, t))
             .chain(ServiceKey::ALL.iter().map(|key| service_row(*key, t)))
             .collect()
     }
@@ -1203,6 +1268,7 @@ mod tests {
         let row = job_row(
             &registered(JobKey::GarbageCollection),
             &JobStats::default(),
+            None,
             I18n::get(None),
         );
         assert!(row.never_run);
@@ -1227,6 +1293,7 @@ mod tests {
         let row = job_row(
             &registered(JobKey::ExpiredDataCleanup),
             &stats,
+            None,
             I18n::get(None),
         );
         assert!(!row.never_run);
@@ -1258,9 +1325,15 @@ mod tests {
             job_row(
                 &registered(JobKey::ExpiredDataCleanup),
                 &JobStats::default(),
+                None,
                 t,
             ),
-            job_row(&registered(JobKey::IndexCommit), &JobStats::default(), t),
+            job_row(
+                &registered(JobKey::IndexCommit),
+                &JobStats::default(),
+                None,
+                t,
+            ),
         ]);
         let periodic = groups
             .iter()
@@ -1454,7 +1527,7 @@ mod tests {
                 let spec = crate::tasks::catalog::policy(*key);
                 let counters = job_counters(&stats, t);
                 assert_eq!(counters.len(), 4, "{key:?} has no labelled counters");
-                for detail in job_details(&spec, t).iter().chain(counters.iter()) {
+                for detail in job_details(&spec, t, None).iter().chain(counters.iter()) {
                     assert!(
                         !detail.label.starts_with("admin."),
                         "{key:?} leaked a label key: {}",
@@ -1487,6 +1560,7 @@ mod tests {
         let job = job_row(
             &registered(JobKey::GarbageCollection),
             &JobStats::default(),
+            None,
             t,
         );
         let labels: Vec<&str> = job.details.iter().map(|row| row.label.as_str()).collect();
@@ -1525,6 +1599,7 @@ mod tests {
         let row = job_row(
             &registered(JobKey::GarbageCollection),
             &JobStats::default(),
+            None,
             I18n::get(None),
         );
         let parsed: serde_json::Value =

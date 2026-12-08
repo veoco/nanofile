@@ -1037,6 +1037,18 @@ impl TaskSystem {
             .and_then(|state| state.deferred_since)
     }
 
+    /// Record a deferred start for the registry page's test.
+    #[cfg(test)]
+    pub(crate) fn set_deferred_for_test(&self, key: JobKey, since: i64) {
+        self.inner
+            .quiet
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key)
+            .or_default()
+            .deferred_since = Some(since);
+    }
+
     /// Override the thresholds admission uses; tests call this.
     pub fn set_load_thresholds(&self, thresholds: admission::LoadThresholds) {
         self.inner.gate.set_thresholds(thresholds);
