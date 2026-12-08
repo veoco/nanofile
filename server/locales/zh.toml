@@ -691,7 +691,6 @@ admin.skip_encryption_not_lazy = "块加密不是懒迁移模式，不会存在�
 admin.skip_index_off = "未开启全文检索，没有索引需要提交。"
 admin.skip_index_unavailable = "已开启全文检索，但索引无法打开；原因见服务器日志。"
 admin.skip_index_backfill_off = "配置中已关闭搜索索引的自动补齐。"
-admin.skip_mail_off = "未开启邮件，没有发件箱需要投递。"
 admin.tasks_none_hint = "开启对应子系统后，作业会显示在这里。"
 admin.title = "用户管理"
 admin.user_created = "用户已创建。"

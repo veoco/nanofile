@@ -173,6 +173,20 @@ async fn the_registry_names_the_jobs_it_did_not_register() {
          something to report"
     );
 
+    // A service the generation did not start is reported like a missing job,
+    // not silently dropped from the page.
+    if !server
+        .state
+        .tasks
+        .services()
+        .contains(&server::tasks::spec::ServiceKey::EventListener)
+    {
+        assert!(
+            skipped.iter().any(|task| task.slug == "event-listener"),
+            "the missing event listener is not reported"
+        );
+    }
+
     let (_, html) = page(&server, &admin, REGISTRY).await;
     let body = page_content(&html);
     for task in &skipped {

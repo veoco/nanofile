@@ -695,7 +695,6 @@ fn skip_reason_key(reason: SkipReason) -> &'static str {
         SkipReason::IndexOff => "admin.skip_index_off",
         SkipReason::IndexUnavailable => "admin.skip_index_unavailable",
         SkipReason::IndexBackfillOff => "admin.skip_index_backfill_off",
-        SkipReason::MailOff => "admin.skip_mail_off",
         SkipReason::FaceTagsOff => "admin.skip_face_tags_off",
         SkipReason::FaceTagsBackfillOff => "admin.skip_face_tags_backfill_off",
     }
@@ -708,7 +707,7 @@ fn skip_pending_key(reason: SkipReason) -> Option<&'static str> {
     match reason {
         SkipReason::NotificationsOff => Some("notification.enabled"),
         SkipReason::GcDisabled => Some("gc.enabled"),
-        SkipReason::EncryptionNotLazy | SkipReason::MailOff => None,
+        SkipReason::EncryptionNotLazy => None,
         SkipReason::IndexOff | SkipReason::IndexUnavailable => Some("index.enabled"),
         SkipReason::IndexBackfillOff => Some("index.backfill_enabled"),
         SkipReason::FaceTagsOff => Some("face_tags.enabled"),

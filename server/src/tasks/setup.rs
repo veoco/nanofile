@@ -755,6 +755,12 @@ pub fn install_default_jobs(
             JobKey::TokenExpiryCheck,
             SkipReason::NotificationsOff,
         ));
+        // A service, not a job: the registry page must say why the listener is
+        // missing, just as it does for a job.
+        skipped.push(SkippedTask::service(
+            ServiceKey::EventListener,
+            SkipReason::NotificationsOff,
+        ));
     }
     if !gc_config.enabled {
         skipped.push(SkippedTask::job(
@@ -784,14 +790,6 @@ pub fn install_default_jobs(
             SkipReason::IndexBackfillOff,
         ));
     }
-    if mail.is_none() {
-        // A service, not a job: the service group would otherwise omit it.
-        skipped.push(SkippedTask::service(
-            ServiceKey::MailOutbox,
-            SkipReason::MailOff,
-        ));
-    }
-
     // Install first: it replaces the generation's job set *and* clears the
     // service listing, so anything registered before it would be forgotten.
     tasks.install(jobs, shutdown)?;

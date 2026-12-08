@@ -693,7 +693,6 @@ admin.skip_encryption_not_lazy = "Block encryption is not in lazy mode, so no pl
 admin.skip_index_off = "Full-text search is off, so there is no index to commit."
 admin.skip_index_unavailable = "Full-text search is enabled, but the index could not be opened; see the server log."
 admin.skip_index_backfill_off = "Automatic backfilling of the search index is switched off in the configuration."
-admin.skip_mail_off = "Email is off, so there is no outbox to drain."
 admin.tasks_none_hint = "Jobs appear here once the subsystem they belong to is switched on."
 admin.title = "User Management"
 admin.user_created = "User created."

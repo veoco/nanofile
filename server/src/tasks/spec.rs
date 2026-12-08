@@ -155,8 +155,6 @@ pub enum SkipReason {
     IndexBackfillOff,
     /// `face_tags.backfill_enabled = false` while the master switch is on.
     FaceTagsBackfillOff,
-    /// No mailer, so there is no outbox to drain.
-    MailOff,
 }
 
 impl SkipReason {
@@ -170,7 +168,6 @@ impl SkipReason {
         Self::FaceTagsOff,
         Self::IndexBackfillOff,
         Self::FaceTagsBackfillOff,
-        Self::MailOff,
     ];
 }
 
