@@ -66,6 +66,16 @@ struct QuietState {
 /// A load sample older than this is not a reason to start a job.
 const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The busy share of `window`, in percent, from the runtime's cumulative busy
+/// counter. Kept pure so the conversion is testable without a runtime.
+fn busy_percent(window: std::time::Duration, busy_nanos: u64, workers: u64) -> u32 {
+    let capacity = (window.as_nanos() as u64).saturating_mul(workers.max(1));
+    if capacity == 0 {
+        return 0;
+    }
+    (busy_nanos.saturating_mul(100) / capacity).min(100) as u32
+}
+
 /// How long a terminal run's body may take to write its last journal row before
 /// the generation boundary stops waiting for it.
 const BODY_RECORD_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -117,8 +127,12 @@ struct Inner {
     /// otherwise keep running beside the next generation's recovery of the same row.
     bodies: RwLock<HashMap<RunId, tokio::task::JoinHandle<()>>>,
     limits: RwLock<TaskLimits>,
-    /// When this process's task system was built, for worker occupancy.
+    /// When this process's task system was built, for the first occupancy window.
     started_at: std::time::Instant,
+    /// When worker occupancy was last read, and the cumulative busy time at that
+    /// read. Occupancy is the busy share of the window between two samples, not
+    /// the process-lifetime average.
+    last_busy_sample: std::sync::Mutex<Option<(std::time::Instant, u64)>>,
     /// The current server generation's cancellation token. Replaced by
     /// [`TaskSystem::install`], because the task system outlives a generation
     /// while the token does not.
@@ -176,6 +190,7 @@ impl TaskSystem {
                 bodies: RwLock::new(HashMap::new()),
                 limits: RwLock::new(limits),
                 started_at: std::time::Instant::now(),
+                last_busy_sample: std::sync::Mutex::new(None),
                 shutdown: RwLock::new(shutdown),
                 services: RwLock::new(Vec::new()),
                 skipped: RwLock::new(Vec::new()),
@@ -1071,12 +1086,25 @@ impl TaskSystem {
         let busy_nanos: u64 = (0..workers)
             .map(|i| metrics.worker_total_busy_duration(i).as_nanos() as u64)
             .sum();
-        // Busy time since process start divided by wall-clock capacity: a rough
-        // but trend-correct occupancy.
-        let elapsed_nanos = self.inner.started_at.elapsed().as_nanos().max(1) as u64;
-        let busy_pct = (busy_nanos.saturating_mul(100)
-            / (elapsed_nanos.saturating_mul(workers as u64).max(1)))
-        .min(100) as u32;
+        // Occupancy is the busy share of the window since the previous sample.
+        // Dividing the cumulative counter by the process lifetime would report
+        // an hours-old average and never notice a server that is busy now.
+        let now = std::time::Instant::now();
+        let busy_pct = {
+            let mut last = self
+                .inner
+                .last_busy_sample
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let (previous_at, previous_busy) = last.unwrap_or((self.inner.started_at, 0));
+            let pct = busy_percent(
+                now.saturating_duration_since(previous_at),
+                busy_nanos.saturating_sub(previous_busy),
+                workers as u64,
+            );
+            *last = Some((now, busy_nanos));
+            pct
+        };
         // Only the injection queue is exposed on a stable tokio.
         self.inner.load.set_runtime(
             busy_pct,
@@ -2971,6 +2999,21 @@ mod tests {
                 .is_empty(),
             "a finished body's handle is reaped by the sweeper"
         );
+    }
+
+    /// Worker occupancy is the busy share of the sample window, not the
+    /// process-lifetime average the runtime counter holds.
+    #[test]
+    fn worker_occupancy_is_the_share_of_its_window() {
+        let second = std::time::Duration::from_secs(1);
+        assert_eq!(busy_percent(second, 0, 1), 0);
+        assert_eq!(busy_percent(second, 1_000_000_000, 1), 100);
+        assert_eq!(
+            busy_percent(second, 500_000_000, 2),
+            25,
+            "half of one worker's capacity out of two"
+        );
+        assert_eq!(busy_percent(std::time::Duration::ZERO, 5, 1), 0);
     }
 
     /// A `ChunkPolicy` on the registered job reaches the context.
