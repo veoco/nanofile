@@ -34,8 +34,8 @@ struct CachedDecryptKey {
 }
 
 /// In-memory cache of decryption keys per user+repo, mirroring seafile-server's
-/// `passwd-mgr.c`: configurable TTL (default 3600 s), bounded by `max_entries`
-/// (default 10_000). Key format: `"repo_id:user_id"`.
+/// `passwd-mgr.c`: a fixed one-hour TTL, bounded by `max_entries` (10 000). Key
+/// format: `"repo_id:user_id"`.
 pub struct PasswordManager {
     cache: Arc<RwLock<HashMap<String, CachedDecryptKey>>>,
     ttl_secs: i64,
@@ -198,8 +198,8 @@ impl PasswordManager {
         cache.retain(|k, _| !k.starts_with(&prefix));
     }
 
-    /// Remove all expired entries and return the count; the task `Scheduler` owns the
-    /// interval loop.
+    /// Remove all expired entries and return the count; the
+    /// `PasswordCacheCleanup` job owns the interval loop.
     pub async fn cleanup_expired_once(&self) -> u64 {
         let now = chrono::Utc::now().timestamp();
         let mut cache = self.cache.write().await;

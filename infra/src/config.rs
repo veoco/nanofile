@@ -363,11 +363,12 @@ impl Default for NotificationConfig {
     }
 }
 
-/// Background copy/move task limits.
+/// Process-wide background task limits.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct TaskConfig {
-    /// Max async copy/move tasks in Pending or Processing state (0 = unlimited).
+    /// Max background tasks in Pending or Processing state, across every job
+    /// (0 = unlimited).
     /// Beyond the cap new tasks get HTTP 429, so authenticated users cannot exhaust
     /// the server with unbounded background copies. Env: NANOFILE_TASKS_MAX_ACTIVE
     #[serde(default = "default_task_max_active")]

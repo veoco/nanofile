@@ -432,6 +432,10 @@ impl History {
 pub enum Visibility {
     /// Only the submitting user. No administrator override, matching the
     /// copy/move progress endpoint's long-standing 404-for-everyone-else.
+    ///
+    /// The sysadmin task page is the one deliberate exception: it lists every
+    /// active run's id, owner and timing (never its payload) so an operator can
+    /// see what the server is doing.
     #[default]
     Owner,
     OwnerOrAdmin,

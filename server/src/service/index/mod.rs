@@ -427,9 +427,11 @@ impl IndexService {
 
         // A target that carries an fs_id was produced before this batch ran, and
         // the tree may have moved since: a queued `IndexFiles` batch can outlive
-        // the delete or rename of its path by seconds. Resolve against the current
-        // HEAD and index what is there now; a path that no longer exists is a
-        // stale document to drop, never one to write for the old content.
+        // the delete or rename of its path by seconds. Resolve against the HEAD
+        // this batch read (not the one from submit time) and index what is there
+        // now; a path that no longer exists is a stale document to drop, never one
+        // to write for the old content. A move after that read is left to the
+        // backfill's reconciliation.
         let fs_id = match crate::fs::core::resolve_file_entry_with_head(
             &self.repos,
             repo_id,
