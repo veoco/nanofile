@@ -476,6 +476,8 @@ pub enum SpecError {
     RetryOnNonIdempotent(JobKey),
     /// Zero total attempts would mean the job never runs.
     NoAttempts(JobKey),
+    /// Zero concurrency would queue every run of the job forever.
+    NoConcurrency(JobKey),
 }
 
 impl std::fmt::Display for SpecError {
@@ -515,6 +517,11 @@ impl std::fmt::Display for SpecError {
                 write!(f, "job {:?} retries but is not marked idempotent", k)
             }
             Self::NoAttempts(k) => write!(f, "job {:?} allows no attempts", k),
+            Self::NoConcurrency(k) => write!(
+                f,
+                "job {:?} allows no concurrent run, so every submitted run would wait forever",
+                k
+            ),
         }
     }
 }
@@ -526,6 +533,9 @@ impl JobSpec {
     pub fn validate(&self) -> Result<(), SpecError> {
         if self.retry.attempts() == 0 {
             return Err(SpecError::NoAttempts(self.key));
+        }
+        if self.max_concurrent == 0 {
+            return Err(SpecError::NoConcurrency(self.key));
         }
         if self.quiet.is_some() {
             if self.chunkable.is_none() {
@@ -705,6 +715,14 @@ mod tests {
         let r = RetryPolicy::Never;
         assert_eq!(r.attempts(), 1);
         assert_eq!(r.delay_secs(1), 0);
+    }
+
+    /// A zero concurrency cap would park every run of the job forever.
+    #[test]
+    fn a_zero_concurrency_cap_is_rejected() {
+        let mut s = spec(JobKey::Copy);
+        s.max_concurrent = 0;
+        assert_eq!(s.validate(), Err(SpecError::NoConcurrency(JobKey::Copy)));
     }
 
     #[test]
