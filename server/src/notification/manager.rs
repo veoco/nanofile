@@ -79,6 +79,21 @@ pub struct NotificationManager {
     repos: Arc<Repositories>,
 }
 
+/// What one token-expiry pass did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExpiryReport {
+    /// Subscriptions dropped because their token had expired.
+    pub expired: u64,
+    /// Subscriptions dropped because the account no longer has access.
+    pub revoked: u64,
+}
+
+impl ExpiryReport {
+    pub fn total(self) -> u64 {
+        self.expired + self.revoked
+    }
+}
+
 impl NotificationManager {
     fn read_clients(&self) -> RwLockReadGuard<'_, HashMap<u64, Arc<ClientState>>> {
         self.clients.read().unwrap_or_else(PoisonError::into_inner)
@@ -354,13 +369,15 @@ impl NotificationManager {
         }
     }
 
-    /// Single-shot check (called periodically by the `Scheduler`) that evicts
+    /// Single-shot check (called by the `TokenExpiryCheck` job) that evicts
     /// expired subscriptions and sends `jwt-expired` to each affected client.
     ///
-    /// Returns how many tokens expired, so the caller can report what it did.
-    pub async fn check_expired_tokens(&self) -> u64 {
+    /// Returns how many subscriptions were dropped and why, so the caller can
+    /// report what it did: a token that ran out and a member who lost access are
+    /// both evictions, but they are not the same event.
+    pub async fn check_expired_tokens(&self) -> ExpiryReport {
         let now = chrono::Utc::now().timestamp();
-        let mut expired_total = 0u64;
+        let mut report = ExpiryReport::default();
         // Snapshot the clients and drop the lock before the membership queries:
         // holding a `std::sync::RwLockReadGuard` across an await would make this
         // future non-Send.
@@ -377,6 +394,7 @@ impl NotificationManager {
                     .map(|(repo_id, _)| repo_id.clone())
                     .collect()
             };
+            let token_expired = expired.len() as u64;
 
             // Revalidate the remaining subscriptions as well: a JWT can be
             // signature-valid long after the member lost access to the library.
@@ -430,9 +448,10 @@ impl NotificationManager {
                     let _ = client.sender.try_send(bytes);
                 }
             }
-            expired_total += expired.len() as u64;
+            report.expired += token_expired;
+            report.revoked += expired.len() as u64 - token_expired;
         }
-        expired_total
+        report
     }
 
     /// Clear all client and subscription state; dropping the mpsc senders makes

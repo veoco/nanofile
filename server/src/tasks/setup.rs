@@ -286,12 +286,13 @@ pub fn install_default_jobs(
         jobs.push(job(JobKey::TokenExpiryCheck, move |_ctx, _params| {
             let manager = manager.clone();
             async move {
-                let expired = manager.check_expired_tokens().await;
-                Ok(if expired > 0 {
-                    Outcome::success(
-                        format!("Told {expired} signed-in clients their token expired"),
-                        Some(expired),
-                    )
+                let report = manager.check_expired_tokens().await;
+                Ok(if report.total() > 0 {
+                    let mut message = format!("Dropped {} expired subscription(s)", report.expired);
+                    if report.revoked > 0 {
+                        message.push_str(&format!(" and {} revoked", report.revoked));
+                    }
+                    Outcome::success(message, Some(report.total()))
                 } else {
                     Outcome::idle("no token has expired")
                 })

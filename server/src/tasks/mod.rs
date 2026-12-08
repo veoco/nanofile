@@ -575,6 +575,26 @@ impl TaskSystem {
         let report =
             executor::execute(&job, &run, params, &self.inner.store, cancel.clone(), gate).await;
         self.record_stats(job.key(), &report, started.elapsed());
+        // A run that ended badly is the line the default log level would
+        // otherwise not carry; a cancellation is expected at shutdown and stays
+        // out of the warning stream.
+        match &report.state {
+            JobState::Failed(message) => tracing::warn!(
+                job = job.name(),
+                run = %run.id,
+                error = %message,
+                "job run failed"
+            ),
+            JobState::TimedOut => {
+                tracing::warn!(job = job.name(), run = %run.id, "job run timed out");
+            }
+            JobState::Interrupted => tracing::warn!(
+                job = job.name(),
+                run = %run.id,
+                "job run was interrupted by a restart"
+            ),
+            _ => {}
+        }
 
         // An idle run of a timer is not an event: nobody asked, and the next
         // tick redoes it. Any failure, any run that did work, and any idle run
@@ -1581,10 +1601,21 @@ impl TaskSystem {
             .unwrap_or_else(PoisonError::into_inner)
             .push(key);
         let token = self.shutdown_token().child_token();
+        let watch = token.clone();
         tokio::spawn(async move {
             tracing::info!(service = key.as_str(), "service started");
             task(token).await;
-            tracing::info!(service = key.as_str(), "service stopped");
+            if watch.is_cancelled() {
+                tracing::info!(service = key.as_str(), "service stopped");
+            } else {
+                // A listener has no terminal state to show on the task page: if
+                // it returns before the shutdown asked it to, this warning is the
+                // only sign that the feature went quiet.
+                tracing::warn!(
+                    service = key.as_str(),
+                    "service stopped before the shutdown asked it to"
+                );
+            }
         });
     }
 
