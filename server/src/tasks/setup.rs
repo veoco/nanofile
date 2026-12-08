@@ -100,7 +100,7 @@ pub fn install_default_jobs(
             let runtime_config = runtime_config.clone();
             async move {
                 let p: BatchParams = parse_params(params)?;
-                let user_id = ctx.owner().unwrap_or(0);
+                let user_id = owner_of(&ctx)?;
                 // The handler checked write access when it accepted the request;
                 // the run executes later, so the grant is checked again here. A
                 // revoked membership must not turn a queued copy into a write.
@@ -150,7 +150,7 @@ pub fn install_default_jobs(
             let runtime_config = runtime_config.clone();
             async move {
                 let p: BatchParams = parse_params(params)?;
-                let user_id = ctx.owner().unwrap_or(0);
+                let user_id = owner_of(&ctx)?;
                 // See the copy body: the permission that let the request in may
                 // be gone by the time its run is scheduled.
                 crate::service::permission::PermissionService::new(repos.clone())
@@ -215,7 +215,7 @@ pub fn install_default_jobs(
                 // The rebuild is owner-or-admin work; a queued run must not keep
                 // that authority after the caller lost it.
                 crate::service::admin::reindex::AdminService::new(repos.clone())
-                    .check_repo_admin(&repo_id, ctx.owner().unwrap_or(0))
+                    .check_repo_admin(&repo_id, owner_of(&ctx)?)
                     .await
                     .map_err(JobFailure::App)?;
                 let svc = IndexService::new(repos, block_store, indexer, index_config);
@@ -1036,7 +1036,20 @@ impl ScheduledIndexMode {
     }
 }
 
-/// What a full rebuild reports.
+/// The submitting user a request-scoped job needs.
+///
+/// Copy, move and rebuild are somebody's request: acting as user 0 would
+/// misattribute the activity and check the wrong permissions, so a run without
+/// an owner is an error rather than a silent default.
+fn owner_of(ctx: &crate::tasks::context::JobContext) -> Result<i32, JobFailure> {
+    ctx.owner().ok_or_else(|| {
+        JobFailure::App(base::error::AppError::internal(
+            "the job has no submitting user",
+        ))
+    })
+}
+
+/// What a full rebuild reports./// What a full rebuild reports.
 ///
 /// A partial pass is a success with the failures named: the files it did index
 /// are in place, and failing the run would hide them. A pass that indexed nothing
