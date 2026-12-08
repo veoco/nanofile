@@ -400,6 +400,12 @@ pub enum History {
     /// still counted in the lifetime totals, while a failure, real work or a
     /// manual run is always recorded.
     Notable,
+    /// Only a failed run is recorded.
+    ///
+    /// For derived work whose successful runs are noise nobody returns to read,
+    /// but whose failures are the only evidence that some input was left out (a
+    /// file the extractor could not read, an image that was never tagged).
+    Failures,
 }
 
 impl History {

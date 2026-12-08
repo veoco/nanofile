@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use self::admission::{LoadGauge, LoadSnapshot};
 use self::registry::{JobRegistry, RegisteredJob, RegistryError};
 use self::run::{JobRun, JobState, Params, RunId, Viewer};
-use self::spec::{Dedup, JobKey, OverlapPolicy, Priority, SkippedTask};
+use self::spec::{Dedup, History, JobKey, OverlapPolicy, Priority, SkippedTask};
 use self::store::{Admission, RunFilter, RunLimits, RunStore};
 
 pub use self::run::{JobFailure, Origin, Outcome, Progress};
@@ -581,7 +581,13 @@ impl TaskSystem {
         // somebody asked for by hand is recorded.
         let idle = report.state == JobState::Succeeded
             && report.outcome.as_ref().is_some_and(|outcome| outcome.idle);
-        let silent = idle && run.origin == Origin::Schedule;
+        // A `Failures` job keeps its failures and nothing else: a successful
+        // derived batch is noise, while a failed one is the only record that some
+        // input was left out.
+        let silent = match job.spec.history {
+            History::Failures => report.state == JobState::Succeeded,
+            _ => idle && run.origin == Origin::Schedule,
+        };
 
         let finished_at = report
             .finished_at
@@ -3085,5 +3091,91 @@ mod tests {
             .unwrap();
         let spec = system.job(JobKey::GarbageCollection).unwrap();
         assert_eq!(spec.spec.chunkable.unwrap().max_chunk_ms, 250);
+    }
+
+    /// A failures-only job leaves no record of a successful batch, but keeps the
+    /// failure: it is the only evidence that some input was left out.
+    #[tokio::test]
+    async fn a_failures_only_job_keeps_the_failure_and_not_the_success() {
+        let (system, repos) = journal_system().await;
+        system
+            .register(RegisteredJob::new(
+                catalog::policy(JobKey::IndexFiles),
+                Arc::new(|_ctx, params: Params| {
+                    let fails = params
+                        .get("fail")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false);
+                    Box::pin(async move {
+                        if fails {
+                            Err(JobFailure::App(base::error::AppError::Internal(
+                                "the extractor failed".into(),
+                            )))
+                        } else {
+                            Ok(Outcome::success("indexed 3 files", Some(3)))
+                        }
+                    })
+                }),
+            ))
+            .unwrap();
+
+        async fn wait_finished(system: &Arc<TaskSystem>) {
+            for _ in 0..400 {
+                if system.stats(JobKey::IndexFiles).last_state.is_some() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("the run never finished");
+        }
+
+        system
+            .submit_system(
+                Origin::Schedule,
+                JobKey::IndexFiles,
+                serde_json::json!({"repo_id": "r1", "files": []}),
+                String::new(),
+            )
+            .await
+            .unwrap();
+        wait_finished(&system).await;
+        for _ in 0..200 {
+            if repos.job_run.recent(10).await.unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(
+            repos.job_run.recent(10).await.unwrap().is_empty(),
+            "a successful batch is not history"
+        );
+
+        system
+            .submit_system(
+                Origin::Schedule,
+                JobKey::IndexFiles,
+                serde_json::json!({"repo_id": "r1", "files": [], "fail": true}),
+                String::new(),
+            )
+            .await
+            .unwrap();
+        wait_finished(&system).await;
+        let mut rows = Vec::new();
+        for _ in 0..400 {
+            rows = repos.job_run.recent(10).await.unwrap();
+            if !rows.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(rows.len(), 1, "a failed batch is recorded");
+        assert_eq!(rows[0].phase, "failed");
+        assert!(
+            rows[0]
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("extractor failed")
+        );
     }
 }

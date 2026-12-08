@@ -88,8 +88,11 @@ pub fn policy(key: JobKey) -> JobSpec {
             retry: RetryPolicy::Never,
             dedup: Dedup::None,
             visibility: Visibility::OwnerOrAdmin,
-            durability: Durability::Memory,
-            history: History::EveryRun,
+            // A failed batch is the only record that some files were left out of
+            // the index, so it is kept; a successful one is derived data nobody
+            // returns to read, so it is not.
+            durability: Durability::Audit,
+            history: History::Failures,
             resumable: false,
             // A batch is a sequence of independent files, so stopping between
             // them loses nothing the backfill will not rediscover.
@@ -177,8 +180,9 @@ pub fn policy(key: JobKey) -> JobSpec {
             retry: RetryPolicy::Never,
             dedup: Dedup::None,
             visibility: Visibility::OwnerOrAdmin,
-            durability: Durability::Memory,
-            history: History::EveryRun,
+            // See the index batch above: only a failure is worth a journal row.
+            durability: Durability::Audit,
+            history: History::Failures,
             resumable: false,
             // Each file is independent; stopping between them loses nothing the
             // backfill will not rediscover.
@@ -607,6 +611,18 @@ mod tests {
                 policy(key).timeout.max_total_secs.is_some(),
                 "{key:?} can hang forever and skip every later tick"
             );
+        }
+    }
+
+    /// A derived batch keeps only its failures: a successful pass is noise, and a
+    /// failed one is the only evidence that an input was left out.
+    #[test]
+    fn a_derived_batch_records_only_its_failures() {
+        for key in [JobKey::IndexFiles, JobKey::FaceTagScan] {
+            let spec = policy(key);
+            assert_eq!(spec.durability, Durability::Audit, "{key:?}");
+            assert_eq!(spec.history, History::Failures, "{key:?}");
+            assert!(spec.validate().is_ok(), "{key:?}");
         }
     }
 }
