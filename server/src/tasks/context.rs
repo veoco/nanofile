@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::admission::YieldGate;
 use super::run::{JobFailure, JobState, RunId};
-use super::spec::{ChunkPolicy, JobKey};
+use super::spec::{ChunkPolicy, JobKey, SpikePolicy};
 use super::store::RunStore;
 
 /// The share of its normal work a job should attempt right now, in percent: a
@@ -159,11 +159,14 @@ pub struct JobContext {
     /// The declared chunk budget and its clock; `None` for a job declaring no unit.
     chunk_budget: Option<Arc<ChunkBudget>>,
     /// The load gate, for a job that declared it can be interrupted. `None`
-    /// means the job never parks, which is the contract the catalog enforces.
+    /// means the job never consults load at its checkpoints.
     gate: Option<YieldGate>,
+    /// What the job asked for when load rises: park, shrink, or keep going.
+    spike: SpikePolicy,
 }
 
 impl JobContext {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         id: RunId,
         key: JobKey,
@@ -173,6 +176,7 @@ impl JobContext {
         budget: BudgetSignal,
         chunk: Option<ChunkPolicy>,
         gate: Option<YieldGate>,
+        spike: SpikePolicy,
     ) -> Self {
         // A job that declared no unit, or one of zero, is not bounded: `0` reads
         // as "unlimited" here as for the other caps in the catalog.
@@ -195,6 +199,7 @@ impl JobContext {
             chunk,
             chunk_budget,
             gate,
+            spike,
         }
     }
 
@@ -212,9 +217,12 @@ impl JobContext {
     }
 
     /// How much of its normal work the job should attempt now: full speed
-    /// unless load awareness is on and the server is busy. A job that ignores
-    /// it still parks at its checkpoints.
+    /// unless load awareness is on and the server is busy. A job that asked to
+    /// keep going at full speed, or one that ignores the budget, is unaffected.
     pub fn budget(&self) -> f32 {
+        if self.spike == SpikePolicy::Continue {
+            return 1.0;
+        }
         match &self.gate {
             Some(gate) => gate.budget(),
             None => self.budget.get(),
@@ -262,6 +270,12 @@ impl JobContext {
         // Before the gate, so the hand-back happens on a calm server too.
         self.yield_after_chunk().await;
 
+        // The declared reaction to load, not simply the presence of a gate:
+        // a job that asked only to be throttled keeps running while the body
+        // scales its own batch through [`JobContext::budget`].
+        if self.spike != SpikePolicy::Yield {
+            return Ok(());
+        }
         let Some(gate) = &self.gate else {
             return Ok(());
         };
@@ -382,7 +396,88 @@ mod tests {
             BudgetSignal::full(),
             chunk,
             None,
+            SpikePolicy::Yield,
         )
+    }
+
+    /// A context with a declared reaction to load and a busy gate whose
+    /// freshness is pinned. The guards keep the gauge busy for the test's life.
+    fn context_with_load(
+        spike: SpikePolicy,
+    ) -> (
+        JobContext,
+        YieldGate,
+        Vec<crate::tasks::admission::GaugeGuard>,
+    ) {
+        let (sink, _store, id, _tick) = sink(Duration::ZERO);
+        let gauge = crate::tasks::admission::LoadGauge::new();
+        gauge.mark_sampled(chrono::Utc::now().timestamp());
+        let gate = YieldGate::new(
+            gauge.clone(),
+            crate::tasks::admission::LoadThresholds {
+                max_inflight_requests: 0,
+                max_db_utilization: 0.0,
+                max_worker_busy_pct: 0,
+            },
+        );
+        gate.set_enabled(true);
+        gate.set_poll(Duration::from_millis(1));
+        let busy = (0..2).map(|_| gauge.request_guard()).collect();
+        let ctx = JobContext::new(
+            id,
+            JobKey::GarbageCollection,
+            Some(1),
+            CancellationToken::new(),
+            sink,
+            BudgetSignal::full(),
+            None,
+            Some(gate.clone()),
+            spike,
+        );
+        (ctx, gate, busy)
+    }
+
+    /// A job that asked to be throttled keeps working; it must not park.
+    #[tokio::test]
+    async fn a_throttled_job_does_not_park_on_load() {
+        let (ctx, _gate, _busy) = context_with_load(SpikePolicy::Throttle);
+        tokio::time::timeout(Duration::from_millis(50), ctx.checkpoint())
+            .await
+            .expect("a throttled job does not park")
+            .unwrap();
+        assert!(
+            ctx.budget() < 1.0,
+            "it still slows down through its budget: {}",
+            ctx.budget()
+        );
+    }
+
+    /// A job that asked to keep going runs at full speed and does not park.
+    #[tokio::test]
+    async fn a_job_that_continues_ignores_load() {
+        let (ctx, _gate, _busy) = context_with_load(SpikePolicy::Continue);
+        tokio::time::timeout(Duration::from_millis(50), ctx.checkpoint())
+            .await
+            .expect("a continuing job does not park")
+            .unwrap();
+        assert_eq!(ctx.budget(), 1.0);
+    }
+
+    /// A yielding job parks while the server is busy and resumes when it is calm.
+    #[tokio::test]
+    async fn a_yielding_job_parks_and_resumes() {
+        let (ctx, _gate, busy) = context_with_load(SpikePolicy::Yield);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), ctx.checkpoint())
+                .await
+                .is_err(),
+            "a yielding job parks on a busy server"
+        );
+        drop(busy);
+        tokio::time::timeout(Duration::from_secs(1), ctx.checkpoint())
+            .await
+            .expect("the job resumes once the server is calm")
+            .unwrap();
     }
 
     /// A body whose only await points are its checkpoints, plus a witness task
@@ -520,6 +615,7 @@ mod tests {
             BudgetSignal::full(),
             None,
             None,
+            SpikePolicy::Yield,
         );
         assert!(ctx.checkpoint().await.is_ok());
         assert!(!ctx.is_cancelled());
@@ -543,6 +639,7 @@ mod tests {
             BudgetSignal::full(),
             None,
             None,
+            SpikePolicy::Yield,
         );
         assert_eq!(ctx.run_blocking(|| 7).await.unwrap(), 7);
 
@@ -566,6 +663,7 @@ mod tests {
             BudgetSignal::full(),
             None,
             None,
+            SpikePolicy::Yield,
         );
         cancel.cancel();
         assert!(matches!(

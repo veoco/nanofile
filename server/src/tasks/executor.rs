@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::context::{BudgetSignal, JobContext, LivenessTick, ProgressSink};
 use super::registry::RegisteredJob;
 use super::run::{JobFailure, JobRun, JobState, Outcome, Params, RunId};
-use super::spec::TimeoutPolicy;
+use super::spec::{SpikePolicy, TimeoutPolicy};
 use super::store::RunStore;
 
 /// How often progress writes are coalesced for one run.
@@ -49,6 +49,11 @@ pub async fn execute(
         PROGRESS_THROTTLE,
         tick.clone(),
     );
+    // A job that declared no reaction still parks when it can be interrupted;
+    // only an explicit Throttle/Continue declaration opts out.
+    let spike = spec
+        .quiet
+        .map_or(SpikePolicy::Yield, |quiet| quiet.on_spike);
     let ctx = JobContext::new(
         run.id.clone(),
         spec.key,
@@ -58,6 +63,7 @@ pub async fn execute(
         BudgetSignal::full(),
         spec.chunkable,
         gate,
+        spike,
     );
 
     let mut attempt = 1u32;

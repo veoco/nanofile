@@ -30,7 +30,7 @@ use self::admission::{LoadGauge, LoadSnapshot};
 use self::context::JobContext;
 use self::registry::{JobRegistry, RegisteredJob, RegistryError};
 use self::run::{JobRun, JobState, Params, RunId, Viewer};
-use self::spec::{Dedup, JobKey, OverlapPolicy, Priority, SkippedTask};
+use self::spec::{Dedup, JobKey, OverlapPolicy, Priority, SkippedTask, SpikePolicy};
 use self::store::{Admission, RunFilter, RunLimits, RunStore};
 
 pub use self::run::{JobFailure, Origin, Outcome, Progress};
@@ -1220,6 +1220,9 @@ impl TaskSystem {
             context::BudgetSignal::full(),
             job.spec.chunkable,
             self.yield_gate(job.as_ref()),
+            job.spec
+                .quiet
+                .map_or(SpikePolicy::Yield, |quiet| quiet.on_spike),
         );
 
         f(ctx).await.map_err(|failure| match failure {
@@ -1685,6 +1688,7 @@ pub mod test_support {
                 unit: "repository",
             }),
             None,
+            SpikePolicy::Yield,
         )
     }
 }
