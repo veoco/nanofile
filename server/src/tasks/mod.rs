@@ -474,6 +474,23 @@ impl TaskSystem {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.clone(), handle);
+        // A body fast enough to finish before the handle was registered has
+        // already run its own cleanup against an empty map. Recheck the run and
+        // drop the handle here, so a completed run cannot leave an entry behind.
+        if self
+            .inner
+            .store
+            .get(&id)
+            .is_some_and(|run| run.state.is_terminal())
+        {
+            let finished = self
+                .inner
+                .bodies
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            drop(finished);
+        }
 
         Ok(id)
     }
@@ -1097,7 +1114,20 @@ impl TaskSystem {
 
     /// Drop expired terminal runs. Called by one periodic sweeper.
     pub fn sweep(&self) -> usize {
-        self.inner.store.sweep(chrono::Utc::now().timestamp())
+        let dropped = self.inner.store.sweep(chrono::Utc::now().timestamp());
+        self.reap_finished_bodies();
+        dropped
+    }
+
+    /// Forget the handles of bodies that have already returned. Their own
+    /// cleanup normally removed them; this is the backstop for a body that ended
+    /// without running it (a panic outside the guarded region).
+    fn reap_finished_bodies(&self) {
+        self.inner
+            .bodies
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, handle| !handle.is_finished());
     }
 
     /// Runs matching `filter`, newest first.
@@ -2816,6 +2846,57 @@ mod tests {
         assert_eq!(
             system.priority_of(JobKey::Copy),
             Some(Priority::Interactive)
+        );
+    }
+
+    /// A body that has already returned leaves no handle behind, and the
+    /// periodic sweeper reaps one that ended without running its own cleanup.
+    #[tokio::test]
+    async fn a_finished_body_leaves_no_handle_behind() {
+        let system = test_system();
+        let id = system
+            .submit(JobKey::Copy, Some(1), copy_params(&[]), "copy", None)
+            .await
+            .unwrap();
+        for _ in 0..200 {
+            if system
+                .store()
+                .get(&id)
+                .is_some_and(|run| run.state.is_terminal())
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(
+            !system
+                .inner
+                .bodies
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(&id),
+            "the completed run must not keep its handle"
+        );
+
+        let handle = tokio::spawn(async {});
+        while !handle.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        system
+            .inner
+            .bodies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(RunId::from_client("finished"), handle);
+        system.sweep();
+        assert!(
+            system
+                .inner
+                .bodies
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
+            "a finished body's handle is reaped by the sweeper"
         );
     }
 
