@@ -279,7 +279,7 @@ impl IndexService {
         if head_root == infra::common::EMPTY_SHA1 {
             return Ok(IndexCounts::default());
         }
-        let entries = collect_file_entries_under(&self.repos, repo_id, &head_root, "").await?;
+        let entries = collect_file_entries_under(&self.repos, repo_id, &head_root, "", ctx).await?;
         let targets: Vec<IndexTarget> = entries
             .into_iter()
             .map(|entry| IndexTarget::new(entry.path, Some(entry.fs_id)))
@@ -345,17 +345,18 @@ impl IndexService {
             }
             report.repos_scanned += 1;
 
-            let entries = match collect_file_entries_under(&self.repos, &repo.id, &root, "").await {
-                Ok(entries) => entries,
-                Err(e) => {
-                    tracing::warn!(
-                        repo_id = %repo.id,
-                        "cannot walk the library's tree: {e}"
-                    );
-                    report.skipped_repos += 1;
-                    continue;
-                }
-            };
+            let entries =
+                match collect_file_entries_under(&self.repos, &repo.id, &root, "", ctx).await {
+                    Ok(entries) => entries,
+                    Err(e) => {
+                        tracing::warn!(
+                            repo_id = %repo.id,
+                            "cannot walk the library's tree: {e}"
+                        );
+                        report.skipped_repos += 1;
+                        continue;
+                    }
+                };
             report.files_checked += entries.len() as u64;
 
             // Reverse reconciliation: a delete/rename whose best-effort cleanup

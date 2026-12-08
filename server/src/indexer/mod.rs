@@ -1695,11 +1695,16 @@ pub struct FileEntry {
 ///
 /// Each entry carries the file's `fs_id` and size, which lets the backfill decide
 /// "already indexed exactly this content" without a separate lookup per file.
+///
+/// The walk checks in once per level. A library large enough to be slow here
+/// would otherwise spend the whole pass inside this function with no liveness at
+/// all, which the watchdog cannot tell from a stalled run.
 pub(crate) async fn collect_file_entries_under(
     repos: &Repositories,
     repo_id: &str,
     dir_fs_id: &str,
     base_path: &str,
+    ctx: Option<&crate::tasks::context::JobContext>,
 ) -> Result<Vec<FileEntry>, AppError> {
     use base::common::S_IFDIR;
 
@@ -1715,6 +1720,11 @@ pub(crate) async fn collect_file_entries_under(
     let mut frontier = vec![(dir_fs_id.to_string(), base_path.to_string())];
     let mut guard = crate::fs::core::traversal::TreeGuard::new();
     while !frontier.is_empty() {
+        if let Some(ctx) = ctx {
+            ctx.checkpoint().await.map_err(|_| {
+                AppError::OperationFailed("indexing stopped at a checkpoint".into())
+            })?;
+        }
         guard.enter_level()?;
         guard.visit(frontier.len())?;
         let ids: Vec<String> = frontier.iter().map(|(id, _)| id.clone()).collect();
@@ -1873,12 +1883,13 @@ mod tests {
         ])
         .await;
 
-        let mut paths: Vec<String> = collect_file_entries_under(&repos, "repo-1", "d1", "/docs")
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|entry| entry.path)
-            .collect();
+        let mut paths: Vec<String> =
+            collect_file_entries_under(&repos, "repo-1", "d1", "/docs", None)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect();
         paths.sort();
         assert_eq!(paths, vec!["/docs/sub/nested.txt", "/docs/top.txt"]);
     }
@@ -1886,7 +1897,7 @@ mod tests {
     #[tokio::test]
     async fn test_collect_file_paths_under_empty_dir() {
         let repos = setup_tree_db(&[("d1", &[])]).await;
-        let paths = collect_file_entries_under(&repos, "repo-1", "d1", "/empty")
+        let paths = collect_file_entries_under(&repos, "repo-1", "d1", "/empty", None)
             .await
             .unwrap();
         assert!(paths.is_empty());

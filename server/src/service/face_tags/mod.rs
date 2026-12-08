@@ -752,6 +752,7 @@ impl FaceTagService {
                 &repo.id,
                 &head.root_id,
                 "",
+                ctx,
             )
             .await
             {

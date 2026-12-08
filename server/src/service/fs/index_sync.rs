@@ -47,7 +47,7 @@ pub(crate) async fn reindex_dir_change(
     if let Some(new_path) = new_path {
         match crate::fs::core::resolve_fs_id(repos, repo_id, new_root, new_path).await {
             Ok(new_fs_id) => {
-                match collect_file_entries_under(repos, repo_id, &new_fs_id, new_path).await {
+                match collect_file_entries_under(repos, repo_id, &new_fs_id, new_path, None).await {
                     Ok(entries) => {
                         for entry in entries {
                             new_files.insert(entry.path.clone());
@@ -70,7 +70,7 @@ pub(crate) async fn reindex_dir_change(
     if let (Some(old_path), Some(old_root)) = (old_path, old_root) {
         match crate::fs::core::resolve_fs_id(repos, repo_id, old_root, old_path).await {
             Ok(old_fs_id) => {
-                match collect_file_entries_under(repos, repo_id, &old_fs_id, old_path).await {
+                match collect_file_entries_under(repos, repo_id, &old_fs_id, old_path, None).await {
                     Ok(entries) => {
                         let mut moves: Vec<(String, String)> = Vec::new();
                         for entry in entries {
