@@ -338,6 +338,8 @@ pub fn install_default_jobs(
                 let now = chrono::Utc::now().timestamp();
                 let mut parts: Vec<String> = Vec::new();
                 let mut failures: Vec<String> = Vec::new();
+                // Process-local facts worth saying that removed nothing durable.
+                let mut notes: Vec<String> = Vec::new();
                 let mut removed = 0u64;
 
                 let mut part =
@@ -412,11 +414,18 @@ pub fn install_default_jobs(
 
                 let expired_reservations = repos.quota_cache.expire_stale();
                 if expired_reservations > 0 {
-                    removed += expired_reservations as u64;
-                    parts.push(format!("{expired_reservations} expired reservations"));
+                    // In-process cache entries, not persisted rows: they are not
+                    // part of "removed", and a restart would have dropped them too.
+                    notes.push(format!(
+                        "{expired_reservations} process-local quota reservation(s)"
+                    ));
                 }
 
-                cleanup_outcome(&ctx, &parts, &failures, removed)
+                let mut outcome = cleanup_outcome(&ctx, &parts, &failures, removed)?;
+                if !notes.is_empty() {
+                    outcome.message = format!("{} ({})", outcome.message, notes.join(", "));
+                }
+                Ok(outcome)
             }
         }
     }));

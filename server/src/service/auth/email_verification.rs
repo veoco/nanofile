@@ -21,7 +21,10 @@ pub const EMAIL_VERIFICATION_RESEND_COOLDOWN_SECS: i64 = 5 * 60;
 
 /// How long an account that never verified its address is kept. Open
 /// registration must not let an anonymous caller grow the users table forever.
-pub const UNVERIFIED_ACCOUNT_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+///
+/// Comfortably longer than a verification link (3 days) plus one resend, so a
+/// link a user can still click never outlives the account it belongs to.
+pub const UNVERIFIED_ACCOUNT_TTL_SECS: i64 = 14 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerificationOutcome {
