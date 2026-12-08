@@ -187,39 +187,18 @@ impl FileOpsService {
             }
         }
 
-        let dst_parent_data =
-            crate::fs::core::read_fs_dir_data(&self.repos, repo_id, &dst_parent_fs_id)
-                .await
-                .map_err(|e| AppError::Internal(format!("read dest dir failed: {e}")))?;
-
+        // The destination is read again inside the commit's write lock: a name
+        // can be taken between this read and the commit, and the names the
+        // activity log and the index see must be the ones the tree got.
         let mut results: Vec<BatchOpResult> = Vec::new();
         let mut entries_to_add: Vec<DirEntryData> = Vec::new();
-
-        for entry in &new_entries {
-            let obj_name = if dst_parent_data.dirents.iter().any(|d| d.name == entry.name) {
-                generate_unique_filename(&dst_parent_data.dirents, &entry.name)
-            } else {
-                entry.name.clone()
-            };
-
-            results.push(BatchOpResult {
-                repo_id: repo_id.to_string(),
-                parent_dir: dst_dir.to_string(),
-                obj_name: obj_name.clone(),
-            });
-
-            entries_to_add.push(DirEntryData {
-                name: obj_name,
-                ..entry.clone()
-            });
-        }
 
         // A directory dirent carries `size = 0`; the copied subtree's logical
         // size is what the copy must add to the library. Summing `entry.size`
         // alone made directory copies free and let a copy/delete cycle reset the
         // account's usage while the original data stayed on disk.
         let mut total_copied: i64 = 0;
-        for entry in &entries_to_add {
+        for entry in &new_entries {
             if entry.mode & S_IFDIR != 0 {
                 total_copied +=
                     crate::fs::core::compute_tree_size(&self.repos, repo_id, &entry.id).await?;
@@ -228,13 +207,13 @@ impl FileOpsService {
             }
         }
 
-        let description = if entries_to_add.len() == 1 {
-            format!("Added \"{}\"", entries_to_add[0].name)
+        let description = if new_entries.len() == 1 {
+            format!("Added \"{}\"", new_entries[0].name)
         } else {
             format!(
                 "Added \"{}\" and {} more files",
-                entries_to_add[0].name,
-                entries_to_add.len() - 1
+                new_entries[0].name,
+                new_entries.len() - 1
             )
         };
 
@@ -255,16 +234,23 @@ impl FileOpsService {
             &description,
             &dst_ancestor_chain,
             |dirents| {
-                for entry in &entries_to_add {
-                    if dirents.iter().any(|d| d.name == entry.name) {
-                        let unique_name = generate_unique_filename(dirents, &entry.name);
-                        dirents.push(DirEntryData {
-                            name: unique_name,
-                            ..entry.clone()
-                        });
+                for entry in &new_entries {
+                    let obj_name = if dirents.iter().any(|d| d.name == entry.name) {
+                        generate_unique_filename(dirents, &entry.name)
                     } else {
-                        dirents.push(entry.clone());
-                    }
+                        entry.name.clone()
+                    };
+                    let added = DirEntryData {
+                        name: obj_name.clone(),
+                        ..entry.clone()
+                    };
+                    dirents.push(added.clone());
+                    results.push(BatchOpResult {
+                        repo_id: repo_id.to_string(),
+                        parent_dir: dst_dir.to_string(),
+                        obj_name,
+                    });
+                    entries_to_add.push(added);
                 }
                 Ok(())
             },
