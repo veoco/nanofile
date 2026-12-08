@@ -380,7 +380,9 @@ Starts a background full-text rebuild.
 only; requires `search.reindex`. One rebuild per library at a time: submitting a
 second one while the first is still queued or running answers `409`. The request
 is rate limited per user per hour (`auth.reindex_max_per_hour`); exceeding it
-answers `429`.
+answers `429`. A rebuild re-reads every file in the library, so text injected
+with `POST /api/index-file-text/` is replaced by the extractor's output; use the
+per-file reindex route to refresh one file without dropping that text.
 
 **Nanofile** — this route is served under `/api/`; it is not part of Seafile's API.
 

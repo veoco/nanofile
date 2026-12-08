@@ -224,13 +224,10 @@ pub fn install_default_jobs(
                     .await
                     .map_err(|e| map_abort(&ctx, e))?;
                 // Kept past the params drop so the progress endpoint can still report the run.
-                let skipped = counts.skipped + counts.failed + counts.gone;
                 ctx.set_detail("indexed", serde_json::json!(counts.indexed));
-                ctx.set_detail("skipped", serde_json::json!(skipped));
-                Ok(Outcome::success(
-                    format!("Indexed {} files, skipped {skipped}", counts.indexed),
-                    Some(counts.total()),
-                ))
+                ctx.set_detail("skipped", serde_json::json!(counts.skipped + counts.gone));
+                ctx.set_detail("failed", serde_json::json!(counts.failed));
+                reindex_outcome(&counts)
             }
         }
     }));
@@ -1008,6 +1005,29 @@ impl ScheduledIndexMode {
     }
 }
 
+/// What a full rebuild reports.
+///
+/// A partial pass is a success with the failures named: the files it did index
+/// are in place, and failing the run would hide them. A pass that indexed nothing
+/// and failed everything is a failure, so an extractor that stopped working is
+/// visible as one rather than as "completed".
+fn reindex_outcome(outcome: &crate::service::index::IndexCounts) -> Result<Outcome, JobFailure> {
+    let skipped = outcome.skipped + outcome.gone;
+    if outcome.indexed == 0 && outcome.failed > 0 {
+        return Err(JobFailure::App(base::error::AppError::Internal(format!(
+            "could not index any file: {} failed",
+            outcome.failed
+        ))));
+    }
+    Ok(Outcome::success(
+        format!(
+            "Indexed {} files, skipped {skipped}, failed {}",
+            outcome.indexed, outcome.failed
+        ),
+        Some(outcome.indexed),
+    ))
+}
+
 /// How long a usage reconcile waits between libraries under load.
 ///
 /// The job declares `SpikePolicy::Throttle`, and one library is its indivisible
@@ -1287,5 +1307,38 @@ mod tests {
         assert_eq!(half.as_millis(), 126);
         let none = reconcile_pause(0.0).expect("no budget still moves");
         assert_eq!(none.as_millis(), 251);
+    }
+
+    /// A partial rebuild keeps its count and names the failures, while a rebuild
+    /// that indexed nothing at all is a failed run.
+    #[test]
+    fn a_rebuild_reports_its_failures() {
+        use crate::service::index::IndexCounts;
+
+        let partial = reindex_outcome(&IndexCounts {
+            indexed: 7,
+            skipped: 2,
+            failed: 3,
+            gone: 1,
+        })
+        .expect("the documents that were indexed are in place");
+        assert!(!partial.idle);
+        assert_eq!(partial.processed, Some(7), "only indexed files count");
+        assert!(partial.message.contains("failed 3"), "{}", partial.message);
+        assert!(partial.message.contains("skipped 3"), "{}", partial.message);
+
+        let nothing = reindex_outcome(&IndexCounts {
+            indexed: 0,
+            skipped: 0,
+            failed: 4,
+            gone: 0,
+        });
+        let Err(failure) = nothing else {
+            panic!("a rebuild that indexed nothing must fail");
+        };
+        let JobState::Failed(message) = failure.into_state() else {
+            panic!("a rebuild that indexed nothing is a failed run");
+        };
+        assert!(message.contains("failed"), "{message}");
     }
 }
