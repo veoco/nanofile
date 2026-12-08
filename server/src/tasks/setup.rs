@@ -320,6 +320,7 @@ pub fn install_default_jobs(
     // One pass for everything whose only record is an expiry date; one part
     // failing does not hide the others, and a part that is switched off (a zero
     // TTL) still says so.
+    let gc_enabled = gc_config.enabled;
     jobs.push(job(JobKey::ExpiredDataCleanup, {
         let db = db.clone();
         let repos = repos.clone();
@@ -366,6 +367,17 @@ pub fn install_default_jobs(
                     "expired upload links",
                     repos.upload_link.delete_expired(now).await,
                 );
+                // The collector sweeps the upload ledger; with collection off it
+                // would keep its rows forever, and the rows protect nothing there.
+                // They are dropped on the collector's own horizon, so a later
+                // `nanofile gc` finds the same table it would have.
+                if !gc_enabled {
+                    let cutoff = now - crate::fs::core::gc::GcManager::LEDGER_RETENTION_SECS;
+                    part(
+                        "expired block announcements",
+                        repos.pending_block.drop_expired(cutoff).await,
+                    );
+                }
                 // One unreadable library must not stop the sweep for the rest: the
                 // count of unreadable libraries is part of the report.
                 match crate::fs::core::prune_all_stale_file_locks(repos.as_ref(), db.as_ref())

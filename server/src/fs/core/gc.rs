@@ -225,7 +225,7 @@ impl GcManager {
     /// (`gc.pending_ttl_hours = 0`). Long enough that no resumable upload — bounded
     /// by `storage.temp_upload_ttl_hours`, normally a day — can still own it, and
     /// short enough that the ledger cannot grow without bound.
-    const LEDGER_RETENTION_SECS: i64 = 30 * SECS_PER_DAY;
+    pub const LEDGER_RETENTION_SECS: i64 = 30 * SECS_PER_DAY;
 
     /// Garbage-collect every repository: delete its unreachable blocks and remove
     /// block directories whose repository no longer exists.

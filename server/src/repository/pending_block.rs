@@ -70,6 +70,14 @@ pub trait PendingBlockRepository: Send + Sync {
         cutoff: i64,
         limit: usize,
     ) -> Result<Vec<(String, String)>, AppError>;
+
+    /// Drop every row written before `cutoff` without touching its block.
+    ///
+    /// Only for a server that runs no collection: with the collector on, its claim
+    /// is what turns a row into a block deletion, and deleting the row ahead of it
+    /// would leave the block behind until an audit. One statement, because the
+    /// caller runs hourly and a backlog is cleared in that pass.
+    async fn drop_expired(&self, cutoff: i64) -> Result<u64, AppError>;
 }
 
 pub struct DbPendingBlockRepository {
@@ -217,6 +225,14 @@ impl PendingBlockRepository for DbPendingBlockRepository {
             .await?;
         Ok(rows)
     }
+
+    async fn drop_expired(&self, cutoff: i64) -> Result<u64, AppError> {
+        let removed = pending_block::Entity::delete_many()
+            .filter(pending_block::Column::WrittenAt.lt(cutoff))
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(removed.rows_affected)
+    }
 }
 
 #[cfg(test)]
@@ -311,5 +327,27 @@ mod tests {
             .unwrap();
         assert_eq!(repo.expired_before(500, 10).await.unwrap().len(), 1);
         assert_eq!(repo.expired_before(500, 10).await.unwrap().len(), 1);
+    }
+
+    /// With collection off, the ledger stays bounded: the cleanup drops the old
+    /// rows, and a fresh announcement survives.
+    #[tokio::test]
+    async fn drop_expired_bounds_the_ledger_without_claiming_blocks() {
+        let repo = repo().await;
+        let old = vec!["c3".repeat(20)];
+        let fresh = vec!["d4".repeat(20)];
+        repo.mark_written("r1", &old, 100).await.unwrap();
+        repo.mark_written("r1", &fresh, 900).await.unwrap();
+
+        assert_eq!(repo.drop_expired(500).await.unwrap(), 1);
+        assert_eq!(
+            repo.written_after("r1", &fresh, 0).await.unwrap().len(),
+            1,
+            "a fresh announcement must survive"
+        );
+        assert!(
+            repo.written_after("r1", &old, 0).await.unwrap().is_empty(),
+            "an old one is dropped"
+        );
     }
 }
