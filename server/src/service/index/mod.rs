@@ -968,12 +968,26 @@ where
 /// Call sites describe *what changed*, and the job body — which captured this
 /// generation's resources — does the work, so an upload pays no block read on the
 /// request path.
+///
+/// A submission the admission cap refuses is retried in the background: the runs
+/// that fill the cap drain on their own, while dropping the batch silently left a
+/// gap only the backfill could find.
 #[derive(Clone)]
 pub struct IndexScheduler {
     tasks: Arc<TaskSystem>,
     index_enabled: bool,
     face_tags_enabled: bool,
+    /// Bounds how many refused batches may wait for capacity at once; the
+    /// scheduler must not grow its own unbounded queue behind the run store's.
+    retry_pending: Arc<tokio::sync::Semaphore>,
 }
+
+/// How many refused submissions may wait for capacity before further batches are
+/// dropped (with a warning) instead of piling up in memory.
+const PENDING_SUBMISSIONS: usize = 64;
+
+/// Backoff between retries of a capacity-refused submission, in milliseconds.
+const SUBMISSION_RETRY_DELAYS_MS: &[u64] = &[250, 1_000, 4_000, 10_000, 30_000, 60_000];
 
 impl IndexScheduler {
     pub fn new(tasks: Arc<TaskSystem>, index_enabled: bool, face_tags_enabled: bool) -> Self {
@@ -981,6 +995,7 @@ impl IndexScheduler {
             tasks,
             index_enabled,
             face_tags_enabled,
+            retry_pending: Arc::new(tokio::sync::Semaphore::new(PENDING_SUBMISSIONS)),
         }
     }
 
@@ -1018,15 +1033,11 @@ impl IndexScheduler {
                     "mode": index_mode_slug(mode),
                 });
                 let summary = format!("Index {} file(s)", chunk.len());
-                match self
-                    .tasks
-                    .submit_system(Origin::Schedule, JobKey::IndexFiles, params, summary)
+                if self
+                    .submit_scheduled(JobKey::IndexFiles, params, summary)
                     .await
                 {
-                    Ok(_) => submitted += chunk.len(),
-                    Err(e) => {
-                        tracing::debug!("could not schedule indexing for {repo_id}: {e}");
-                    }
+                    submitted += chunk.len();
                 }
             }
             if self.face_tags_enabled {
@@ -1043,17 +1054,93 @@ impl IndexScheduler {
                     "reason": reason,
                 });
                 let summary = format!("Face-tag {} image(s)", images.len());
-                if let Err(e) = self
-                    .tasks
-                    .submit_system(Origin::Schedule, JobKey::FaceTagScan, params, summary)
-                    .await
-                {
-                    tracing::debug!("could not schedule face tags for {repo_id}: {e}");
-                }
+                self.submit_scheduled(JobKey::FaceTagScan, params, summary)
+                    .await;
             }
         }
         submitted
     }
+}
+
+impl IndexScheduler {
+    /// Submit a batch, retrying a capacity refusal in the background.
+    ///
+    /// Returns whether the run was queued now. A refusal is not a failure of the
+    /// work: the global active cap is full of runs that finish on their own, so
+    /// the same submission is retried with backoff off the caller's path, and the
+    /// caller (an upload, a sync commit) never waits for index capacity.
+    async fn submit_scheduled(
+        &self,
+        key: JobKey,
+        params: serde_json::Value,
+        summary: String,
+    ) -> bool {
+        match self
+            .tasks
+            .submit_system(Origin::Schedule, key, params.clone(), summary.clone())
+            .await
+        {
+            Ok(_) => true,
+            Err(e) if is_capacity_refusal(&e) => {
+                self.retry_submission(key, params, summary, &e);
+                false
+            }
+            Err(e) => {
+                tracing::warn!(job = key.as_str(), "could not schedule index work: {e}");
+                false
+            }
+        }
+    }
+
+    /// Keep trying a refused batch, bounded by [`PENDING_SUBMISSIONS`] and the
+    /// retry schedule; a batch that never fits is reported rather than silent.
+    fn retry_submission(
+        &self,
+        key: JobKey,
+        params: serde_json::Value,
+        summary: String,
+        refusal: &AppError,
+    ) {
+        let permit = match self.retry_pending.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                tracing::warn!(
+                    job = key.as_str(),
+                    pending = PENDING_SUBMISSIONS,
+                    "dropping a scheduled batch: {refusal}; too many batches are already                      waiting for capacity"
+                );
+                return;
+            }
+        };
+        let tasks = self.tasks.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            for delay in SUBMISSION_RETRY_DELAYS_MS {
+                tokio::time::sleep(std::time::Duration::from_millis(*delay)).await;
+                match tasks
+                    .submit_system(Origin::Schedule, key, params.clone(), summary.clone())
+                    .await
+                {
+                    Ok(_) => return,
+                    Err(e) if is_capacity_refusal(&e) => continue,
+                    Err(e) => {
+                        tracing::warn!(job = key.as_str(), "could not schedule index work: {e}");
+                        return;
+                    }
+                }
+            }
+            tracing::warn!(
+                job = key.as_str(),
+                "gave up scheduling index work: the active cap stayed full through every retry"
+            );
+        });
+    }
+}
+
+/// Whether a submission failed because the admission cap is full, which the runs
+/// occupying it will free on their own.
+fn is_capacity_refusal(error: &AppError) -> bool {
+    matches!(error, AppError::TooManyRequests)
 }
 
 /// The wire name of an indexing mode, as the job body reads it back.
@@ -1175,6 +1262,80 @@ mod tests {
         assert_eq!(
             params["mode"], "backfill",
             "a path change must not refresh a pinned document"
+        );
+        tasks.drain(std::time::Duration::ZERO).await;
+    }
+
+    /// Only a full admission cap is retried: any other failure is a real one.
+    #[test]
+    fn only_a_full_cap_is_retried() {
+        assert!(is_capacity_refusal(&AppError::TooManyRequests));
+        assert!(!is_capacity_refusal(&AppError::internal(
+            "the index is gone"
+        )));
+    }
+
+    /// A batch refused by the global active cap is retried once the runs filling
+    /// it finish, instead of being dropped and left to the backfill.
+    #[tokio::test(start_paused = true)]
+    async fn a_capacity_refusal_is_retried_off_the_callers_path() {
+        let tasks = crate::tasks::TaskSystem::new(
+            crate::tasks::TaskLimits {
+                max_active_total: 1,
+                max_active_per_user: 0,
+                runs: Default::default(),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        );
+        tasks
+            .register(crate::tasks::registry::RegisteredJob::new(
+                crate::tasks::catalog::policy(crate::tasks::spec::JobKey::IndexFiles),
+                std::sync::Arc::new(|_ctx, _params| {
+                    Box::pin(std::future::pending::<
+                        Result<crate::tasks::run::Outcome, crate::tasks::run::JobFailure>,
+                    >())
+                }),
+            ))
+            .expect("the index-files job registers once");
+        // Fill the only active slot with a run that never finishes.
+        tasks
+            .submit(
+                crate::tasks::spec::JobKey::IndexFiles,
+                None,
+                serde_json::json!({"repo_id": "busy"}),
+                "busy",
+                None,
+            )
+            .await
+            .expect("the first run fits the cap");
+
+        let scheduler = IndexScheduler::new(tasks.clone(), true, false);
+        scheduler
+            .schedule(
+                "repo-1",
+                vec![IndexTarget::new("/retry.txt", Some("fs".into()))],
+                "upload",
+                IndexMode::Explicit,
+            )
+            .await;
+
+        // The run filling the cap ends at a generation boundary.
+        let (_, committed) = tasks
+            .store()
+            .interrupt_active(chrono::Utc::now().timestamp());
+        assert_eq!(committed, 0);
+        // Auto-advancing time lets the background retry wake and submit.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        let runs = tasks.store().list(&crate::tasks::store::RunFilter::all());
+        assert!(
+            runs.iter().any(|run| {
+                run.params
+                    .as_ref()
+                    .and_then(|params| params["files"][0]["path"].as_str())
+                    == Some("/retry.txt")
+            }),
+            "the refused batch should be submitted once capacity frees"
         );
         tasks.drain(std::time::Duration::ZERO).await;
     }
