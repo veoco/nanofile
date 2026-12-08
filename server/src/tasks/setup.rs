@@ -37,6 +37,8 @@ pub fn install_default_jobs(
     repos: &Arc<Repositories>,
     db: &Arc<sea_orm::DatabaseConnection>,
     notification_manager: Option<&NotificationManager>,
+    // Why the notification subsystem is unavailable, when it is.
+    notification_skip: Option<SkipReason>,
     password_manager: &Arc<PasswordManager>,
     gc_config: &GcConfig,
     block_maintenance: &crate::fs::core::block_maintenance::BlockMaintenanceGate,
@@ -827,18 +829,14 @@ pub fn install_default_jobs(
     }));
 
     // A job whose subsystem is switched off is not registered, which is
-    // invisible; recording why lets the admin listing say so.
-    if notification_manager.is_none() {
-        skipped.push(SkippedTask::job(
-            JobKey::TokenExpiryCheck,
-            SkipReason::NotificationsOff,
-        ));
+    // invisible; recording why lets the admin listing say so. The caller knows
+    // whether notifications are off or merely missing their key, and the two are
+    // different problems.
+    if let Some(reason) = notification_skip {
+        skipped.push(SkippedTask::job(JobKey::TokenExpiryCheck, reason));
         // A service, not a job: the registry page must say why the listener is
         // missing, just as it does for a job.
-        skipped.push(SkippedTask::service(
-            ServiceKey::EventListener,
-            SkipReason::NotificationsOff,
-        ));
+        skipped.push(SkippedTask::service(ServiceKey::EventListener, reason));
     }
     if !gc_config.enabled {
         skipped.push(SkippedTask::job(

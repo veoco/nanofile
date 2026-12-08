@@ -694,6 +694,7 @@ pub struct FilterChip {
 fn skip_reason_key(reason: SkipReason) -> &'static str {
     match reason {
         SkipReason::NotificationsOff => "admin.skip_no_notifications",
+        SkipReason::NotificationsUnconfigured => "admin.skip_notifications_unconfigured",
         SkipReason::GcDisabled => "admin.skip_gc_disabled",
         SkipReason::EncryptionNotLazy => "admin.skip_encryption_not_lazy",
         SkipReason::IndexOff => "admin.skip_index_off",
@@ -710,6 +711,9 @@ fn skip_reason_key(reason: SkipReason) -> &'static str {
 fn skip_pending_key(reason: SkipReason) -> Option<&'static str> {
     match reason {
         SkipReason::NotificationsOff => Some("notification.enabled"),
+        // The key is a live setting, but building the manager is not: a restart
+        // is what would notice it, and no saved-switch list contains it.
+        SkipReason::NotificationsUnconfigured => None,
         SkipReason::GcDisabled => Some("gc.enabled"),
         SkipReason::EncryptionNotLazy => None,
         SkipReason::IndexOff | SkipReason::IndexUnavailable => Some("index.enabled"),

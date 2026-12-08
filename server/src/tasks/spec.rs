@@ -139,8 +139,12 @@ impl ServiceKey {
 /// administrator can tell "not run here" from "this page forgot it".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SkipReason {
-    /// No notification manager, so nothing to expire tokens against.
+    /// No notification manager, so nothing to expire tokens against:
+    /// `notification.enabled = false`.
     NotificationsOff,
+    /// Notifications are enabled but the manager could not be built because
+    /// `notification.private_key` is empty.
+    NotificationsUnconfigured,
     /// `[gc] enabled = false`.
     GcDisabled,
     /// Block encryption is not in lazy mode, so no plaintext blocks can exist.
@@ -161,6 +165,7 @@ impl SkipReason {
     /// Every reason, so the admin page's translation coverage is a test.
     pub const ALL: &'static [SkipReason] = &[
         Self::NotificationsOff,
+        Self::NotificationsUnconfigured,
         Self::GcDisabled,
         Self::EncryptionNotLazy,
         Self::IndexOff,

@@ -689,6 +689,7 @@ admin.not_registered_desc = "这些作业是存在的，只是本服务器没有
 admin.tasks_pending_restart = "部分设置已保存，但要重启服务器后才生效；本页描述的是当前运行的服务器。"
 admin.tasks_pending_restart_link = "打开系统设置"
 admin.skip_no_notifications = "未开启通知，因此不跟踪登录令牌。"
+admin.skip_notifications_unconfigured = "通知已开启，但没有配置私钥；请填写 notification.private_key 并重启。"
 admin.skip_gc_disabled = "配置中关闭了垃圾回收。"
 admin.skip_encryption_not_lazy = "块加密不是懒迁移模式，不会存在明文块。"
 admin.skip_index_off = "未开启全文检索，没有索引需要提交。"
