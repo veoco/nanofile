@@ -405,8 +405,11 @@ pub fn install_default_jobs(
             let repos = repos.clone();
             async move {
                 let all = repos.repo.find_all().await.map_err(JobFailure::App)?;
+                let total = all.len() as u64;
                 let mut repaired = 0u64;
-                for snapshot in &all {
+                let mut changed = 0u64;
+                for (index, snapshot) in all.iter().enumerate() {
+                    ctx.report(index as u64, Some(total));
                     ctx.checkpoint().await?;
                     let Some(repo) = repos
                         .repo
@@ -416,14 +419,31 @@ pub fn install_default_jobs(
                     else {
                         continue;
                     };
-                    // Serialize with commits for this owner: a concurrent upload
-                    // must not land between computing the tree size and writing it
-                    // back, or the repair itself would introduce drift.
-                    let scope = repos.lock_quota(repo.owner_id).await;
+                    // Walking a large tree takes a while, so the walk runs outside
+                    // the owner's quota lock: holding it there blocked every commit
+                    // of that owner for the whole walk. The size is only written
+                    // back if HEAD is still the one it was computed against.
+                    let expected_head = repo.head_commit_id.clone();
                     let actual = crate::fs::core::compute_repo_size(&repos, &repo.id)
                         .await
                         .map_err(JobFailure::App)?;
-                    if actual != repo.size {
+                    let scope = repos.lock_quota(repo.owner_id).await;
+                    let Some(current) = repos
+                        .repo
+                        .find_by_id(&repo.id)
+                        .await
+                        .map_err(JobFailure::App)?
+                    else {
+                        continue;
+                    };
+                    if current.head_commit_id != expected_head {
+                        // A commit landed while the size was being computed, so
+                        // the number is for an older tree: leave it to a later run
+                        // rather than write drift back.
+                        changed += 1;
+                        continue;
+                    }
+                    if actual != current.size {
                         repos
                             .repo
                             .set_size(&repo.id, actual)
@@ -433,13 +453,22 @@ pub fn install_default_jobs(
                         repaired += 1;
                     }
                     drop(scope);
+                    // The declared reaction to load: one library cannot be split,
+                    // so the pass paces itself between libraries instead.
+                    if let Some(pause) = reconcile_pause(ctx.budget()) {
+                        ctx.sleep(pause).await?;
+                    }
                 }
                 ctx.set_detail("checked", serde_json::json!(all.len()));
                 ctx.set_detail("repaired", serde_json::json!(repaired));
-                Ok(Outcome::success(
-                    format!("Checked {} libraries, repaired {repaired}", all.len()),
-                    Some(repaired),
-                ))
+                ctx.set_detail("changed", serde_json::json!(changed));
+                let mut message = format!("Checked {} libraries, repaired {repaired}", all.len());
+                if changed > 0 {
+                    message.push_str(&format!(
+                        "; {changed} kept their size: they changed during the pass"
+                    ));
+                }
+                Ok(Outcome::success(message, Some(repaired)))
             }
         }
     }));
@@ -950,6 +979,21 @@ impl ScheduledIndexMode {
     }
 }
 
+/// How long a usage reconcile waits between libraries under load.
+///
+/// The job declares `SpikePolicy::Throttle`, and one library is its indivisible
+/// unit: pacing between libraries is the only way to slow the pass down without
+/// leaving a library half-repaired.
+fn reconcile_pause(budget: f32) -> Option<std::time::Duration> {
+    let budget = budget.clamp(0.0, 1.0);
+    if budget >= 1.0 {
+        return None;
+    }
+    Some(std::time::Duration::from_millis(
+        ((1.0 - budget) as f64 * 250.0) as u64 + 1,
+    ))
+}
+
 /// Map a pass that stopped at a checkpoint onto a cancellation: the pipeline
 /// reports an abort as opaque, and only the job body knows it was cancelled.
 /// Shared tail of the two backfill jobs.
@@ -1176,5 +1220,16 @@ mod tests {
             "indexed",
         );
         assert!(outcome.idle);
+    }
+
+    /// The declared throttle is real: full budget is full speed, a busy server
+    /// paces the pass between libraries.
+    #[test]
+    fn a_busy_server_slows_the_reconcile_between_libraries() {
+        assert_eq!(reconcile_pause(1.0), None, "a calm server runs flat out");
+        let half = reconcile_pause(0.5).expect("half budget pauses");
+        assert_eq!(half.as_millis(), 126);
+        let none = reconcile_pause(0.0).expect("no budget still moves");
+        assert_eq!(none.as_millis(), 251);
     }
 }
