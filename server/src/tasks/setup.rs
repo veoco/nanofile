@@ -98,6 +98,13 @@ pub fn install_default_jobs(
             async move {
                 let p: BatchParams = parse_params(params)?;
                 let user_id = ctx.owner().unwrap_or(0);
+                // The handler checked write access when it accepted the request;
+                // the run executes later, so the grant is checked again here. A
+                // revoked membership must not turn a queued copy into a write.
+                crate::service::permission::PermissionService::new(repos.clone())
+                    .check_repo_write(&p.repo_id, user_id)
+                    .await
+                    .map_err(JobFailure::App)?;
                 let svc = crate::service::fs::fileops::FileOpsService::new(
                     db,
                     repos,
@@ -137,6 +144,12 @@ pub fn install_default_jobs(
             async move {
                 let p: BatchParams = parse_params(params)?;
                 let user_id = ctx.owner().unwrap_or(0);
+                // See the copy body: the permission that let the request in may
+                // be gone by the time its run is scheduled.
+                crate::service::permission::PermissionService::new(repos.clone())
+                    .check_repo_write(&p.repo_id, user_id)
+                    .await
+                    .map_err(JobFailure::App)?;
                 let svc = crate::service::fs::fileops::FileOpsService::new(
                     db,
                     repos,
@@ -188,6 +201,12 @@ pub fn install_default_jobs(
                         "full-text indexing is not enabled".into(),
                     ))
                 })?;
+                // The rebuild is owner-or-admin work; a queued run must not keep
+                // that authority after the caller lost it.
+                crate::service::admin::reindex::AdminService::new(repos.clone())
+                    .check_repo_admin(&repo_id, ctx.owner().unwrap_or(0))
+                    .await
+                    .map_err(JobFailure::App)?;
                 let svc = IndexService::new(repos, block_store, indexer, index_config);
                 // The pass checks in before every file, so it parks while the
                 // server is busy.
