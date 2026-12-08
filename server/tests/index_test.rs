@@ -2084,3 +2084,248 @@ async fn test_index_text_does_not_answer_for_a_missing_file() {
         "a document whose path is not in HEAD must not be served"
     );
 }
+
+/// A copied directory stands for a subtree the copy request never names. It has
+/// to be scheduled as a subtree: a single target for the directory resolves to
+/// "not a file" in the index pipeline and indexes nothing.
+#[tokio::test]
+async fn a_copied_directory_is_indexed() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/src")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/dst")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .upload_file(token, &f.repo_id, "/src", "note.txt", b"copiedsubtreeword")
+            .await
+            .status(),
+        200
+    );
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "copiedsubtreeword")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/src/note.txt")
+        })
+        .await,
+        "the source subtree should be searchable before the copy"
+    );
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/fileops/copy/?p=/", f.repo_id),
+            Some(token),
+            &[
+                ("file_names", "src"),
+                ("dst_repo", &f.repo_id),
+                ("dst_dir", "/dst"),
+            ],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "batch copy failed");
+
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "copiedsubtreeword")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/dst/src/note.txt")
+        })
+        .await,
+        "the copied subtree should be searchable at its new path"
+    );
+}
+
+/// A path change does not change the content, so the documents move with it and
+/// a text a client pinned by hand must survive. Re-extracting the moved files
+/// would replace that text with the extractor's output.
+#[tokio::test]
+async fn a_directory_rename_keeps_a_pinned_document() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/pics")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .upload_file(
+                token,
+                &f.repo_id,
+                "/pics",
+                "note.txt",
+                b"originalcontentword"
+            )
+            .await
+            .status(),
+        200
+    );
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "originalcontentword")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/pics/note.txt")
+        })
+        .await,
+        "the file should be indexed before it is pinned"
+    );
+
+    let resp = f
+        .client
+        .post_json(
+            "/api/index-file-text/",
+            Some(token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/pics/note.txt",
+                "text": "pinneddirectoryphrase",
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "pinning the text failed");
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "pinneddirectoryphrase")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/pics/note.txt")
+        })
+        .await,
+        "the pinned text should be searchable before the rename"
+    );
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/dir/?p=/pics", f.repo_id),
+            Some(token),
+            &[("operation", "rename"), ("newname", "gallery")],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "directory rename failed");
+
+    // The scheduled path-change batch runs quickly; this window is enough for it
+    // to have run, so the assertions below are about its final state.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let pinned = search_results(&f, token, "pinneddirectoryphrase").await;
+    assert!(
+        pinned
+            .iter()
+            .any(|hit| hit["fullpath"] == "/gallery/note.txt"),
+        "the pinned document should move with its directory"
+    );
+    let reextracted = search_results(&f, token, "originalcontentword").await;
+    assert!(
+        !reextracted
+            .iter()
+            .any(|hit| hit["fullpath"] == "/gallery/note.txt"),
+        "the rename must not re-extract over a pinned document"
+    );
+}
+
+/// A batch move keeps the content, so it moves the index documents instead of
+/// deleting them and letting the extractor rewrite a pinned text.
+#[tokio::test]
+async fn a_batch_move_keeps_a_pinned_document() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/moved")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .upload_file(token, &f.repo_id, "/", "pinmove.txt", b"pinmoveoriginal")
+            .await
+            .status(),
+        200
+    );
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "pinmoveoriginal")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/pinmove.txt")
+        })
+        .await,
+        "the file should be indexed before it is pinned"
+    );
+
+    let resp = f
+        .client
+        .post_json(
+            "/api/index-file-text/",
+            Some(token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/pinmove.txt",
+                "text": "pinnedmovephrase",
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "pinning the text failed");
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            search_results(&f, token, "pinnedmovephrase")
+                .await
+                .iter()
+                .any(|hit| hit["fullpath"] == "/pinmove.txt")
+        })
+        .await,
+        "the pinned text should be searchable before the move"
+    );
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/fileops/move/?p=/", f.repo_id),
+            Some(token),
+            &[
+                ("file_names", "pinmove.txt"),
+                ("dst_repo", &f.repo_id),
+                ("dst_dir", "/moved"),
+            ],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "batch move failed");
+
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let pinned = search_results(&f, token, "pinnedmovephrase").await;
+    assert!(
+        pinned
+            .iter()
+            .any(|hit| hit["fullpath"] == "/moved/pinmove.txt"),
+        "the pinned document should move with its file"
+    );
+    let reextracted = search_results(&f, token, "pinmoveoriginal").await;
+    assert!(
+        !reextracted
+            .iter()
+            .any(|hit| hit["fullpath"] == "/moved/pinmove.txt"),
+        "the move must not re-extract over a pinned document"
+    );
+}

@@ -17,7 +17,7 @@ use base::error::AppError;
 
 use crate::indexer::{TextIndexer, collect_file_entries_under};
 use crate::repository::Repositories;
-use crate::service::index::{IndexScheduler, IndexTarget};
+use crate::service::index::{IndexMode, IndexScheduler, IndexTarget};
 
 /// Update the index for a directory whose path changed.
 ///
@@ -101,8 +101,10 @@ pub(crate) async fn reindex_dir_change(
     // Scheduled before the cleanup below, so a failure there still leaves every
     // file findable. The job skips whatever the move made current at its new
     // path, so renaming an indexed tree reads no block.
+    // Backfill mode: the documents this pass could move are already current at
+    // their new path, and a pinned text must survive a path change.
     scheduler
-        .schedule(repo_id, targets, "dir-path-change")
+        .schedule(repo_id, targets, "dir-path-change", IndexMode::Backfill)
         .await;
 
     if stale.is_empty() {

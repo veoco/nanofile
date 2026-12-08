@@ -257,12 +257,7 @@ pub fn install_default_jobs(
                 // Explicit work: the caller says these paths changed, so a
                 // hand-pinned document is refreshed rather than left alone.
                 let counts = svc
-                    .index_batch(
-                        Some(&ctx),
-                        &p.repo_id,
-                        &p.files,
-                        crate::service::index::IndexMode::Explicit,
-                    )
+                    .index_batch(Some(&ctx), &p.repo_id, &p.files, p.mode.index_mode())
                     .await
                     .map_err(|e| map_abort(&ctx, e))?;
                 ctx.set_detail("indexed", serde_json::json!(counts.indexed));
@@ -908,6 +903,28 @@ struct IndexFilesParams {
     repo_id: String,
     #[serde(default)]
     files: Vec<crate::service::index::IndexTarget>,
+    /// What "already done" means for this batch. A path change only fills the
+    /// gaps the move left; the default refreshes the named files.
+    #[serde(default)]
+    mode: ScheduledIndexMode,
+}
+
+/// The indexing mode a scheduled batch carries.
+#[derive(serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ScheduledIndexMode {
+    #[default]
+    Explicit,
+    Backfill,
+}
+
+impl ScheduledIndexMode {
+    fn index_mode(self) -> crate::service::index::IndexMode {
+        match self {
+            Self::Explicit => crate::service::index::IndexMode::Explicit,
+            Self::Backfill => crate::service::index::IndexMode::Backfill,
+        }
+    }
 }
 
 /// Map a pass that stopped at a checkpoint onto a cancellation: the pipeline

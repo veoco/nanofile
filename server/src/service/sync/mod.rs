@@ -1815,7 +1815,14 @@ impl SyncService {
                         _ => {}
                     }
                 }
-                self.scheduler.schedule(repo_id, targets, "sync").await;
+                self.scheduler
+                    .schedule(
+                        repo_id,
+                        targets,
+                        "sync",
+                        crate::service::index::IndexMode::Explicit,
+                    )
+                    .await;
 
                 // A directory whose path changed stands for every file under it, and
                 // `diff_trees` reports it once (its contents are byte-identical), so the

@@ -6,7 +6,7 @@ use crate::fs::core::file_ops::FileOps;
 use crate::fs::core::quota::QuotaGuard;
 use crate::repository::Repositories;
 use crate::repository::activity_log;
-use crate::service::index::{IndexScheduler, IndexTarget};
+use crate::service::index::{IndexMode, IndexScheduler, IndexTarget};
 use base::common::DirEntryData;
 use base::error::AppError;
 use infra::common::util::{generate_unique_filename, join_path};
@@ -244,7 +244,7 @@ impl FileOpsService {
             self.config.get().storage.default_user_quota_bytes,
         )
         .await?;
-        FileOps::update_dir_tree_and_commit_sized(
+        let new_root = FileOps::update_dir_tree_and_commit_sized(
             db,
             &self.repos,
             repo_id,
@@ -303,14 +303,37 @@ impl FileOpsService {
 
         // Copied entries share the source's fs objects, so the new paths carry
         // the same content identity; reading it back is the index job's business.
+        // A directory stands for every file under it and the batch only named
+        // the directory itself, so its subtree is scheduled explicitly: a single
+        // target for the directory resolves to "not a file" and indexes nothing.
         if self.scheduler.is_enabled() {
-            let targets: Vec<IndexTarget> = entries_to_add
-                .iter()
-                .map(|entry| {
-                    IndexTarget::new(join_path(dst_dir, &entry.name), Some(entry.id.clone()))
-                })
-                .collect();
-            self.scheduler.schedule(repo_id, targets, "copy").await;
+            let mut targets = Vec::new();
+            for entry in &entries_to_add {
+                let copied_path = join_path(dst_dir, &entry.name);
+                if entry.mode & S_IFDIR != 0 {
+                    if let Err(e) = crate::service::fs::index_sync::reindex_dir_change(
+                        &self.repos,
+                        self.indexer.as_ref(),
+                        &self.scheduler,
+                        repo_id,
+                        None,
+                        Some(&copied_path),
+                        None,
+                        &new_root,
+                    )
+                    .await
+                    {
+                        tracing::warn!("failed to index the copied directory {copied_path}: {e}");
+                    }
+                } else {
+                    targets.push(IndexTarget::new(copied_path, Some(entry.id.clone())));
+                }
+            }
+            if !targets.is_empty() {
+                self.scheduler
+                    .schedule(repo_id, targets, "copy", IndexMode::Explicit)
+                    .await;
+            }
         }
 
         Ok(results)
@@ -533,47 +556,50 @@ impl FileOpsService {
             .await;
         }
 
-        // Update full-text search index: deleting the old paths is cheap and
-        // stays synchronous; writing the new ones is scheduled (it reads content).
-        // A moved directory needs the subtree pass instead: its documents are
-        // keyed by path, so each file under it moves to the new path (the file
-        // entry itself has no document).
-        if let Some(indexer) = &self.indexer {
-            for entry in &entries_to_move {
-                if entry.mode & S_IFDIR != 0 {
-                    continue;
-                }
-                let old_fp = join_path(src_parent_dir, &entry.name);
-                if let Err(e) = indexer.delete_file_async(repo_id, &old_fp).await {
-                    tracing::warn!("Failed to delete old index on batch move: {e}");
+        // The index is keyed by path, so a move is a rename there too: move the
+        // documents instead of deleting and re-extracting them. That keeps a
+        // hand-pinned text and the failed-document cooldown, and a batch of
+        // unchanged files costs no block read. Whatever the move cannot find is
+        // left to the scheduled batch, which runs in backfill mode so it only
+        // fills the gaps. A moved directory stands for its whole subtree, which
+        // the per-file list never names, so it takes the subtree pass.
+        if self.scheduler.is_enabled() {
+            let mut document_moves: Vec<(String, String)> = Vec::new();
+            let mut scheduled: Vec<IndexTarget> = Vec::new();
+            for (source, added) in entries_to_move.iter().zip(&entries_to_add) {
+                let old_fp = join_path(src_parent_dir, &source.name);
+                let new_fp = join_path(dst_dir, &added.name);
+                if added.mode & S_IFDIR != 0 {
+                    if let Err(e) = crate::service::fs::index_sync::reindex_dir_change(
+                        &self.repos,
+                        self.indexer.as_ref(),
+                        &self.scheduler,
+                        repo_id,
+                        Some(&old_fp),
+                        Some(&new_fp),
+                        Some(&base_root_id),
+                        &new_root,
+                    )
+                    .await
+                    {
+                        tracing::warn!("Failed to move directory index on batch move: {e}");
+                    }
+                } else {
+                    document_moves.push((old_fp, new_fp.clone()));
+                    scheduled.push(IndexTarget::new(new_fp, Some(added.id.clone())));
                 }
             }
-        }
-        let mut scheduled: Vec<IndexTarget> = Vec::new();
-        for (source, added) in entries_to_move.iter().zip(&entries_to_add) {
-            let old_fp = join_path(src_parent_dir, &source.name);
-            let new_fp = join_path(dst_dir, &added.name);
-            if added.mode & S_IFDIR != 0 {
-                if let Err(e) = crate::service::fs::index_sync::reindex_dir_change(
-                    &self.repos,
-                    self.indexer.as_ref(),
-                    &self.scheduler,
-                    repo_id,
-                    Some(&old_fp),
-                    Some(&new_fp),
-                    Some(&base_root_id),
-                    &new_root,
-                )
-                .await
-                {
-                    tracing::warn!("Failed to move directory index on batch move: {e}");
-                }
-            } else if self.scheduler.is_enabled() {
-                scheduled.push(IndexTarget::new(new_fp, Some(added.id.clone())));
+            if let Some(indexer) = &self.indexer
+                && !document_moves.is_empty()
+                && let Err(e) = indexer.move_paths(repo_id, &document_moves).await
+            {
+                tracing::warn!("Failed to move index entries on batch move: {e}");
             }
-        }
-        if !scheduled.is_empty() {
-            self.scheduler.schedule(repo_id, scheduled, "move").await;
+            if !scheduled.is_empty() {
+                self.scheduler
+                    .schedule(repo_id, scheduled, "move", IndexMode::Backfill)
+                    .await;
+            }
         }
 
         Ok(results)

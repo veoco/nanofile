@@ -7,6 +7,7 @@ use crate::fs::core::file_ops::FileOps;
 use crate::notification::events::FileLockEvent;
 use crate::repository::Repositories;
 use crate::repository::activity_log;
+use crate::service::index::IndexMode;
 use base::common::{DirEntryData, EMPTY_SHA1, FsDirData, FsFileData, SEAF_METADATA_TYPE_DIR};
 use base::error::AppError;
 use infra::common::util::{basename, join_path, parent_path_from, timestamp_rfc3339};
@@ -242,6 +243,7 @@ async fn update_index_on_path_change(
                 Some(fs_id.to_string()),
             )],
             "path-change",
+            IndexMode::Backfill,
         )
         .await;
 }
@@ -821,7 +823,7 @@ impl FileService {
             let target =
                 crate::service::index::IndexTarget::new(effective_fp.clone(), Some(fs_id.clone()));
             self.scheduler
-                .schedule(repo_id, vec![target], "upload")
+                .schedule(repo_id, vec![target], "upload", IndexMode::Explicit)
                 .await;
         }
 

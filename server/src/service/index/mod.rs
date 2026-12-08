@@ -999,6 +999,7 @@ impl IndexScheduler {
         repo_id: &str,
         targets: Vec<IndexTarget>,
         reason: &'static str,
+        mode: IndexMode,
     ) -> usize {
         if targets.is_empty() {
             return 0;
@@ -1011,6 +1012,10 @@ impl IndexScheduler {
                     "repo_id": repo_id,
                     "files": files,
                     "reason": reason,
+                    // What "already done" means for this batch: a path change
+                    // must only fill the gaps, or it would re-extract (and
+                    // overwrite a hand-pinned document) that the move kept.
+                    "mode": index_mode_slug(mode),
                 });
                 let summary = format!("Index {} file(s)", chunk.len());
                 match self
@@ -1048,6 +1053,17 @@ impl IndexScheduler {
             }
         }
         submitted
+    }
+}
+
+/// The wire name of an indexing mode, as the job body reads it back.
+fn index_mode_slug(mode: IndexMode) -> &'static str {
+    match mode {
+        IndexMode::Explicit => "explicit",
+        IndexMode::Backfill => "backfill",
+        // Nothing schedules a rebuild; the handler runs it through its own
+        // submission, so this is only a safe default.
+        IndexMode::Force => "explicit",
     }
 }
 
@@ -1120,5 +1136,46 @@ mod tests {
     fn an_empty_text_layer_with_no_ocr_text_is_unsupported() {
         let merged = merge_pdf_pages(vec![String::new()], &[1], "");
         assert!(matches!(merged, extract::Extracted::Unsupported(_)));
+    }
+
+    /// A path change only fills the gaps the move left: it is scheduled in
+    /// backfill mode, which never overwrites a document a client pinned by hand.
+    #[tokio::test]
+    async fn a_path_change_is_scheduled_in_backfill_mode() {
+        let tasks = crate::tasks::TaskSystem::new(
+            crate::tasks::TaskLimits::default(),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        tasks
+            .register(crate::tasks::registry::RegisteredJob::new(
+                crate::tasks::catalog::policy(crate::tasks::spec::JobKey::IndexFiles),
+                std::sync::Arc::new(|_ctx, _params| {
+                    Box::pin(std::future::pending::<
+                        Result<crate::tasks::run::Outcome, crate::tasks::run::JobFailure>,
+                    >())
+                }),
+            ))
+            .expect("the index-files job registers once");
+        let scheduler = IndexScheduler::new(tasks.clone(), true, false);
+
+        scheduler
+            .schedule(
+                "repo-1",
+                vec![IndexTarget::new("/dst/note.txt", Some("fs".into()))],
+                "path-change",
+                IndexMode::Backfill,
+            )
+            .await;
+
+        let runs = tasks.store().list(&crate::tasks::store::RunFilter::all());
+        let params = runs[0]
+            .params
+            .as_ref()
+            .expect("a running run keeps its params");
+        assert_eq!(
+            params["mode"], "backfill",
+            "a path change must not refresh a pinned document"
+        );
+        tasks.drain(std::time::Duration::ZERO).await;
     }
 }
