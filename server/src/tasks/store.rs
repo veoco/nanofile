@@ -16,6 +16,10 @@ use base::error::AppError;
 use super::run::{JobRun, JobState, RunId, Viewer};
 use super::spec::JobKey;
 
+/// The account a run gets when a generation boundary closes it after its result
+/// was committed.
+const COMMITTED_BY_BOUNDARY: &str = "the change was committed before the server stopped the run";
+
 #[derive(Clone, Copy, Debug)]
 pub struct RunLimits {
     /// Maximum number of runs (active runs are never evicted; only terminal
@@ -371,29 +375,41 @@ impl RunStore {
         dropped
     }
 
-    /// Mark every active run as [`JobState::Interrupted`].
+    /// Close every active run at a generation boundary.
     ///
     /// At a generation boundary the handlers are gone, so such a run will never
     /// report again; recording it stops a client polling a `task_id` from getting
-    /// a 404 after an administrator restarts the server.
-    pub fn interrupt_active(&self, now: i64) -> usize {
+    /// a 404 after an administrator restarts the server. A run that recorded its
+    /// irreversible result is closed as succeeded instead: the change is in
+    /// place, and only its bookkeeping was interrupted.
+    ///
+    /// Returns `(interrupted, committed)`.
+    pub fn interrupt_active(&self, now: i64) -> (usize, usize) {
         let mut runs = self.write();
-        let mut count = 0usize;
+        let mut interrupted = 0usize;
+        let mut committed = 0usize;
         let mut freed = 0usize;
         for run in runs.values_mut() {
-            if run.state.is_active() {
-                run.state = JobState::Interrupted;
-                run.finished_at = Some(now);
-                let before = run.bytes();
-                run.drop_params();
-                freed += before - run.bytes();
-                count += 1;
+            if !run.state.is_active() {
+                continue;
             }
+            if run.committed {
+                run.state = JobState::Succeeded;
+                run.progress.message = COMMITTED_BY_BOUNDARY.to_string();
+                committed += 1;
+            } else {
+                run.state = JobState::Interrupted;
+                interrupted += 1;
+            }
+            run.finished_at = Some(now);
+            let before = run.bytes();
+            run.drop_params();
+            freed += before - run.bytes();
         }
         if freed > 0 {
             self.inner.bytes.fetch_sub(freed, Ordering::Relaxed);
         }
-        count
+        (interrupted, committed)
     }
 
     /// Evict terminal runs until both budgets have room for `incoming`.
@@ -597,7 +613,7 @@ mod tests {
         s.insert(active).unwrap();
         s.insert(done).unwrap();
 
-        assert_eq!(s.interrupt_active(500), 1);
+        assert_eq!(s.interrupt_active(500), (1, 0));
         let run = s.get(&active_id).unwrap();
         assert_eq!(run.state, JobState::Interrupted);
         assert_eq!(run.finished_at, Some(500));
@@ -610,6 +626,28 @@ mod tests {
             JobState::Succeeded,
             "a finished run is left alone"
         );
+    }
+
+    /// A run whose result was committed is closed as succeeded: the boundary can
+    /// only interrupt its bookkeeping, and reporting it as interrupted would
+    /// contradict what is already stored.
+    #[test]
+    fn a_boundary_keeps_a_committed_run_successful() {
+        let s = store(10, 0, 3600);
+        let mut run = run_at(1, 100);
+        run.committed = true;
+        let committed_id = run.id.clone();
+        let plain = run_at(1, 100);
+        let plain_id = plain.id.clone();
+        s.insert(run).unwrap();
+        s.insert(plain).unwrap();
+
+        assert_eq!(s.interrupt_active(500), (1, 1));
+        let committed = s.get(&committed_id).unwrap();
+        assert_eq!(committed.state, JobState::Succeeded);
+        assert!(committed.progress.message.contains("committed"));
+        assert_eq!(committed.finished_at, Some(500));
+        assert_eq!(s.get(&plain_id).unwrap().state, JobState::Interrupted);
     }
 
     #[test]

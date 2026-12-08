@@ -1321,7 +1321,7 @@ impl TaskSystem {
             .into_iter()
             .map(|run| run.id)
             .collect();
-        let interrupted = self
+        let (interrupted, committed) = self
             .inner
             .store
             .interrupt_active(chrono::Utc::now().timestamp());
@@ -1329,6 +1329,12 @@ impl TaskSystem {
             tracing::warn!(
                 interrupted,
                 "recorded runs interrupted by the end of this server generation"
+            );
+        }
+        if committed > 0 {
+            tracing::info!(
+                committed,
+                "closed runs whose result was committed before the boundary"
             );
         }
 

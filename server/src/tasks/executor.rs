@@ -20,6 +20,10 @@ use super::store::RunStore;
 /// How often progress writes are coalesced for one run.
 const PROGRESS_THROTTLE: Duration = Duration::from_secs(1);
 
+/// The report of a run that recorded its irreversible result and was then
+/// stopped by supervision: the change is in place, only its bookkeeping is not.
+const COMMITTED_MESSAGE: &str = "the change was committed before the run was stopped";
+
 #[derive(Debug)]
 pub struct RunReport {
     pub state: JobState,
@@ -95,6 +99,12 @@ pub async fn execute(
                     started_at: Some(started_at),
                     finished_at: Some(finished_at),
                 };
+            }
+            // The body recorded that its irreversible result landed. Whatever
+            // stopped it afterwards can only have interrupted bookkeeping, so a
+            // failure verdict would contradict the data already stored.
+            Err(_) if committed(store, &run.id) => {
+                return committed_report(store, run, attempt, started_at);
             }
             // A cancel or timeout is terminal: a retry would ignore the caller or repeat the stall.
             Err(JobFailure::Cancelled) => {
@@ -270,6 +280,24 @@ fn panic_failure(payload: Box<dyn std::any::Any + Send>) -> JobFailure {
     JobFailure::App(base::error::AppError::internal(format!(
         "job panicked: {detail}"
     )))
+}
+
+/// Whether the run recorded that its irreversible result is in place.
+fn committed(store: &RunStore, id: &RunId) -> bool {
+    store.get(id).is_some_and(|run| run.committed)
+}
+
+/// The verdict of a run that was stopped after its result landed.
+fn committed_report(store: &RunStore, run: &JobRun, attempt: u32, started_at: i64) -> RunReport {
+    let outcome = Outcome::success(COMMITTED_MESSAGE, None);
+    let finished_at = mark_terminal(store, run, JobState::Succeeded, Some(outcome.clone()));
+    RunReport {
+        state: JobState::Succeeded,
+        outcome: Some(outcome),
+        attempts: attempt,
+        started_at: Some(started_at),
+        finished_at: Some(finished_at),
+    }
 }
 
 /// Mark the run as executing. Returns when it started: the first attempt's
@@ -879,5 +907,114 @@ mod tests {
             JobState::Succeeded,
             "a parked run is not a stalled one"
         );
+    }
+
+    /// The hard timeout can only have interrupted the bookkeeping that follows
+    /// the commit, so the run is successful rather than failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_committed_run_survives_its_timeout() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        let job = job_with(
+            RetryPolicy::Never,
+            TimeoutPolicy {
+                no_progress_for_secs: None,
+                max_total_secs: Some(10),
+            },
+            |ctx, _p| {
+                Box::pin(async move {
+                    ctx.mark_committed();
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    Ok(Outcome::ok())
+                })
+            },
+        );
+
+        let report = execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+        assert_eq!(report.state, JobState::Succeeded);
+        assert!(
+            report
+                .outcome
+                .as_ref()
+                .is_some_and(|outcome| outcome.message.contains("committed")),
+            "the report says the change was already committed"
+        );
+        assert_eq!(store.get(&run.id).unwrap().state, JobState::Succeeded);
+    }
+
+    /// A rerun after a committed result would repeat the irreversible work, so a
+    /// failure that follows the commit is not retried.
+    #[tokio::test]
+    async fn a_committed_run_is_not_retried() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = attempts.clone();
+        let job = job_with(
+            RetryPolicy::Fixed {
+                attempts: 3,
+                delay_secs: 0,
+            },
+            TimeoutPolicy::default(),
+            move |ctx, _p| {
+                let counter = counter.clone();
+                Box::pin(async move {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    ctx.mark_committed();
+                    Err(JobFailure::App(base::error::AppError::Internal(
+                        "bookkeeping failed".into(),
+                    )))
+                })
+            },
+        );
+
+        let report = execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+        assert_eq!(report.state, JobState::Succeeded);
+        assert_eq!(report.attempts, 1);
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// A cancellation that arrives after the commit does not undo it.
+    #[tokio::test]
+    async fn a_committed_run_survives_a_cancellation() {
+        let store = store();
+        let run = queued();
+        store.insert(run.clone()).unwrap();
+        let job = job_with(RetryPolicy::Never, TimeoutPolicy::default(), |ctx, _p| {
+            Box::pin(async move {
+                ctx.mark_committed();
+                Err(JobFailure::Cancelled)
+            })
+        });
+
+        let report = execute(
+            &job,
+            &run,
+            Arc::new(serde_json::json!({})),
+            &store,
+            CancellationToken::new(),
+            None,
+        )
+        .await;
+        assert_eq!(report.state, JobState::Succeeded);
+        assert_eq!(store.get(&run.id).unwrap().state, JobState::Succeeded);
     }
 }

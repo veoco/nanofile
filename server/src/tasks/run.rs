@@ -233,6 +233,11 @@ pub struct JobRun {
     pub finished_at: Option<i64>,
     /// 1 for the first execution; incremented by each retry.
     pub attempt: u32,
+    /// The body recorded that its irreversible result is in place. Supervision
+    /// that stops the run after this point (timeout, cancellation, a generation
+    /// boundary) reports success instead of a failure that contradicts the
+    /// stored data: only bookkeeping can still be lost.
+    pub committed: bool,
     /// The submit-time input, dropped once the run reaches a terminal state;
     /// `expected_total` and `summary` keep what a wire projection still needs.
     /// Shared rather than owned: the store, the executor and a recovery pass all
@@ -285,6 +290,7 @@ impl JobRun {
             started_at: None,
             finished_at: None,
             attempt: 1,
+            committed: false,
             params: Some(params),
             params_bytes,
             expected_total,

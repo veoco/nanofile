@@ -23,6 +23,11 @@ pub fn parse_file_names(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Called once the operation's commit is durable, before the bookkeeping that
+/// follows it. The async task uses it to record that a later timeout or
+/// generation boundary cannot undo the change.
+pub type CommitHook = Arc<dyn Fn() + Send + Sync>;
+
 pub struct FileOpsService {
     db: Arc<DatabaseConnection>,
     repos: Arc<Repositories>,
@@ -30,6 +35,9 @@ pub struct FileOpsService {
     /// Where a copy or move submits the index work it implies.
     scheduler: IndexScheduler,
     config: RuntimeConfig,
+    /// `None` for the request path: only a background run has supervision whose
+    /// verdict would need the commit point.
+    commit_hook: Option<CommitHook>,
 }
 
 impl FileOpsService {
@@ -46,6 +54,19 @@ impl FileOpsService {
             indexer,
             scheduler,
             config,
+            commit_hook: None,
+        }
+    }
+
+    /// Notify `hook` once a copy or move has committed its tree update.
+    pub fn with_commit_hook(mut self, hook: CommitHook) -> Self {
+        self.commit_hook = Some(hook);
+        self
+    }
+
+    fn committed(&self) {
+        if let Some(hook) = &self.commit_hook {
+            hook();
         }
     }
 
@@ -252,6 +273,9 @@ impl FileOpsService {
             quota.default_quota(),
         )
         .await?;
+        // The tree and HEAD are durable here; everything after this point is
+        // bookkeeping that a timeout may interrupt without undoing the copy.
+        self.committed();
         drop(quota);
 
         for entry in &entries_to_add {
@@ -481,6 +505,8 @@ impl FileOpsService {
             &remove_desc,
         )
         .await?;
+        // See `batch_copy`: the move is durable, the index cleanup below is not.
+        self.committed();
         drop(lock);
 
         for (source, added) in entries_to_move.iter().zip(&entries_to_add) {

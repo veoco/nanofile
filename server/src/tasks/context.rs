@@ -247,6 +247,17 @@ impl JobContext {
         self.progress.report(done, total, None);
     }
 
+    /// Record that the run's irreversible result is in place.
+    ///
+    /// A timeout, a cancellation or a generation boundary after this point can
+    /// only interrupt bookkeeping, so the executor reports success rather than a
+    /// failure that would contradict what is already stored.
+    pub fn mark_committed(&self) {
+        self.progress
+            .store
+            .update(&self.id, |run| run.committed = true);
+    }
+
     /// Record a small fact the client-compatibility projection needs after the
     /// run's params have been released.
     pub fn set_detail(&self, key: &str, value: serde_json::Value) {
@@ -706,6 +717,28 @@ mod tests {
             ctx.sleep(Duration::from_secs(3600)).await,
             Err(JobFailure::Cancelled)
         ));
+    }
+
+    #[test]
+    fn marking_a_run_committed_is_recorded_on_the_store() {
+        let (sink, store, id, _tick) = sink(Duration::ZERO);
+        let ctx = JobContext::new(
+            id.clone(),
+            JobKey::Copy,
+            Some(1),
+            CancellationToken::new(),
+            sink,
+            BudgetSignal::full(),
+            None,
+            None,
+            SpikePolicy::Continue,
+        );
+        assert!(!store.get(&id).unwrap().committed);
+        ctx.mark_committed();
+        assert!(
+            store.get(&id).unwrap().committed,
+            "the executor reads this flag to keep the run's verdict honest"
+        );
     }
 
     #[test]

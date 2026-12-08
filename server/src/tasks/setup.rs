@@ -111,7 +111,11 @@ pub fn install_default_jobs(
                     indexer,
                     scheduler,
                     runtime_config,
-                );
+                )
+                .with_commit_hook(Arc::new({
+                    let ctx = ctx.clone();
+                    move || ctx.mark_committed()
+                }));
                 let copied = svc
                     .batch_copy(
                         &p.repo_id,
@@ -156,7 +160,11 @@ pub fn install_default_jobs(
                     indexer,
                     scheduler,
                     runtime_config,
-                );
+                )
+                .with_commit_hook(Arc::new({
+                    let ctx = ctx.clone();
+                    move || ctx.mark_committed()
+                }));
                 let moved = svc
                     .batch_move(
                         &p.repo_id,
