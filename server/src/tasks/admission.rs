@@ -377,6 +377,22 @@ impl QuietTracker {
         Self { calm_since: None }
     }
 
+    /// Fold one load observation into the calm window.
+    ///
+    /// The sampler calls this every sample, so the dwell is measured in real
+    /// elapsed time rather than from the first tick that happened to ask: a job
+    /// that ticks once a day enters a window that has been open for a day, not
+    /// one that is only about to open.
+    pub fn observe(&mut self, snapshot: &LoadSnapshot, thresholds: &LoadThresholds, now: i64) {
+        if thresholds.is_calm(snapshot) {
+            self.calm_since.get_or_insert(now);
+        } else {
+            // Busy time pushes the window forward, so a lull must be
+            // uninterrupted to count.
+            self.calm_since = Some(now);
+        }
+    }
+
     /// Whether the server has been calm for at least `min_idle_for_secs`; the
     /// observation is recorded either way, so a caller may poll this as often as
     /// it likes.
@@ -387,14 +403,14 @@ impl QuietTracker {
         min_idle_for_secs: u64,
         now: i64,
     ) -> Admission {
+        self.observe(snapshot, thresholds, now);
         if !thresholds.is_calm(snapshot) {
-            self.calm_since = Some(now);
             return Admission::Defer;
         }
         // The window opens on the first calm observation, so a job waits its
         // full dwell on a server that was never busy at all — which is what
         // keeps a start-up burst from running every deferrable job at once.
-        let since = *self.calm_since.get_or_insert(now);
+        let since = self.calm_since.unwrap_or(now);
         if now.saturating_sub(since) >= min_idle_for_secs as i64 {
             Admission::Allow
         } else {
@@ -406,6 +422,12 @@ impl QuietTracker {
     /// for a fresh one.
     pub fn reset(&mut self, now: i64) {
         self.calm_since = Some(now);
+    }
+
+    /// Whether a calm window has been opened, for tests of the sampler wiring.
+    #[cfg(test)]
+    pub(crate) fn is_open(&self) -> bool {
+        self.calm_since.is_some()
     }
 }
 
@@ -567,6 +589,31 @@ mod tests {
         assert_eq!(
             tracker.admits(&calm(), &thresholds, 30, 1_030),
             Admission::Allow
+        );
+    }
+
+    /// Observations between ticks advance the calm window: a job that ticks
+    /// once a day must not have to wait a second interval for its dwell.
+    #[test]
+    fn sampling_advances_the_calm_window_between_ticks() {
+        let thresholds = LoadThresholds::default();
+        let mut tracker = QuietTracker::new();
+        for now in [1_000, 1_005, 1_010, 1_015, 1_020, 1_025, 1_030] {
+            tracker.observe(&calm(), &thresholds, now);
+        }
+        assert_eq!(
+            tracker.admits(&calm(), &thresholds, 30, 1_030),
+            Admission::Allow,
+            "the window opened at the first sample, not at the first tick"
+        );
+
+        let mut busy = calm();
+        busy.inflight_requests = 100;
+        tracker.observe(&busy, &thresholds, 1_035);
+        assert_eq!(
+            tracker.admits(&calm(), &thresholds, 30, 1_040),
+            Admission::Defer,
+            "a busy sample restarts the dwell"
         );
     }
 

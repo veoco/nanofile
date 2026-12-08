@@ -1057,12 +1057,26 @@ impl TaskSystem {
 
     /// Apply the load-aware settings of a saved configuration.
     pub fn configure_load(&self, aware: bool, sample_interval_secs: u64) {
+        let was_aware = self.inner.load_aware.swap(aware, Ordering::Relaxed);
         self.inner.gate.set_enabled(aware);
-        self.inner.load_aware.store(aware, Ordering::Relaxed);
         self.inner
             .sample_interval_secs
             .store(sample_interval_secs.max(1), Ordering::Relaxed);
         self.inner.gate.set_max_sample_age(self.sample_max_age());
+        if aware != was_aware {
+            // The calm windows describe the previous setting; a job forced into
+            // or out of deferral must not carry a stale window (or a stale
+            // "deferred since") across the switch.
+            for state in self
+                .inner
+                .quiet
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values_mut()
+            {
+                *state = QuietState::default();
+            }
+        }
     }
 
     /// How old a load sample may be and still decide whether a job may start or
@@ -1123,6 +1137,31 @@ impl TaskSystem {
             metrics.num_alive_tasks() as u64,
         );
         self.inner.load.mark_sampled(chrono::Utc::now().timestamp());
+        self.sample_quiet();
+    }
+
+    /// Fold this load sample into every deferrable job's calm window. The dwell
+    /// is then measured continuously, not only when a tick happens to ask: a job
+    /// that ticks once a day finds the window already open.
+    fn sample_quiet(&self) {
+        let snapshot = self.inner.load.snapshot();
+        let thresholds = self.inner.gate.thresholds();
+        let now = chrono::Utc::now().timestamp();
+        let mut quiet = self
+            .inner
+            .quiet
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for job in self.jobs() {
+            if job.spec.quiet.is_none() {
+                continue;
+            }
+            quiet
+                .entry(job.key())
+                .or_default()
+                .tracker
+                .observe(&snapshot, &thresholds, now);
+        }
     }
 
     /// Lifetime counters for one job.
@@ -3012,6 +3051,41 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty(),
             "a finished body's handle is reaped by the sweeper"
+        );
+    }
+
+    /// The sampler opens a deferrable job's calm window before its first tick,
+    /// so a daily pass does not spend a day waiting for a second observation.
+    #[tokio::test]
+    async fn the_sampler_opens_the_calm_window_before_the_first_tick() {
+        let system = TaskSystem::new(TaskLimits::default(), CancellationToken::new());
+        system
+            .register(RegisteredJob::new(
+                catalog::policy(JobKey::GarbageCollection),
+                Arc::new(|_ctx, _params| Box::pin(async { Ok(Outcome::ok()) })),
+            ))
+            .unwrap();
+        system.configure_load(true, 1);
+        assert!(
+            !system
+                .inner
+                .quiet
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&JobKey::GarbageCollection)
+                .is_some_and(|state| state.tracker.is_open()),
+            "a job starts with no calm window"
+        );
+        system.sample_load();
+        assert!(
+            system
+                .inner
+                .quiet
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&JobKey::GarbageCollection)
+                .is_some_and(|state| state.tracker.is_open()),
+            "the sample opens the window"
         );
     }
 
