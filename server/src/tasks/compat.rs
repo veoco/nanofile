@@ -47,7 +47,8 @@ pub fn copy_move_progress(run: &JobRun) -> Value {
         "done_count": done_count,
         "failed_count": if failed { 1 } else { 0 },
         // Nothing in the system can stop a copy or a move once it has begun:
-        // a move is two commits, and interrupting between them loses the entry.
+        // the body has no checkpoint and the caller's cancel is not exposed for
+        // these jobs.
         "cancelable": false,
     })
 }

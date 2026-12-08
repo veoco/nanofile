@@ -183,6 +183,9 @@ impl RunStore {
     /// Store a run, evicting terminal runs oldest-first until both budgets hold.
     /// [`AppError::TooManyRequests`] when this single run exceeds the byte budget:
     /// it can never be stored, so it is a refusal, not something to wait for.
+    ///
+    /// This bypasses admission on purpose and is for tests and bare bookkeeping;
+    /// a submitted run goes through [`RunStore::reserve`].
     pub fn insert(&self, run: JobRun) -> Result<(), AppError> {
         let size = run.bytes();
         let limits = self.limits();

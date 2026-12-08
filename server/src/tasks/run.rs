@@ -1,8 +1,9 @@
 //! The record of one execution of a job: identity, state, progress, ownership.
 //!
-//! Created by [`super::TaskSystem::submit`] and driven to a terminal state by the
-//! executor; nothing else writes the state machine, so a handler cannot leave a
-//! run stuck.
+//! Created by [`super::TaskSystem::submit`] and driven by the executor, which owns
+//! every terminal transition. The context records the two parking states
+//! (`Yielded`, then back to `Running`) and a generation boundary records
+//! `Interrupted`; no handler writes it, so a caller cannot leave a run stuck.
 
 use std::sync::Arc;
 

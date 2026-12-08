@@ -1,5 +1,5 @@
 //! The task system: one registry of jobs, one bounded store of runs and one
-//! executor that owns every state transition.
+//! executor that owns every terminal transition.
 //!
 //! A long-lived listener has no owner, no progress and no terminal state, so it
 //! is a service; a job records every run or only the notable ones, and a failure

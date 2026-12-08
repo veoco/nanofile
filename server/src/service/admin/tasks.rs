@@ -59,7 +59,7 @@ pub struct RegistryPage {
 }
 
 /// The measurements load-aware deferral acts on, shown so an administrator can
-/// see why a job is waiting — and calibrate the thresholds before trusting them.
+/// see why a job is waiting.
 pub struct LoadRow {
     pub inflight_requests: u64,
     pub background_active: u64,

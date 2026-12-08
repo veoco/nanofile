@@ -326,8 +326,10 @@ fn client_job(key: JobKey, name: &'static str) -> JobSpec {
         visibility: Visibility::Owner,
         durability: Durability::Memory,
         history: History::EveryRun,
-        // A move is two commits, and interrupting between them loses the entry
-        // from HEAD; a copy has nothing to resume. Neither is cancellable.
+        // Both mutations are written into one commit, so an interruption can
+        // only land before or after the whole operation. Neither body has a
+        // checkpoint to land on, though, so a caller cancel could not be
+        // observed and the operation is not resumable either.
         resumable: false,
         cancellable: false,
         chunkable: None,
