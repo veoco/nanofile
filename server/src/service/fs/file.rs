@@ -883,6 +883,17 @@ impl FileService {
                         &next,
                     )
                     .await?;
+                    if let Err(e) = crate::service::fs::index_sync::reindex_created_dir(
+                        &self.repos,
+                        self.indexer.as_ref(),
+                        &self.scheduler,
+                        repo_id,
+                        &next,
+                    )
+                    .await
+                    {
+                        tracing::warn!("failed to index created directory {next}: {e}");
+                    }
                     // A freshly created directory has no fs_object yet (the EMPTY_SHA1 sentinel);
                     // read_fs_dir_data treats it as an empty dir, so the walk can continue into it.
                     current_fs_id = EMPTY_SHA1.to_string();

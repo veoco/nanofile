@@ -15,9 +15,39 @@ use std::collections::{HashMap, HashSet};
 
 use base::error::AppError;
 
-use crate::indexer::{TextIndexer, collect_file_entries_under};
+use crate::indexer::{TextIndexer, collect_tree_entries_under};
 use crate::repository::Repositories;
 use crate::service::index::{IndexMode, IndexScheduler, IndexTarget};
+
+/// Index a directory that was just created (and, through its subtree, anything
+/// copied into it before this runs). Creation has no "old path", so the caller
+/// only supplies the current tree.
+pub(crate) async fn reindex_created_dir(
+    repos: &Repositories,
+    indexer: Option<&TextIndexer>,
+    scheduler: &IndexScheduler,
+    repo_id: &str,
+    path: &str,
+) -> Result<(), AppError> {
+    if !scheduler.is_enabled() {
+        return Ok(());
+    }
+    let head = crate::fs::core::repo_head(repos, repo_id).await?;
+    if head.root_id == infra::common::EMPTY_SHA1 {
+        return Ok(());
+    }
+    reindex_dir_change(
+        repos,
+        indexer,
+        scheduler,
+        repo_id,
+        None,
+        Some(path),
+        None,
+        &head.root_id,
+    )
+    .await
+}
 
 /// Update the index for a directory whose path changed.
 ///
@@ -47,15 +77,26 @@ pub(crate) async fn reindex_dir_change(
     if let Some(new_path) = new_path {
         match crate::fs::core::resolve_fs_id(repos, repo_id, new_root, new_path).await {
             Ok(new_fs_id) => {
-                match collect_file_entries_under(repos, repo_id, &new_fs_id, new_path, None).await {
+                match collect_tree_entries_under(repos, repo_id, &new_fs_id, new_path, None).await {
                     Ok(entries) => {
+                        // The walk returns what is *under* the path; the root
+                        // directory itself needs a document too.
+                        new_files.insert(new_path.to_string());
+                        new_by_fs_id.insert(new_fs_id.clone(), new_path.to_string());
+                        targets.push(IndexTarget {
+                            path: new_path.to_string(),
+                            fs_id: Some(new_fs_id),
+                            is_dir: true,
+                            mtime: 0,
+                            size: 0,
+                        });
                         for entry in entries {
                             new_files.insert(entry.path.clone());
                             new_by_fs_id.insert(entry.fs_id.clone(), entry.path.clone());
-                            targets.push(IndexTarget::new(entry.path, Some(entry.fs_id)));
+                            targets.push(IndexTarget::from_tree(&entry));
                         }
                     }
-                    Err(e) => tracing::warn!("failed to list files under {new_path}: {e}"),
+                    Err(e) => tracing::warn!("failed to list entries under {new_path}: {e}"),
                 }
             }
             Err(e) => tracing::warn!("cannot resolve {new_path} for reindex: {e}"),
@@ -70,9 +111,17 @@ pub(crate) async fn reindex_dir_change(
     if let (Some(old_path), Some(old_root)) = (old_path, old_root) {
         match crate::fs::core::resolve_fs_id(repos, repo_id, old_root, old_path).await {
             Ok(old_fs_id) => {
-                match collect_file_entries_under(repos, repo_id, &old_fs_id, old_path, None).await {
+                match collect_tree_entries_under(repos, repo_id, &old_fs_id, old_path, None).await {
                     Ok(entries) => {
                         let mut moves: Vec<(String, String)> = Vec::new();
+                        // The old root itself: moved, or stale when the path is gone.
+                        match new_by_fs_id.get(&old_fs_id) {
+                            Some(new_path) if old_path != new_path => {
+                                moves.push((old_path.to_string(), new_path.clone()));
+                            }
+                            Some(_) => {}
+                            None => stale.push(old_path.to_string()),
+                        }
                         for entry in entries {
                             match new_by_fs_id.get(&entry.fs_id) {
                                 Some(new_path) => {

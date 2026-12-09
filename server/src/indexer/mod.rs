@@ -13,8 +13,9 @@
 //!
 //! Every document records the `fs_id`, [`extract::EXTRACTOR_VERSION`] and
 //! `status` that let the backfill tell "already processed as unsupported" from
-//! "never seen". A debounced task commits pending writes within 100 ms; the task
-//! system repeats the commit every 120 seconds as a backstop. OCR records
+//! "never seen". A debounced task commits pending writes once a batch is large
+//! enough or the write stream went quiet for half a second; the task system
+//! repeats the commit every 120 seconds as a backstop. OCR records
 //! [`DocStatus::NoText`] for an image, or the scan pages of a PDF, it examined and
 //! found nothing searchable in; that is current at this extractor version but
 //! excluded from search.
@@ -112,6 +113,12 @@ const SLOW_SEARCH_WARN_MS: u128 = 300;
 /// parser or the blocking pool. Callers see an empty result, not an error.
 const MAX_SEARCH_KEYWORD_LEN: usize = 256;
 
+/// Commit as soon as this many operations are pending, otherwise after the quiet
+/// window. A commit creates a segment, so coalescing writes keeps segment count
+/// and merge work down during a backfill.
+const COMMIT_BATCH_OPS: usize = 512;
+const COMMIT_QUIET_MS: u64 = 500;
+
 /// What the index recorded about a file, independent of its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocStatus {
@@ -129,6 +136,10 @@ pub enum DocStatus {
     Failed,
     /// A directory entry: searchable by name, never by content.
     Dir,
+    /// A filename-only document written before extraction ran. The name is
+    /// immediately searchable; the content search filters it out and the backfill
+    /// treats it as unfinished.
+    Pending,
 }
 
 impl DocStatus {
@@ -139,6 +150,7 @@ impl DocStatus {
             Self::NoText => "no_text",
             Self::Failed => "failed",
             Self::Dir => "dir",
+            Self::Pending => "pending",
         }
     }
 
@@ -148,6 +160,7 @@ impl DocStatus {
             "no_text" => Self::NoText,
             "failed" => Self::Failed,
             "dir" => Self::Dir,
+            "pending" => Self::Pending,
             _ => Self::Indexed,
         }
     }
@@ -240,6 +253,19 @@ impl DocMeta {
         }
     }
 
+    /// A filename-only document written before extraction.
+    pub fn pending(fs_id: impl Into<String>) -> Self {
+        Self {
+            fs_id: fs_id.into(),
+            extractor_version: extract::EXTRACTOR_VERSION,
+            status: DocStatus::Pending,
+            attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
+        }
+    }
+
     /// Attach the file metadata the filters and result shaping need.
     pub fn with_file_meta(mut self, mtime: i64, size: u64) -> Self {
         self.mtime = mtime;
@@ -273,6 +299,9 @@ impl DocMeta {
         }
         match self.status {
             DocStatus::Indexed | DocStatus::Skipped | DocStatus::NoText | DocStatus::Dir => true,
+            // Extraction has not run yet (or its task died); the name is visible,
+            // the content is not, and the next pass must finish the document.
+            DocStatus::Pending => false,
             // A failure is retried, but not on every pass.
             DocStatus::Failed => now.saturating_sub(self.attempted_at) >= FAILED_RETRY_AFTER_SECS,
         }
@@ -721,6 +750,64 @@ impl TextIndexer {
         meta: &DocMeta,
     ) -> Result<(), AppError> {
         self.write_doc(repo_id, fullpath, filename, "", meta)
+    }
+
+    /// Index a directory entry: searchable by name, never by content.
+    pub fn index_directory(
+        &self,
+        repo_id: &str,
+        fullpath: &str,
+        filename: &str,
+        fs_id: &str,
+        mtime: i64,
+    ) -> Result<(), AppError> {
+        let meta = DocMeta::dir(fs_id, mtime);
+        self.write_doc(repo_id, fullpath, filename, "", &meta)
+    }
+
+    /// Run [`Self::index_directory`] on a blocking thread and schedule the commit.
+    pub async fn index_dir_async(
+        &self,
+        repo_id: &str,
+        fullpath: &str,
+        filename: &str,
+        fs_id: &str,
+        mtime: i64,
+    ) -> Result<(), AppError> {
+        let idx = self.clone();
+        let repo_id = repo_id.to_string();
+        let fullpath = fullpath.to_string();
+        let filename = filename.to_string();
+        let fs_id = fs_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            idx.index_directory(&repo_id, &fullpath, &filename, &fs_id, mtime)
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("indexer dir task failed: {e}")))??;
+
+        self.schedule_debounced_commit();
+        Ok(())
+    }
+
+    /// Write a filename-only document before extraction runs.
+    pub async fn mark_pending_async(
+        &self,
+        repo_id: &str,
+        fullpath: &str,
+        filename: &str,
+        fs_id: &str,
+    ) -> Result<(), AppError> {
+        let idx = self.clone();
+        let repo_id = repo_id.to_string();
+        let fullpath = fullpath.to_string();
+        let filename = filename.to_string();
+        let meta = DocMeta::pending(fs_id);
+        tokio::task::spawn_blocking(move || idx.mark_file(&repo_id, &fullpath, &filename, &meta))
+            .await
+            .map_err(|e| AppError::internal(format!("indexer pending task failed: {e}")))??;
+
+        self.schedule_debounced_commit();
+        Ok(())
     }
 
     /// The shared body of the write paths: replace any document at `(repo_id, fullpath)`.
@@ -1221,7 +1308,11 @@ impl TextIndexer {
         // own threads, which can't run while the executor blocks on the join), so
         // only the join is offloaded.
         tokio::runtime::Handle::current().spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            // A big batch commits at once; a trickle waits for the quiet window so
+            // writes coalesce into one segment.
+            if idx.pending.load(Ordering::Relaxed) < COMMIT_BATCH_OPS {
+                tokio::time::sleep(Duration::from_millis(COMMIT_QUIET_MS)).await;
+            }
             let commit_idx = idx.clone();
             let thread_handle = std::thread::spawn(move || commit_idx.commit());
             let result = tokio::task::spawn_blocking(move || thread_handle.join()).await;
@@ -1699,78 +1790,60 @@ impl TextIndexer {
     /// best-effort index cleanup failed; without it the old document outlives the
     /// file forever (a reindex only ever adds).
     pub fn list_reconcilable_paths(&self, repo_id: &str) -> Result<Vec<String>, AppError> {
-        /// Documents read per batch; keeps one pass's memory flat.
-        const PAGE: usize = 4096;
-        /// Memory guard for enormous libraries: keep the walk bounded and let the
-        /// next pass continue the same order.
+        /// Memory guard for enormous libraries: the next pass continues the same
+        /// order, so a bounded pass still converges.
         const MAX_PATHS: usize = 500_000;
 
         if let Err(e) = self.reader.reload() {
             tracing::warn!("list_reconcilable_paths: reload failed: {e}");
         }
         let searcher = self.reader.searcher();
-        let SchemaFields {
-            repo_id: repo_id_field,
-            fullpath: fullpath_field,
-            extractor_version: version_field,
-            ..
-        } = self.fields;
-
-        use tantivy::collector::{Count, TopDocs};
-        use tantivy::query::{Query, TermQuery};
-        use tantivy::schema::IndexRecordOption;
-
-        let query: Box<dyn Query> = Box::new(TermQuery::new(
-            tantivy::Term::from_field_text(repo_id_field, repo_id),
-            IndexRecordOption::Basic,
-        ));
-        let total = searcher
-            .search(&query, &Count)
-            .map_err(|e| AppError::internal(format!("count indexed paths: {e}")))?;
-        let take = total.min(MAX_PATHS);
-        if total > MAX_PATHS {
-            tracing::warn!(
-                repo_id,
-                total,
-                "index reconciliation reads at most {MAX_PATHS} paths per pass"
-            );
-        }
-
-        let mut out = Vec::with_capacity(take);
-        let mut offset = 0;
-        while offset < take {
-            let limit = PAGE.min(take - offset);
-            let top_docs = searcher
-                .search(
-                    &query,
-                    &TopDocs::with_limit(limit)
-                        .and_offset(offset)
-                        .order_by_score(),
-                )
-                .map_err(|e| AppError::internal(format!("list indexed paths: {e}")))?;
-            if top_docs.is_empty() {
-                break;
-            }
-            for (_score, doc_address) in top_docs {
-                let doc = searcher
-                    .doc::<TantivyDocument>(doc_address)
-                    .map_err(|e| AppError::internal(format!("retrieve indexed doc: {e}")))?;
-                let version = doc
-                    .get_first(version_field)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if version.parse::<u32>().ok() == Some(DocMeta::MANUAL_VERSION) {
+        let mut out = Vec::new();
+        // The path set is needed for reconciliation only; reading it from the
+        // columnar fast fields avoids decoding every document's stored content.
+        for segment_reader in searcher.segment_readers() {
+            let fast_fields = segment_reader.fast_fields();
+            let repo_column = fast_fields
+                .str(FIELD_REPO_ID)
+                .map_err(|e| AppError::internal(format!("reconcile repo column: {e}")))?;
+            let path_column = fast_fields
+                .str(FIELD_FULLPATH)
+                .map_err(|e| AppError::internal(format!("reconcile path column: {e}")))?;
+            let version_column = fast_fields.str(FIELD_EXTRACTOR_VERSION).ok().flatten();
+            let (Some(repo_column), Some(path_column)) = (repo_column, path_column) else {
+                continue;
+            };
+            let mut repo_buf = String::new();
+            let mut path_buf = String::new();
+            let mut version_buf = String::new();
+            for doc_id in segment_reader.doc_ids_alive() {
+                if out.len() >= MAX_PATHS {
+                    break;
+                }
+                if !read_str_column(&repo_column, doc_id, &mut repo_buf) || repo_buf != repo_id {
                     continue;
                 }
-                let path = doc
-                    .get_first(fullpath_field)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !path.is_empty() {
-                    out.push(path.to_string());
+                let manual = version_column.as_ref().is_some_and(|column| {
+                    read_str_column(column, doc_id, &mut version_buf)
+                        && version_buf.parse::<u32>().ok() == Some(DocMeta::MANUAL_VERSION)
+                });
+                if manual {
+                    continue;
+                }
+                if read_str_column(&path_column, doc_id, &mut path_buf) && !path_buf.is_empty() {
+                    out.push(path_buf.clone());
                 }
             }
-            offset += limit;
+            if out.len() >= MAX_PATHS {
+                break;
+            }
+        }
+        if out.len() >= MAX_PATHS {
+            tracing::warn!(
+                repo_id,
+                paths = out.len(),
+                "index reconciliation reads at most {MAX_PATHS} paths per pass"
+            );
         }
         Ok(out)
     }
@@ -1998,6 +2071,14 @@ fn file_suffix(filename: &str) -> String {
     }
 }
 
+/// Read one string fast-field value for a document id inside a segment.
+fn read_str_column(column: &tantivy::columnar::StrColumn, doc_id: u32, out: &mut String) -> bool {
+    let Some(term_ord) = column.ords().first(doc_id) else {
+        return false;
+    };
+    column.ord_to_str(term_ord, out).is_ok()
+}
+
 /// Read one string fast field for a document address.
 fn fast_text(
     searcher: &tantivy::Searcher,
@@ -2168,7 +2249,19 @@ fn html_escape(s: &str) -> String {
     out
 }
 
-/// One file found by a subtree walk: what the pipeline needs without re-reading the directory.
+/// One entry found by a subtree walk: what the pipeline needs without re-reading the directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeEntry {
+    /// Repo-absolute path with a leading `/`.
+    pub path: String,
+    /// The entry's `fs_id`, i.e. its content identity (or the directory object id).
+    pub fs_id: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub is_dir: bool,
+}
+
+/// One file found by a subtree walk; directories are filtered out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     /// Repo-absolute path with a leading `/`.
@@ -2178,21 +2271,23 @@ pub struct FileEntry {
     pub size: i64,
 }
 
-/// Collect every file in the tree rooted at `dir_fs_id`.
+/// Collect every entry (files and directories) in the tree rooted at `dir_fs_id`.
 ///
-/// Each entry carries the file's `fs_id` and size, which lets the backfill decide
-/// "already indexed exactly this content" without a separate lookup per file.
+/// Each entry carries its `fs_id`, size and mtime, which lets the backfill decide
+/// "already indexed exactly this content" without a separate lookup per entry.
+/// Directories are included so the index can answer a name search and the Pro
+/// `obj_type` filter without walking the tree again.
 ///
 /// The walk checks in once per level. A library large enough to be slow here
 /// would otherwise spend the whole pass inside this function with no liveness at
 /// all, which the watchdog cannot tell from a stalled run.
-pub(crate) async fn collect_file_entries_under(
+pub(crate) async fn collect_tree_entries_under(
     repos: &Repositories,
     repo_id: &str,
     dir_fs_id: &str,
     base_path: &str,
     ctx: Option<&crate::tasks::context::JobContext>,
-) -> Result<Vec<FileEntry>, AppError> {
+) -> Result<Vec<TreeEntry>, AppError> {
     use base::common::S_IFDIR;
 
     let join = |prefix: &str, name: &str| {
@@ -2224,20 +2319,44 @@ pub(crate) async fn collect_file_entries_under(
             };
             for entry in &dir_data.dirents {
                 let path = join(&prefix, &entry.name);
-                if entry.mode & S_IFDIR != 0 {
+                let is_dir = entry.mode & S_IFDIR != 0;
+                results.push(TreeEntry {
+                    path: path.clone(),
+                    fs_id: entry.id.clone(),
+                    size: entry.size,
+                    mtime: entry.mtime,
+                    is_dir,
+                });
+                if is_dir {
                     next.push((entry.id.clone(), path));
-                } else {
-                    results.push(FileEntry {
-                        path,
-                        fs_id: entry.id.clone(),
-                        size: entry.size,
-                    });
                 }
             }
         }
         frontier = next;
     }
     Ok(results)
+}
+
+/// Collect every file in the tree rooted at `dir_fs_id`; directories are dropped.
+pub(crate) async fn collect_file_entries_under(
+    repos: &Repositories,
+    repo_id: &str,
+    dir_fs_id: &str,
+    base_path: &str,
+    ctx: Option<&crate::tasks::context::JobContext>,
+) -> Result<Vec<FileEntry>, AppError> {
+    Ok(
+        collect_tree_entries_under(repos, repo_id, dir_fs_id, base_path, ctx)
+            .await?
+            .into_iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| FileEntry {
+                path: entry.path,
+                fs_id: entry.fs_id,
+                size: entry.size,
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -2928,6 +3047,52 @@ mod highlight_regression_tests {
 #[cfg(test)]
 mod document_state_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn directories_and_pending_documents_are_state_entries() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_directory("repo-1", "/pics", "pics", "dir-fsid", 1_700_000_000)?;
+        indexer
+            .mark_pending_async("repo-1", "/new.txt", "new.txt", "pending-fsid")
+            .await?;
+        indexer.commit()?;
+
+        let states =
+            indexer.doc_states("repo-1", &["/pics".to_string(), "/new.txt".to_string()])?;
+        assert!(states["/pics"].is_dir);
+        assert_eq!(states["/pics"].status, DocStatus::Dir);
+        assert_eq!(states["/pics"].mtime, 1_700_000_000);
+        assert_eq!(states["/new.txt"].status, DocStatus::Pending);
+        assert!(
+            !states["/new.txt"].is_current("pending-fsid", 0),
+            "a pending document is not finished work"
+        );
+
+        let mut paths = indexer.list_reconcilable_paths("repo-1")?;
+        paths.sort();
+        assert_eq!(paths, vec!["/new.txt".to_string(), "/pics".to_string()]);
+
+        indexer
+            .move_paths("repo-1", &[("/pics".to_string(), "/photos".to_string())])
+            .await?;
+        indexer.commit()?;
+        let states = indexer.doc_states("repo-1", &["/pics".to_string(), "/photos".to_string()])?;
+        assert!(
+            !states.contains_key("/pics"),
+            "the old directory path is gone"
+        );
+        assert!(states["/photos"].is_dir, "the document moved with the path");
+
+        indexer.delete_file("repo-1", "/photos")?;
+        indexer.commit()?;
+        assert!(
+            indexer
+                .doc_states("repo-1", &["/photos".to_string()])?
+                .is_empty(),
+            "deleting a directory removes its document"
+        );
+        Ok(())
+    }
 
     fn temp_index() -> (tempfile::TempDir, TextIndexer) {
         let dir = tempfile::tempdir().unwrap();

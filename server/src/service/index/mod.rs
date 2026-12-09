@@ -19,7 +19,7 @@ use futures::StreamExt;
 use tokio::sync::Semaphore;
 
 use crate::indexer::extract;
-use crate::indexer::{DocMeta, TextIndexer, collect_file_entries_under};
+use crate::indexer::{DocMeta, TextIndexer, collect_tree_entries_under};
 use crate::repository::Repositories;
 use crate::sandbox::worker;
 use crate::tasks::context::JobContext;
@@ -54,10 +54,18 @@ fn structured_gate() -> &'static Arc<Semaphore> {
 pub struct IndexTarget {
     /// Repo-absolute path with a leading `/`.
     pub path: String,
-    /// The file's content identity, when the caller already knows it. A caller that
-    /// does not (the manual endpoint) leaves this unset.
+    /// The entry's content or directory-object identity, when the caller already
+    /// knows it. A caller that does not (the manual endpoint) leaves this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fs_id: Option<String>,
+    /// Whether this target is a directory. A scheduled change from a tree walk
+    /// knows it; a single-file upload does not.
+    #[serde(default)]
+    pub is_dir: bool,
+    #[serde(default)]
+    pub mtime: i64,
+    #[serde(default)]
+    pub size: u64,
 }
 
 impl IndexTarget {
@@ -65,6 +73,21 @@ impl IndexTarget {
         Self {
             path: path.into(),
             fs_id,
+            is_dir: false,
+            mtime: 0,
+            size: 0,
+        }
+    }
+
+    /// A target straight from a subtree walk, with the metadata the schedule
+    /// already carries.
+    pub fn from_tree(entry: &crate::indexer::TreeEntry) -> Self {
+        Self {
+            path: entry.path.clone(),
+            fs_id: Some(entry.fs_id.clone()),
+            is_dir: entry.is_dir,
+            mtime: entry.mtime,
+            size: entry.size.max(0) as u64,
         }
     }
 }
@@ -215,6 +238,19 @@ impl IndexService {
                 let Some(fs_id) = target.fs_id.as_deref().filter(|id| !id.is_empty()) else {
                     return true;
                 };
+                if target.is_dir {
+                    // A directory document only has to exist: its mtime changes
+                    // whenever a child is written, which must not rewrite it on
+                    // every pass. Moves/renames carry the document explicitly.
+                    return match states.get(&target.path) {
+                        Some(state) => {
+                            !matches!(state.status, crate::indexer::DocStatus::Dir)
+                                || state.extractor_version
+                                    != crate::indexer::extract::EXTRACTOR_VERSION
+                        }
+                        None => true,
+                    };
+                }
                 match states.get(&target.path) {
                     // An explicit request refreshes even a hand-pinned document; a
                     // backfill leaves those alone.
@@ -234,6 +270,33 @@ impl IndexService {
             return Ok(counts);
         }
 
+        // A fresh upload must be findable by name before extraction finishes.
+        // The write is tiny (no content) and the extraction below replaces it.
+        if mode == IndexMode::Explicit {
+            for target in &work {
+                if target.is_dir {
+                    continue;
+                }
+                let Some(fs_id) = target.fs_id.as_deref().filter(|id| !id.is_empty()) else {
+                    continue;
+                };
+                let filename = target
+                    .path
+                    .rsplit_once('/')
+                    .map_or(target.path.as_str(), |(_, name)| name);
+                if let Err(e) = self
+                    .indexer
+                    .mark_pending_async(repo_id, &target.path, filename, fs_id)
+                    .await
+                {
+                    tracing::warn!(
+                        "indexing {}: cannot write the pending name: {e}",
+                        target.path
+                    );
+                }
+            }
+        }
+
         let width = (CONCURRENCY as f32 * ctx.map_or(1.0, JobContext::budget))
             .max(1.0)
             .round() as usize;
@@ -245,8 +308,12 @@ impl IndexService {
             let head_root = head_root.clone();
             let ctx = ctx.cloned();
             async move {
-                svc.index_one(ctx.as_ref(), &repo_id, &target, &head_root)
-                    .await
+                if target.is_dir {
+                    svc.index_directory(&repo_id, &target).await
+                } else {
+                    svc.index_one(ctx.as_ref(), &repo_id, &target, &head_root)
+                        .await
+                }
             }
         }))
         .buffer_unordered(width.max(1));
@@ -279,11 +346,8 @@ impl IndexService {
         if head_root == infra::common::EMPTY_SHA1 {
             return Ok(IndexCounts::default());
         }
-        let entries = collect_file_entries_under(&self.repos, repo_id, &head_root, "", ctx).await?;
-        let targets: Vec<IndexTarget> = entries
-            .into_iter()
-            .map(|entry| IndexTarget::new(entry.path, Some(entry.fs_id)))
-            .collect();
+        let entries = collect_tree_entries_under(&self.repos, repo_id, &head_root, "", ctx).await?;
+        let targets: Vec<IndexTarget> = entries.iter().map(IndexTarget::from_tree).collect();
         self.index_batch(ctx, repo_id, &targets, IndexMode::Force)
             .await
     }
@@ -346,7 +410,7 @@ impl IndexService {
             report.repos_scanned += 1;
 
             let entries =
-                match collect_file_entries_under(&self.repos, &repo.id, &root, "", ctx).await {
+                match collect_tree_entries_under(&self.repos, &repo.id, &root, "", ctx).await {
                     Ok(entries) => entries,
                     Err(e) => {
                         tracing::warn!(
@@ -357,7 +421,7 @@ impl IndexService {
                         continue;
                     }
                 };
-            report.files_checked += entries.len() as u64;
+            report.files_checked += entries.iter().filter(|entry| !entry.is_dir).count() as u64;
 
             // Reverse reconciliation: a delete/rename whose best-effort cleanup
             // failed leaves a document that reindex and backfill otherwise only
@@ -401,16 +465,32 @@ impl IndexService {
                 }
             }
 
-            let targets: Vec<IndexTarget> = entries
-                .into_iter()
-                .map(|entry| IndexTarget::new(entry.path, Some(entry.fs_id)))
-                .collect();
+            let targets: Vec<IndexTarget> = entries.iter().map(IndexTarget::from_tree).collect();
             report.counts.add(
                 self.index_batch(ctx, &repo.id, &targets, IndexMode::Backfill)
                     .await?,
             );
         }
         Ok(report)
+    }
+
+    /// Index one directory entry: no extraction, no content, name and metadata only.
+    async fn index_directory(
+        &self,
+        repo_id: &str,
+        target: &IndexTarget,
+    ) -> Result<OneOutcome, AppError> {
+        let Some(fs_id) = target.fs_id.as_deref().filter(|id| !id.is_empty()) else {
+            return Ok(OneOutcome::Gone);
+        };
+        let filename = target
+            .path
+            .rsplit_once('/')
+            .map_or(target.path.as_str(), |(_, name)| name);
+        self.indexer
+            .index_dir_async(repo_id, &target.path, filename, fs_id, target.mtime)
+            .await?;
+        Ok(OneOutcome::Indexed)
     }
 
     /// Index one file: resolve its identity, read what its format needs, record the outcome.

@@ -610,6 +610,79 @@ async fn test_sync_dir_rename_updates_index() {
     .await;
 }
 
+/// A directory needs its own index document: it is a search result (and the
+/// `obj_type=dir` filter's only source) and it moves or disappears with the
+/// path, independently of the files below it.
+#[tokio::test]
+async fn test_directory_document_follows_create_move_and_delete() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+    let indexer = f.server.state.text_indexer().expect("indexer").clone();
+
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/pics")
+            .await
+            .status(),
+        201
+    );
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            indexer
+                .doc_states(&f.repo_id, &["/pics".to_string()])
+                .expect("states")
+                .get("/pics")
+                .is_some_and(|state| state.status == server::indexer::DocStatus::Dir)
+        })
+        .await,
+        "a created directory must get a directory document"
+    );
+
+    // Rename it: the document moves with the directory.
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/dir/?p=/pics", f.repo_id),
+            Some(token),
+            &[("operation", "rename"), ("newname", "photos")],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "rename should succeed");
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            let states = indexer
+                .doc_states(&f.repo_id, &["/pics".to_string(), "/photos".to_string()])
+                .expect("states");
+            !states.contains_key("/pics")
+                && states
+                    .get("/photos")
+                    .is_some_and(|state| state.status == server::indexer::DocStatus::Dir)
+        })
+        .await,
+        "the directory document must move to the new path"
+    );
+
+    // Delete it: no document may remain.
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/dir/?p=/photos", f.repo_id),
+            Some(token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "delete should succeed");
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            indexer
+                .doc_states(&f.repo_id, &["/photos".to_string()])
+                .expect("states")
+                .is_empty()
+        })
+        .await,
+        "deleting a directory must drop its document"
+    );
+}
+
 /// Deleting a directory must drop the index entries of every file inside it,
 /// not just a document for the directory path itself.
 #[tokio::test]

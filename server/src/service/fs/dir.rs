@@ -518,7 +518,19 @@ impl DirService {
         email: &str,
         user_id: i32,
     ) -> Result<(), AppError> {
-        create_dir_by_path(self.db(), &self.repos, email, user_id, repo_id, path).await
+        create_dir_by_path(self.db(), &self.repos, email, user_id, repo_id, path).await?;
+        if let Err(e) = crate::service::fs::index_sync::reindex_created_dir(
+            &self.repos,
+            self.indexer.as_ref(),
+            &self.scheduler,
+            repo_id,
+            path,
+        )
+        .await
+        {
+            tracing::warn!("failed to index created directory {path}: {e}");
+        }
+        Ok(())
     }
 
     pub async fn rename_dir_entry(

@@ -1844,6 +1844,10 @@ impl SyncService {
                         (Some(old_path), Some(change.path.as_str()))
                     }
                     ("delete", _) => (Some(change.path.as_str()), None),
+                    // A newly created directory has no old tree; walk the new
+                    // subtree so the directory document (and anything a client
+                    // created with it) exists.
+                    ("create", _) => (None, Some(change.path.as_str())),
                     _ => continue,
                 };
                 // A delete resolves against the old tree; a rename reads the old

@@ -300,10 +300,19 @@ async fn cleanup_index(deps: &DeleteDeps<'_>, repo_id: &str, victims: &[Victim])
     let Some(indexer) = deps.indexer else {
         return;
     };
-    let paths: Vec<String> = victims
+    // The victim directory itself carries a document now; its descendants are
+    // covered by `files` (files) and by the backfill's reconciliation (nested
+    // directories), so this list does not need a second tree walk.
+    let mut paths: Vec<String> = victims
         .iter()
         .flat_map(|victim| victim.files.iter().cloned())
         .collect();
+    paths.extend(
+        victims
+            .iter()
+            .filter(|victim| victim.is_dir)
+            .map(|victim| victim.full_path.clone()),
+    );
     // A directory delete can remove a large subtree; one commit per 4096 paths
     // bounds the index commit size without a second tree walk.
     for chunk in paths.chunks(4096) {
