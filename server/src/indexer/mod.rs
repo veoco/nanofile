@@ -69,6 +69,9 @@ const FIELD_STATUS: &str = "status";
 /// When the last attempt was made, for a failed document's retry cooldown.
 const FIELD_ATTEMPTED_AT: &str = "attempted_at";
 
+/// One `(occur, query)` clause of a boolean query.
+type QueryClause = (tantivy::query::Occur, Box<dyn tantivy::query::Query>);
+
 /// Marks the on-disk schema generation inside `index_dir`; a mismatch turns a
 /// later panic on a missing field into an explicit rebuild at startup.
 const SCHEMA_VERSION_FILE: &str = ".nanofile_schema_version";
@@ -362,6 +365,30 @@ pub struct IndexCandidate {
     pub repo_id: String,
     pub fullpath: String,
     pub score: f32,
+}
+
+/// Filters pushed down into the index query.
+///
+/// `None` means "no filter"; `Some(empty)` on `suffixes` means "no file can
+/// match" (the caller asked for a custom file-type list that expanded to
+/// nothing), which is distinct from "every file".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueryFilters {
+    /// Restrict to a repo-absolute directory subtree.
+    pub path_prefix: Option<String>,
+    pub obj_type: Option<FilterObjType>,
+    pub suffixes: Option<Vec<String>>,
+    pub time_from: Option<i64>,
+    pub time_to: Option<i64>,
+    pub size_from: Option<u64>,
+    pub size_to: Option<u64>,
+}
+
+/// The `obj_type` filter: directories or files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterObjType {
+    File,
+    Dir,
 }
 
 /// The schema fields every read and write path needs, resolved once, so a missing
@@ -1393,6 +1420,27 @@ impl TextIndexer {
         offset: usize,
         filename_only: bool,
     ) -> Result<(Vec<IndexCandidate>, u64), AppError> {
+        self.search_candidates_with_filters(
+            keyword,
+            repo_ids,
+            limit,
+            offset,
+            filename_only,
+            &QueryFilters::default(),
+        )
+        .await
+    }
+
+    /// [`Self::search_candidates`] with the Pro filters pushed into the query.
+    pub async fn search_candidates_with_filters(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        offset: usize,
+        filename_only: bool,
+        filters: &QueryFilters,
+    ) -> Result<(Vec<IndexCandidate>, u64), AppError> {
         if !search_input_is_usable(keyword, repo_ids) {
             return Ok((Vec::new(), 0));
         }
@@ -1401,9 +1449,10 @@ impl TextIndexer {
         let repo_count = repo_ids.len();
         let keyword = keyword.to_string();
         let repo_ids = repo_ids.to_vec();
+        let filters = filters.clone();
         let started = Instant::now();
         let join = tokio::task::spawn_blocking(move || {
-            idx.search_candidates_sync(&keyword, &repo_ids, limit, offset, filename_only)
+            idx.search_candidates_sync(&keyword, &repo_ids, limit, offset, filename_only, &filters)
         });
         match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
             Ok(res) => {
@@ -1480,70 +1529,38 @@ impl TextIndexer {
         }
     }
 
-    /// The text part of a query: exact term matching via `QueryParser`; prefix
-    /// matching via `RegexQuery` (pattern `term.*`, no `^` anchor — Tantivy-fst's
-    /// automaton matches full term strings, so "case" matches "caseend").
-    fn text_query(&self, keyword: &str, filename_only: bool) -> Box<dyn tantivy::query::Query> {
+    /// The content-field part of a query: exact/phrase terms via `QueryParser`,
+    /// the whitespace-term prefix fallback, and the single-character unigram
+    /// lookup. No status filter: that is applied by [`Self::search_text_query`].
+    fn content_terms_query(&self, keyword: &str) -> Box<dyn tantivy::query::Query> {
         use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery, TermQuery};
         use tantivy::schema::IndexRecordOption;
 
-        let SchemaFields {
-            filename: filename_field,
-            content: content_field,
-            content_unigram: content_unigram_field,
-            ..
-        } = self.fields;
-        let query_fields: Vec<Field> = if filename_only {
-            vec![filename_field]
-        } else {
-            vec![filename_field, content_field]
-        };
-        let query_parser = QueryParser::for_index(&self.index, query_fields);
+        let content_field = self.fields.content;
+        let query_parser = QueryParser::for_index(&self.index, vec![content_field]);
         // Lenient parsing: invalid syntax (unbalanced quotes, field:foo, /regex/
         // which is disabled by default) becomes a match-nothing subquery instead
         // of a hard error, so garbage input yields an empty result set.
         let (exact_query, _errors) = query_parser.parse_query_lenient(keyword);
-
         let mut subqueries: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
             vec![(Occur::Should, exact_query)];
 
         for term in keyword.split_whitespace() {
-            // The index stores lowercased terms (`LowerCaser`); a prefix pattern
-            // built from the raw spelling would miss every capitalised query.
-            let term = term.to_lowercase();
-            let mut escaped = String::with_capacity(term.len() + 4);
-            for c in term.chars() {
-                match c {
-                    '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}'
-                    | '^' | '$' | '#' => {
-                        escaped.push('\\');
-                        escaped.push(c);
-                    }
-                    c => escaped.push(c),
-                }
-            }
+            let escaped = regex_escape(&term.to_lowercase());
             let pattern = format!("{escaped}.*");
-            let regex_fields: &[Field] = if filename_only {
-                &[filename_field]
-            } else {
-                &[filename_field, content_field]
-            };
-            for &field in regex_fields {
-                if let Ok(regex_q) = RegexQuery::from_pattern(&pattern, field) {
-                    subqueries.push((Occur::Should, Box::new(regex_q)));
-                }
+            if let Ok(regex_q) = RegexQuery::from_pattern(&pattern, content_field) {
+                subqueries.push((Occur::Should, Box::new(regex_q)));
             }
         }
 
         // A single Han/Kana character is a term lookup on the unigram field. The
         // bigram field has no token starting at the last character of a run, so
         // without this a query like `试` could never match `测试`.
-        if !filename_only && let Some(ch) = single_cjk_char(keyword) {
-            let unigram = ch.to_string();
+        if let Some(ch) = single_cjk_char(keyword) {
             subqueries.push((
                 Occur::Should,
                 Box::new(TermQuery::new(
-                    tantivy::Term::from_field_text(content_unigram_field, &unigram),
+                    tantivy::Term::from_field_text(self.fields.content_unigram, &ch.to_string()),
                     IndexRecordOption::Basic,
                 )),
             ));
@@ -1560,6 +1577,171 @@ impl TextIndexer {
         }
     }
 
+    /// The filename part of a query: word/bigram terms plus an exact character
+    /// phrase over the raw keyword, which is the old case-insensitive substring
+    /// semantics including punctuation and spaces.
+    fn filename_query(&self, keyword: &str) -> Box<dyn tantivy::query::Query> {
+        use tantivy::query::{BooleanQuery, Occur, QueryParser};
+
+        let filename_field = self.fields.filename;
+        let query_parser = QueryParser::for_index(&self.index, vec![filename_field]);
+        let (exact_query, _errors) = query_parser.parse_query_lenient(keyword);
+        let mut subqueries: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
+            vec![(Occur::Should, exact_query)];
+        if let Some(chars_query) = self.filename_chars_query(keyword) {
+            subqueries.push((Occur::Should, chars_query));
+        }
+        if subqueries.len() == 1 {
+            subqueries
+                .into_iter()
+                .next()
+                .map(|(_, query)| query)
+                .expect("non-empty subqueries")
+        } else {
+            Box::new(BooleanQuery::new(subqueries))
+        }
+    }
+
+    /// The raw-keyword character phrase for the filename substring field.
+    fn filename_chars_query(&self, keyword: &str) -> Option<Box<dyn tantivy::query::Query>> {
+        use tantivy::query::{PhraseQuery, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        let field = self.fields.filename_chars;
+        let mut analyzer = self.index.tokenizer_for_field(field).ok()?;
+        let mut terms: Vec<(usize, tantivy::Term)> = Vec::new();
+        let mut stream = analyzer.token_stream(keyword);
+        while let Some(token) = stream.next() {
+            if token.text.is_empty() {
+                continue;
+            }
+            terms.push((
+                token.position,
+                tantivy::Term::from_field_text(field, &token.text),
+            ));
+        }
+        match terms.len() {
+            0 => None,
+            1 => terms
+                .pop()
+                .map(|(_, term)| -> Box<dyn tantivy::query::Query> {
+                    Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
+                }),
+            _ => Some(Box::new(PhraseQuery::new_with_offset(terms))),
+        }
+    }
+
+    /// The complete text predicate: filename matches always, content matches only
+    /// for documents whose `status` is `indexed` (directories and pending names
+    /// must not match through the content fields).
+    fn search_text_query(
+        &self,
+        keyword: &str,
+        filename_only: bool,
+    ) -> Box<dyn tantivy::query::Query> {
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        let filename_clause = self.filename_query(keyword);
+        if filename_only {
+            return filename_clause;
+        }
+        let content_terms = self.content_terms_query(keyword);
+        let status_clause: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
+            tantivy::Term::from_field_text(self.fields.status, DocStatus::Indexed.as_str()),
+            IndexRecordOption::Basic,
+        ));
+        let content_clause: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+            (Occur::Must, content_terms),
+            (Occur::Must, status_clause),
+        ]));
+        Box::new(BooleanQuery::new(vec![
+            (Occur::Should, filename_clause),
+            (Occur::Should, content_clause),
+        ]))
+    }
+
+    /// The filter clauses shared by every query path, all `Must`.
+    fn filter_queries(&self, filters: &QueryFilters) -> Result<Vec<QueryClause>, AppError> {
+        use tantivy::query::{
+            BooleanQuery, EmptyQuery, Occur, RegexQuery, TermQuery, TermSetQuery,
+        };
+        use tantivy::schema::IndexRecordOption;
+
+        let mut clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = Vec::new();
+
+        if let Some(prefix) = filters.path_prefix.as_deref() {
+            let prefix = prefix.trim_end_matches('/');
+            if !prefix.is_empty() {
+                // The FST automaton matches whole terms, so a subtree is the exact
+                // directory term plus its descendants. An optional-group pattern
+                // is rejected by tantivy-fst ("empty match operators").
+                let escaped = regex_escape(prefix);
+                let exact = RegexQuery::from_pattern(&escaped, self.fields.fullpath)
+                    .map_err(|e| AppError::internal(format!("path filter: {e}")))?;
+                let descendants =
+                    RegexQuery::from_pattern(&format!("{escaped}/.*"), self.fields.fullpath)
+                        .map_err(|e| AppError::internal(format!("path filter: {e}")))?;
+                let subtree: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+                    (Occur::Should, Box::new(exact)),
+                    (Occur::Should, Box::new(descendants)),
+                ]));
+                clauses.push((Occur::Must, subtree));
+            }
+        }
+
+        if let Some(obj_type) = filters.obj_type {
+            let wanted = match obj_type {
+                FilterObjType::File => 0,
+                FilterObjType::Dir => 1,
+            };
+            clauses.push((
+                Occur::Must,
+                Box::new(TermQuery::new(
+                    tantivy::Term::from_field_u64(self.fields.is_dir, wanted),
+                    IndexRecordOption::Basic,
+                )),
+            ));
+        }
+
+        if let Some(suffixes) = filters.suffixes.as_ref() {
+            if suffixes.is_empty() {
+                clauses.push((Occur::Must, Box::new(EmptyQuery)));
+            } else {
+                let terms: Vec<tantivy::Term> = suffixes
+                    .iter()
+                    .map(|suffix| tantivy::Term::from_field_text(self.fields.suffix, suffix))
+                    .collect();
+                clauses.push((Occur::Must, Box::new(TermSetQuery::new(terms))));
+            }
+        }
+
+        let time_query = range_or_none(
+            filters
+                .time_from
+                .map(|value| tantivy::Term::from_field_i64(self.fields.mtime, value)),
+            filters
+                .time_to
+                .map(|value| tantivy::Term::from_field_i64(self.fields.mtime, value)),
+        );
+        if let Some(query) = time_query {
+            clauses.push((Occur::Must, query));
+        }
+        let size_query = range_or_none(
+            filters
+                .size_from
+                .map(|value| tantivy::Term::from_field_u64(self.fields.size, value)),
+            filters
+                .size_to
+                .map(|value| tantivy::Term::from_field_u64(self.fields.size, value)),
+        );
+        if let Some(query) = size_query {
+            clauses.push((Occur::Must, query));
+        }
+
+        Ok(clauses)
+    }
+
     fn search_candidates_sync(
         &self,
         keyword: &str,
@@ -1567,10 +1749,10 @@ impl TextIndexer {
         limit: usize,
         offset: usize,
         filename_only: bool,
+        filters: &QueryFilters,
     ) -> Result<(Vec<IndexCandidate>, u64), AppError> {
         use tantivy::collector::Count;
-        use tantivy::query::{BooleanQuery, Occur, TermQuery};
-        use tantivy::schema::IndexRecordOption;
+        use tantivy::query::{BooleanQuery, Occur, TermSetQuery};
 
         let started = Instant::now();
         // Always reload: cheap, and needed to see documents committed by the
@@ -1583,50 +1765,17 @@ impl TextIndexer {
         let searcher = reader.searcher();
         let reload_ms = started.elapsed().as_millis();
 
-        let SchemaFields {
-            repo_id: repo_id_field,
-            fullpath: fullpath_field,
-            status: status_field,
-            ..
-        } = self.fields;
+        let text_query = self.search_text_query(keyword, filename_only);
+        let repo_terms: Vec<tantivy::Term> = repo_ids
+            .iter()
+            .map(|repo_id| tantivy::Term::from_field_text(self.fields.repo_id, repo_id))
+            .collect();
+        let repo_query: Box<dyn tantivy::query::Query> = Box::new(TermSetQuery::new(repo_terms));
 
-        let text_query = self.text_query(keyword, filename_only);
-
-        // `repo_ids` is guaranteed non-empty, so the query is always
-        // Must(text_match) AND Must(repo_id ∈ repo_ids). There is deliberately
-        // no "no filter" branch: an unscoped query would expose every repo.
-        let repo_query: Box<dyn tantivy::query::Query> = if repo_ids.len() == 1 {
-            Box::new(TermQuery::new(
-                tantivy::Term::from_field_text(repo_id_field, &repo_ids[0]),
-                IndexRecordOption::Basic,
-            ))
-        } else {
-            let repo_subqueries: Vec<(Occur, Box<dyn tantivy::query::Query>)> = repo_ids
-                .iter()
-                .map(|rid| {
-                    let term_query: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
-                        tantivy::Term::from_field_text(repo_id_field, rid),
-                        IndexRecordOption::Basic,
-                    ));
-                    (Occur::Should, term_query)
-                })
-                .collect();
-            Box::new(BooleanQuery::new(repo_subqueries))
-        };
-
-        // Only documents that actually carry text are searchable: a "skipped" or
-        // "failed" document exists for its state alone and must not surface as a
-        // hit with no content.
-        let status_query: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
-            tantivy::Term::from_field_text(status_field, DocStatus::Indexed.as_str()),
-            IndexRecordOption::Basic,
-        ));
-
-        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
-            (Occur::Must, text_query),
-            (Occur::Must, repo_query),
-            (Occur::Must, status_query),
-        ]));
+        let mut clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
+            vec![(Occur::Must, text_query), (Occur::Must, repo_query)];
+        clauses.extend(self.filter_queries(filters)?);
+        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(clauses));
         let build_ms = started.elapsed().as_millis();
 
         let (top_docs, total) = searcher
@@ -1643,12 +1792,12 @@ impl TextIndexer {
                 .doc::<TantivyDocument>(doc_address)
                 .map_err(|e| AppError::internal(format!("retrieve doc: {e}")))?;
             let repo_id = doc
-                .get_first(repo_id_field)
+                .get_first(self.fields.repo_id)
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
             let fullpath = doc
-                .get_first(fullpath_field)
+                .get_first(self.fields.fullpath)
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -1701,7 +1850,7 @@ impl TextIndexer {
             ..
         } = self.fields;
 
-        let text_query = self.text_query(keyword, false);
+        let text_query = self.content_terms_query(keyword);
         let generator = SnippetGenerator::create(&searcher, &*text_query, content_field)
             .map_err(|e| AppError::internal(format!("create snippet generator: {e}")))?;
 
@@ -2052,6 +2201,38 @@ fn find_first_match(hay: &str, hay_lower: &str, terms: &[String]) -> Option<usiz
         }
     }
     best
+}
+
+/// Escape a literal string for the tantivy-fst regex automaton.
+fn regex_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len() + 4);
+    for c in text.chars() {
+        match c {
+            '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
+            | '#' => {
+                escaped.push('\\');
+                escaped.push(c);
+            }
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// A fast-field range query, or `None` when both bounds are open.
+fn range_or_none(
+    lower: Option<tantivy::Term>,
+    upper: Option<tantivy::Term>,
+) -> Option<Box<dyn tantivy::query::Query>> {
+    use std::ops::Bound;
+    use tantivy::query::RangeQuery;
+
+    let lower = lower.map_or(Bound::Unbounded, Bound::Included);
+    let upper = upper.map_or(Bound::Unbounded, Bound::Included);
+    if matches!(lower, Bound::Unbounded) && matches!(upper, Bound::Unbounded) {
+        return None;
+    }
+    Some(Box::new(RangeQuery::new(lower, upper)))
 }
 
 /// The unique document key: `repo_id` and `fullpath` in one term.
@@ -3049,6 +3230,92 @@ mod document_state_tests {
     use super::*;
 
     #[tokio::test]
+    async fn query_filters_restrict_candidates() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_file_with_meta(
+            "repo-1",
+            "/docs/a.txt",
+            "a.txt",
+            "needle alpha",
+            &DocMeta::indexed("f1").with_file_meta(100, 10),
+        )?;
+        indexer.index_file_with_meta(
+            "repo-1",
+            "/docs/b.pdf",
+            "b.pdf",
+            "needle beta",
+            &DocMeta::indexed("f2").with_file_meta(200, 20),
+        )?;
+        indexer.index_directory("repo-1", "/docs", "docs", "d1", 150)?;
+        indexer.commit()?;
+
+        let repos = vec!["repo-1".to_string()];
+        let search = |filters: QueryFilters| {
+            let indexer = indexer.clone();
+            let repos = repos.clone();
+            async move {
+                indexer
+                    .search_candidates_with_filters("needle", &repos, 10, 0, false, &filters)
+                    .await
+            }
+        };
+
+        let pdf = QueryFilters {
+            suffixes: Some(vec!["pdf".to_string()]),
+            ..Default::default()
+        };
+        let (hits, _) = search(pdf).await?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].fullpath, "/docs/b.pdf");
+
+        let large = QueryFilters {
+            size_from: Some(20),
+            ..Default::default()
+        };
+        let (hits, _) = search(large).await?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].fullpath, "/docs/b.pdf");
+
+        let recent = QueryFilters {
+            time_from: Some(150),
+            time_to: Some(250),
+            ..Default::default()
+        };
+        let (hits, _) = search(recent).await?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].fullpath, "/docs/b.pdf");
+
+        let none = QueryFilters {
+            obj_type: Some(FilterObjType::Dir),
+            ..Default::default()
+        };
+        let (hits, _) = search(none).await?;
+        assert!(
+            hits.is_empty(),
+            "a content keyword cannot match a directory"
+        );
+
+        // A directory is found by name, then restricted by `obj_type` and path.
+        let (hits, _) = indexer
+            .search_candidates_with_filters(
+                "docs",
+                &["repo-1".to_string()],
+                10,
+                0,
+                true,
+                &QueryFilters {
+                    obj_type: Some(FilterObjType::Dir),
+                    path_prefix: Some("/docs".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].fullpath, "/docs");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn directories_and_pending_documents_are_state_entries() -> Result<(), AppError> {
         let (_dir, indexer) = temp_index();
         indexer.index_directory("repo-1", "/pics", "pics", "dir-fsid", 1_700_000_000)?;
@@ -3151,12 +3418,27 @@ mod document_state_tests {
         assert!(state.is_current("fsid-1", 0), "same content is done");
         assert!(!state.is_current("fsid-2", 0), "changed content is not");
 
-        // A state-only document has no text and must not surface as a hit.
+        // A state-only document has no text, so it cannot match through the
+        // content fields — but its filename is still searchable, exactly like the
+        // tree walk used to expose binary files by name.
+        let hits = indexer
+            .search("anything", &["repo-1".to_string()], 10, 0, false)
+            .await
+            .unwrap();
+        assert!(
+            hits.is_empty(),
+            "a skipped document has no content: {hits:?}"
+        );
         let hits = indexer
             .search("pic", &["repo-1".to_string()], 10, 0, false)
             .await
             .unwrap();
-        assert!(hits.is_empty(), "a skipped document is not a hit: {hits:?}");
+        assert_eq!(hits.len(), 1, "the filename is still searchable");
+        assert_eq!(hits[0].fullpath, "/pic.png");
+        assert!(
+            hits[0].content_highlight.is_empty(),
+            "a skipped document has no content snippet"
+        );
     }
 
     /// The extractor version is what makes the backfill re-read a file the pipeline

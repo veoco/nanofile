@@ -44,6 +44,13 @@ pub struct FileSearchResult {
     /// HTML snippet with `<mark>` highlighting around the content match; empty for a filename-only
     /// match.
     pub content_highlight: String,
+    /// Relevance score from the index. Internal ordering only, never serialized.
+    #[serde(skip)]
+    pub score: f32,
+    /// Which phase produced the hit: 0 tag, 1 index, 2 tree-walk fallback. Internal
+    /// ordering only, never serialized.
+    #[serde(skip)]
+    pub source: u8,
 }
 
 /// What to search for, and whose access it is searched under.
@@ -105,7 +112,9 @@ impl SearchService {
         } else {
             Vec::new()
         };
-        self.materialize_highlights(req.q, &mut results).await;
+        if !req.filename_only {
+            self.materialize_highlights(req.q, &mut results).await;
+        }
         let has_more = page_end < hits.len();
 
         Ok(SearchPage {
@@ -243,7 +252,11 @@ impl SearchService {
                             &highlights,
                         )
                         .await;
-                    all_results.extend(metas.into_iter().flatten());
+                    all_results.extend(metas.into_iter().flatten().map(|mut hit| {
+                        hit.source = 0;
+                        hit.score = 0.0;
+                        hit
+                    }));
                 }
             }
         }
@@ -256,12 +269,11 @@ impl SearchService {
         let mut index_hits = 0usize;
         let index_budget = MAX_SEARCH_RESULTS.saturating_sub(all_results.len());
         if has_accessible_repos
-            && !req.filename_only
             && index_budget > 0
             && let Some(indexer) = &self.indexer
         {
             match indexer
-                .search_candidates(q, &repo_ids, index_budget, 0, false)
+                .search_candidates(q, &repo_ids, index_budget, 0, req.filename_only)
                 .await
             {
                 Ok((candidates, _total)) => {
@@ -309,7 +321,13 @@ impl SearchService {
                                 &highlights,
                             )
                             .await;
-                        all_results.extend(metas.into_iter().flatten());
+                        for (index, meta) in indices.iter().zip(metas) {
+                            if let Some(mut hit) = meta {
+                                hit.score = unique_hits[*index].score;
+                                hit.source = 1;
+                                all_results.push(hit);
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -320,40 +338,52 @@ impl SearchService {
         let index_ms = index_started.elapsed().as_millis();
         let after_index = all_results.len();
 
-        // Phase 2: filename search via FS tree walk — always run, since it is the only complete
-        // filename matcher (covers binary/non-indexed files and does true substring matching).
-        // Repo records and head commits are batch-loaded up front (2 queries total) instead of a
-        // `find_by_id` + `find_by_repo_and_commit_id` pair per repo (2N round-trips).
-        let repos_map: std::collections::HashMap<String, _> = self
-            .repos
-            .repo
-            .find_by_ids(&repo_ids)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| (r.id.clone(), r))
-            .collect();
-
-        let head_commit_ids: Vec<String> = repos_map
-            .values()
-            .filter_map(|r| r.head_commit_id.clone())
-            .collect();
-        let commits_map: std::collections::HashMap<String, _> = self
-            .repos
-            .commit
-            .find_by_commit_ids(&head_commit_ids)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| (c.commit_id.clone(), c))
-            .collect();
+        // Phase 2: the tree walk is the safety net, not the primary filename
+        // matcher. It runs when the index is unavailable/empty/still warming, or
+        // when the index returned fewer results than the shared budget — the
+        // window where an upload's pending name or a not-yet-backfilled legacy
+        // file would otherwise be missed. Bounded by time so a zero-match query
+        // over a huge library cannot walk forever.
+        let needs_walk = self.indexer.is_none() || all_results.len() < MAX_SEARCH_RESULTS;
+        let walk_deadline = Instant::now() + std::time::Duration::from_millis(300);
+        let (repos_map, commits_map) = if needs_walk {
+            let repos_map: std::collections::HashMap<String, _> = self
+                .repos
+                .repo
+                .find_by_ids(&repo_ids)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| (r.id.clone(), r))
+                .collect();
+            let head_commit_ids: Vec<String> = repos_map
+                .values()
+                .filter_map(|r| r.head_commit_id.clone())
+                .collect();
+            let commits_map: std::collections::HashMap<String, _> = self
+                .repos
+                .commit
+                .find_by_commit_ids(&head_commit_ids)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| (c.commit_id.clone(), c))
+                .collect();
+            (repos_map, commits_map)
+        } else {
+            (Default::default(), Default::default())
+        };
 
         // Phase 2 only tops up the budget left over from Phase 1; once the cap is reached the walk
         // stops, so a huge repo cannot force a full traversal on every search.
         let walk_started = Instant::now();
         let phase2_budget = MAX_SEARCH_RESULTS.saturating_sub(all_results.len());
-        if phase2_budget > 0 {
+        if needs_walk && phase2_budget > 0 {
             for repo_id in &repo_ids {
+                if Instant::now() >= walk_deadline {
+                    tracing::debug!("filename walk stopped at its time budget");
+                    break;
+                }
                 let Some(repo_record) = repos_map.get(repo_id) else {
                     continue;
                 };
@@ -367,22 +397,40 @@ impl SearchService {
                     continue;
                 }
 
-                search_fs_tree(
-                    &self.repos,
-                    repo_id,
-                    &repo_record.name,
-                    &head.root_id,
-                    "",
-                    q,
-                    &mut all_results,
-                    &mut seen,
-                    phase2_budget,
+                let remaining = walk_deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                if tokio::time::timeout(
+                    remaining,
+                    search_fs_tree(
+                        &self.repos,
+                        repo_id,
+                        &repo_record.name,
+                        &head.root_id,
+                        "",
+                        q,
+                        &mut all_results,
+                        &mut seen,
+                        phase2_budget,
+                    ),
                 )
-                .await;
+                .await
+                .is_err()
+                {
+                    tracing::debug!("filename walk for {repo_id} stopped at its time budget");
+                    break;
+                }
             }
         }
 
-        all_results.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+        all_results.sort_by(|a, b| {
+            a.source
+                .cmp(&b.source)
+                .then_with(|| b.score.total_cmp(&a.score))
+                .then_with(|| b.is_dir.cmp(&a.is_dir))
+                .then_with(|| a.name.cmp(&b.name))
+        });
         let elapsed_ms = started.elapsed().as_millis();
         let walk_ms = walk_started.elapsed().as_millis();
         let walk_hits = all_results.len().saturating_sub(after_index);
@@ -545,6 +593,8 @@ impl SearchService {
                 is_dir,
                 dir_url,
                 content_highlight: highlights.get(i).cloned().unwrap_or_default(),
+                score: 0.0,
+                source: 1,
             }));
         }
         results
@@ -641,6 +691,8 @@ async fn search_fs_tree(
                             is_dir,
                             dir_url,
                             content_highlight: String::new(),
+                            score: 0.0,
+                            source: 2,
                         });
                         if results.len() >= max_results {
                             return;
