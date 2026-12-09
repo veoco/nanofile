@@ -1675,6 +1675,9 @@ async fn a_backfill_pass_picks_up_what_an_older_extractor_skipped() {
                 extractor_version: EXTRACTOR_VERSION - 1,
                 status: DocStatus::Skipped,
                 attempted_at: 0,
+                is_dir: false,
+                mtime: 0,
+                size: 0,
             },
         )
         .await

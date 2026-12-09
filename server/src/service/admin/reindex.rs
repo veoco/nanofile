@@ -92,6 +92,9 @@ impl AdminService {
             extractor_version: DocMeta::MANUAL_VERSION,
             status: DocStatus::Indexed,
             attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         };
         indexer
             .index_file_with_meta_async(repo_id, &fullpath, filename, text, meta)

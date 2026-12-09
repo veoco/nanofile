@@ -143,9 +143,10 @@ multer = "3.1"
 
 # Full-text search. Only the features this schema uses are on: `mmap` for reading
 # segments without copying them and `lz4-compression` for the document store's
-# default compressor. `stemmer`/`stopwords` are off (the only analyzer is the
-# in-tree CJK bigram tokenizer + LowerCaser), and `columnar-zstd-compression` is
-# off because the schema declares no fast fields. Nothing links zstd any more.
+# default compressor. `stemmer`/`stopwords` are off (the analyzers are the
+# in-tree dictionary-free tokenizers + LowerCaser), and
+# `columnar-zstd-compression` stays off: fast fields use columnar's default
+# encoding, so nothing links zstd.
 tantivy = { version = "0.27", default-features = false, features = [
     "mmap",
     "lz4-compression",
@@ -166,6 +167,11 @@ tantivy = { version = "0.27", default-features = false, features = [
 # decodes. `default-features = false` keeps its optional date and rayon
 # features out of the binary. See `indexer::extract` for the format table and
 # the limits that keep these crates safe on untrusted content.
+# Token normalization for the search analyzers: NFC so macOS NFD filenames and
+# decomposed accents match the composed spelling, and so CJK compatibility
+# ideographs collapse before tokenization. Pure Rust (`tinyvec` only).
+unicode-normalization = { workspace = true }
+
 lopdf = { version = "0.47", default-features = false }
 # Rasterizes the pages OCR has to read. It is not a second text extractor:
 # `lopdf` keeps owning the text layer and page classification, and hayro is

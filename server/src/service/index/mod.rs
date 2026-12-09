@@ -433,25 +433,26 @@ impl IndexService {
         // now; a path that no longer exists is a stale document to drop, never one
         // to write for the old content. A move after that read is left to the
         // backfill's reconciliation.
-        let fs_id = match crate::fs::core::resolve_file_entry_with_head(
-            &self.repos,
-            repo_id,
-            head_root,
-            path,
-        )
-        .await
-        {
-            Ok(Some((current, false, _size, _mtime))) => current,
-            // A path that is now a directory, or has disappeared: remove any
-            // document left behind. Without this a best-effort delete that raced
-            // this batch would keep the old content searchable until a reindex.
-            Ok(_) | Err(_) => {
-                if let Err(e) = self.indexer.delete_file_async(repo_id, path).await {
-                    tracing::warn!("indexing {path}: cannot drop a stale document: {e}");
+        let (fs_id, resolved_mtime, resolved_size) =
+            match crate::fs::core::resolve_file_entry_with_head(
+                &self.repos,
+                repo_id,
+                head_root,
+                path,
+            )
+            .await
+            {
+                Ok(Some((current, false, size, mtime))) => (current, mtime, size),
+                // A path that is now a directory, or has disappeared: remove any
+                // document left behind. Without this a best-effort delete that raced
+                // this batch would keep the old content searchable until a reindex.
+                Ok(_) | Err(_) => {
+                    if let Err(e) = self.indexer.delete_file_async(repo_id, path).await {
+                        tracing::warn!("indexing {path}: cannot drop a stale document: {e}");
+                    }
+                    return Ok(OneOutcome::Gone);
                 }
-                return Ok(OneOutcome::Gone);
-            }
-        };
+            };
 
         let file_data = match crate::fs::core::read_fs_file_data(&self.repos, repo_id, &fs_id).await
         {
@@ -467,6 +468,11 @@ impl IndexService {
 
         let config = self.config.get();
         let size = file_data.size.max(0) as u64;
+        // The stored metadata drives the Pro time/size filters and the result
+        // shape; `size` is the same value `resolve` reported, read from the file
+        // object so a concurrent replace cannot leave the two out of step.
+        let meta_mtime = resolved_mtime;
+        let meta_size = size.max(resolved_size.max(0) as u64);
 
         // What this file is, and whether an OCR path owns it. The plan is still
         // computed for the non-OCR path; an image extension only ever reaches
@@ -488,7 +494,12 @@ impl IndexService {
         if ocr_image.is_some() && (size == 0 || size > crate::ocr::MAX_IMAGE_BYTES as u64) {
             tracing::debug!("indexing {path}: image is {size} bytes, outside the OCR cap");
             self.indexer
-                .mark_file_async(repo_id, path, filename, DocMeta::no_text(fs_id.as_str()))
+                .mark_file_async(
+                    repo_id,
+                    path,
+                    filename,
+                    DocMeta::no_text(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                )
                 .await?;
             return Ok(OneOutcome::Skipped);
         }
@@ -505,9 +516,9 @@ impl IndexService {
                     // A PDF that is too large cannot be OCR'd either; with OCR on
                     // this is terminal, so the backfill does not re-read it forever.
                     let meta = if ocr_enabled {
-                        DocMeta::no_text(fs_id.as_str())
+                        DocMeta::no_text(fs_id.as_str()).with_file_meta(meta_mtime, meta_size)
                     } else {
-                        DocMeta::skipped(fs_id.as_str())
+                        DocMeta::skipped(fs_id.as_str()).with_file_meta(meta_mtime, meta_size)
                     };
                     self.indexer
                         .mark_file_async(repo_id, path, filename, meta)
@@ -533,7 +544,12 @@ impl IndexService {
             Err(e) => {
                 tracing::warn!("indexing {path}: cannot read content: {e}");
                 self.indexer
-                    .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                    .mark_file_async(
+                        repo_id,
+                        path,
+                        filename,
+                        DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                    )
                     .await?;
                 return Ok(OneOutcome::Failed);
             }
@@ -546,7 +562,12 @@ impl IndexService {
         {
             tracing::warn!("indexing {path}: read {} of {size} bytes", data.len());
             self.indexer
-                .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                .mark_file_async(
+                    repo_id,
+                    path,
+                    filename,
+                    DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                )
                 .await?;
             return Ok(OneOutcome::Failed);
         }
@@ -573,7 +594,12 @@ impl IndexService {
                 worker::Outcome::Unavailable(reason) => {
                     tracing::warn!("indexing {path}: OCR is unavailable: {reason}");
                     self.indexer
-                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .mark_file_async(
+                            repo_id,
+                            path,
+                            filename,
+                            DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                        )
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
@@ -583,7 +609,12 @@ impl IndexService {
                 worker::Outcome::Failed(reason) if worker::retryable_failure(reason) => {
                     tracing::warn!("indexing {path}: {reason}");
                     self.indexer
-                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .mark_file_async(
+                            repo_id,
+                            path,
+                            filename,
+                            DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                        )
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
@@ -640,7 +671,8 @@ impl IndexService {
                                         repo_id,
                                         path,
                                         filename,
-                                        DocMeta::failed(fs_id.as_str()),
+                                        DocMeta::failed(fs_id.as_str())
+                                            .with_file_meta(meta_mtime, meta_size),
                                     )
                                     .await?;
                                 return Ok(OneOutcome::Failed);
@@ -654,7 +686,12 @@ impl IndexService {
                 worker::Outcome::Unavailable(reason) => {
                     tracing::warn!("indexing {path}: {reason}");
                     self.indexer
-                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .mark_file_async(
+                            repo_id,
+                            path,
+                            filename,
+                            DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                        )
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
@@ -679,7 +716,12 @@ impl IndexService {
                 worker::Outcome::Unavailable(reason) => {
                     tracing::warn!("indexing {path}: {reason}");
                     self.indexer
-                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .mark_file_async(
+                            repo_id,
+                            path,
+                            filename,
+                            DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                        )
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
@@ -688,7 +730,12 @@ impl IndexService {
                 worker::Outcome::Failed(reason) if worker::retryable_failure(reason) => {
                     tracing::warn!("indexing {path}: {reason}");
                     self.indexer
-                        .mark_file_async(repo_id, path, filename, DocMeta::failed(fs_id.as_str()))
+                        .mark_file_async(
+                            repo_id,
+                            path,
+                            filename,
+                            DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
+                        )
                         .await?;
                     return Ok(OneOutcome::Failed);
                 }
@@ -709,7 +756,7 @@ impl IndexService {
                         path,
                         filename,
                         &content,
-                        DocMeta::indexed(fs_id.as_str()),
+                        DocMeta::indexed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
                     )
                     .await?;
                 Ok(OneOutcome::Indexed)
@@ -723,13 +770,17 @@ impl IndexService {
                     // re-examined when the switch is turned back on. This also
                     // covers a PDF whose page-text extraction could not start
                     // because OCR is on but the sandbox is off.
-                    crate::indexer::DocStatus::Failed => DocMeta::failed(fs_id.as_str()),
+                    crate::indexer::DocStatus::Failed => {
+                        DocMeta::failed(fs_id.as_str()).with_file_meta(meta_mtime, meta_size)
+                    }
                     // OCR examined the image, or every page of the PDF it was
                     // asked to read, and found nothing searchable. `NoText` is
                     // current at this extractor version, so the file is not
                     // re-read by every backfill pass.
-                    crate::indexer::DocStatus::NoText => DocMeta::no_text(fs_id.as_str()),
-                    _ => DocMeta::skipped(fs_id.as_str()),
+                    crate::indexer::DocStatus::NoText => {
+                        DocMeta::no_text(fs_id.as_str()).with_file_meta(meta_mtime, meta_size)
+                    }
+                    _ => DocMeta::skipped(fs_id.as_str()).with_file_meta(meta_mtime, meta_size),
                 };
                 self.indexer
                     .mark_file_async(repo_id, path, filename, meta)

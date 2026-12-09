@@ -1,6 +1,10 @@
 //! Full-text search indexing using Tantivy: creates/opens an index directory on
-//! disk and registers the `cjk_bigram` analyzer for content fields so both CJK
-//! and Latin text are searchable without an embedded dictionary.
+//! disk and registers the dictionary-free analyzers. Content and filename word
+//! fields use Han/Kana bigrams plus whole-word tokens for the other scripts; a
+//! character field gives filename substring matching; a unigram field makes a
+//! single Han/Kana character searchable wherever it occurs. All three share one
+//! normalization filter (NFC, full-width folding, Greek sigma, Arabic/Hebrew
+//! diacritics), so the indexed spelling and the query spelling meet.
 //!
 //! This module is deliberately only the *document store*: it writes, deletes
 //! and searches index documents, and knows nothing about where a file's bytes
@@ -35,15 +39,27 @@ use tantivy::tokenizer::TextAnalyzer;
 use crate::repository::Repositories;
 use base::error::AppError;
 
-use tokenizer::CjkBigramTokenizer;
+use tokenizer::{CharTokenizer, CjkBigramTokenizer, CjkUnigramTokenizer, NormalizeFilter};
 
 const FIELD_REPO_ID: &str = "repo_id";
 const FIELD_FULLPATH: &str = "fullpath";
+const FIELD_DOC_KEY: &str = "doc_key";
 const FIELD_FILENAME: &str = "filename";
+const FIELD_FILENAME_CHARS: &str = "filename_chars";
 const FIELD_CONTENT: &str = "content";
-/// Analyzer registered for [`FIELD_CONTENT`]. The name is stored in the index
-/// schema, so changing the tokenizer is a schema change (see [`SCHEMA_VERSION`]).
+const FIELD_CONTENT_UNIGRAM: &str = "content_unigram";
+const FIELD_IS_DIR: &str = "is_dir";
+const FIELD_MTIME: &str = "mtime";
+const FIELD_SIZE: &str = "size";
+const FIELD_SUFFIX: &str = "suffix";
+/// Analyzer registered for [`FIELD_CONTENT`] and [`FIELD_FILENAME`]. The name is
+/// stored in the index schema, so changing the tokenizer is a schema change (see
+/// [`SCHEMA_VERSION`]).
 const CONTENT_ANALYZER: &str = "cjk_bigram";
+/// Character tokenizer for [`FIELD_FILENAME_CHARS`].
+const FILENAME_CHARS_ANALYZER: &str = "filename_chars";
+/// Han/Kana unigram tokenizer for [`FIELD_CONTENT_UNIGRAM`].
+const UNIGRAM_ANALYZER: &str = "cjk_unigram";
 /// Content identity of the file the document was built from (the repo's `fs_id`).
 const FIELD_FS_ID: &str = "fs_id";
 /// [`extract::EXTRACTOR_VERSION`] that produced this document.
@@ -57,7 +73,7 @@ const FIELD_ATTEMPTED_AT: &str = "attempted_at";
 const SCHEMA_VERSION_FILE: &str = ".nanofile_schema_version";
 /// Bump when the field set **or** the content analyzer changes: either makes an
 /// index written by the old code unservable by this one.
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 /// Fields the on-disk schema must expose for this code to serve it.
 ///
 /// [`SCHEMA_VERSION_FILE`] alone is not sufficient: an index opened before the
@@ -67,8 +83,15 @@ const SCHEMA_VERSION: u32 = 3;
 const REQUIRED_FIELDS: &[&str] = &[
     FIELD_REPO_ID,
     FIELD_FULLPATH,
+    FIELD_DOC_KEY,
     FIELD_FILENAME,
+    FIELD_FILENAME_CHARS,
     FIELD_CONTENT,
+    FIELD_CONTENT_UNIGRAM,
+    FIELD_IS_DIR,
+    FIELD_MTIME,
+    FIELD_SIZE,
+    FIELD_SUFFIX,
     FIELD_FS_ID,
     FIELD_EXTRACTOR_VERSION,
     FIELD_STATUS,
@@ -104,6 +127,8 @@ pub enum DocStatus {
     NoText,
     /// Extraction or the block read failed. Retried after a cooldown.
     Failed,
+    /// A directory entry: searchable by name, never by content.
+    Dir,
 }
 
 impl DocStatus {
@@ -113,6 +138,7 @@ impl DocStatus {
             Self::Skipped => "skipped",
             Self::NoText => "no_text",
             Self::Failed => "failed",
+            Self::Dir => "dir",
         }
     }
 
@@ -121,6 +147,7 @@ impl DocStatus {
             "skipped" => Self::Skipped,
             "no_text" => Self::NoText,
             "failed" => Self::Failed,
+            "dir" => Self::Dir,
             _ => Self::Indexed,
         }
     }
@@ -139,6 +166,13 @@ pub struct DocMeta {
     pub status: DocStatus,
     /// Unix seconds of the last attempt, used only for [`DocStatus::Failed`].
     pub attempted_at: i64,
+    /// Whether the document describes a directory. Directories carry no content
+    /// but are searchable by name and are filtered by `obj_type`.
+    pub is_dir: bool,
+    /// Directory-entry mtime; drives the Pro time filters.
+    pub mtime: i64,
+    /// File size; a directory is zero. Drives the Pro size filters.
+    pub size: u64,
 }
 
 impl DocMeta {
@@ -151,6 +185,9 @@ impl DocMeta {
             extractor_version: extract::EXTRACTOR_VERSION,
             status: DocStatus::Indexed,
             attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         }
     }
 
@@ -160,6 +197,9 @@ impl DocMeta {
             extractor_version: extract::EXTRACTOR_VERSION,
             status: DocStatus::Skipped,
             attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         }
     }
 
@@ -169,6 +209,9 @@ impl DocMeta {
             extractor_version: extract::EXTRACTOR_VERSION,
             status: DocStatus::NoText,
             attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         }
     }
 
@@ -178,7 +221,30 @@ impl DocMeta {
             extractor_version: extract::EXTRACTOR_VERSION,
             status: DocStatus::Failed,
             attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         }
+    }
+
+    /// A directory document: searchable by name, never by content.
+    pub fn dir(fs_id: impl Into<String>, mtime: i64) -> Self {
+        Self {
+            fs_id: fs_id.into(),
+            extractor_version: extract::EXTRACTOR_VERSION,
+            status: DocStatus::Dir,
+            attempted_at: chrono::Utc::now().timestamp(),
+            is_dir: true,
+            mtime,
+            size: 0,
+        }
+    }
+
+    /// Attach the file metadata the filters and result shaping need.
+    pub fn with_file_meta(mut self, mtime: i64, size: u64) -> Self {
+        self.mtime = mtime;
+        self.size = size;
+        self
     }
 
     /// Whether this document was pinned by a client and must not be refreshed.
@@ -188,14 +254,25 @@ impl DocMeta {
 
     /// Whether the stored state means "no further work for this content at this extractor version".
     pub fn is_current(&self, fs_id: &str, now: i64) -> bool {
+        self.is_current_at(fs_id, self.mtime, self.size, now)
+    }
+
+    /// Metadata-aware variant used by the pipeline: an mtime/size change means
+    /// the Pro time/size filters and the displayed metadata would be stale even
+    /// though the content identity did not move.
+    pub fn is_current_at(&self, fs_id: &str, mtime: i64, size: u64, now: i64) -> bool {
         if self.is_manual() {
             return true;
         }
-        if self.extractor_version != extract::EXTRACTOR_VERSION || self.fs_id != fs_id {
+        if self.extractor_version != extract::EXTRACTOR_VERSION
+            || self.fs_id != fs_id
+            || self.mtime != mtime
+            || self.size != size
+        {
             return false;
         }
         match self.status {
-            DocStatus::Indexed | DocStatus::Skipped | DocStatus::NoText => true,
+            DocStatus::Indexed | DocStatus::Skipped | DocStatus::NoText | DocStatus::Dir => true,
             // A failure is retried, but not on every pass.
             DocStatus::Failed => now.saturating_sub(self.attempted_at) >= FAILED_RETRY_AFTER_SECS,
         }
@@ -209,6 +286,9 @@ pub struct DocState {
     pub extractor_version: u32,
     pub status: DocStatus,
     pub attempted_at: i64,
+    pub is_dir: bool,
+    pub mtime: i64,
+    pub size: u64,
 }
 
 impl DocState {
@@ -219,13 +299,21 @@ impl DocState {
 
     /// Whether this document needs no further work for `fs_id` at `now`.
     pub fn is_current(&self, fs_id: &str, now: i64) -> bool {
+        self.is_current_at(fs_id, self.mtime, self.size, now)
+    }
+
+    /// Metadata-aware variant used by the pipeline.
+    pub fn is_current_at(&self, fs_id: &str, mtime: i64, size: u64, now: i64) -> bool {
         DocMeta {
             fs_id: self.fs_id.clone(),
             extractor_version: self.extractor_version,
             status: self.status.clone(),
             attempted_at: self.attempted_at,
+            is_dir: self.is_dir,
+            mtime: self.mtime,
+            size: self.size,
         }
-        .is_current(fs_id, now)
+        .is_current_at(fs_id, mtime, size, now)
     }
 }
 
@@ -253,8 +341,15 @@ pub struct IndexCandidate {
 struct SchemaFields {
     repo_id: Field,
     fullpath: Field,
+    doc_key: Field,
     filename: Field,
+    filename_chars: Field,
     content: Field,
+    content_unigram: Field,
+    is_dir: Field,
+    mtime: Field,
+    size: Field,
+    suffix: Field,
     fs_id: Field,
     extractor_version: Field,
     status: Field,
@@ -274,8 +369,15 @@ impl SchemaFields {
         Ok(Self {
             repo_id: field(FIELD_REPO_ID)?,
             fullpath: field(FIELD_FULLPATH)?,
+            doc_key: field(FIELD_DOC_KEY)?,
             filename: field(FIELD_FILENAME)?,
+            filename_chars: field(FIELD_FILENAME_CHARS)?,
             content: field(FIELD_CONTENT)?,
+            content_unigram: field(FIELD_CONTENT_UNIGRAM)?,
+            is_dir: field(FIELD_IS_DIR)?,
+            mtime: field(FIELD_MTIME)?,
+            size: field(FIELD_SIZE)?,
+            suffix: field(FIELD_SUFFIX)?,
             fs_id: field(FIELD_FS_ID)?,
             extractor_version: field(FIELD_EXTRACTOR_VERSION)?,
             status: field(FIELD_STATUS)?,
@@ -361,10 +463,46 @@ impl TextIndexer {
         let index_dir =
             std::fs::canonicalize(index_dir).unwrap_or_else(|_| index_dir.to_path_buf());
 
+        let raw_stored_fast = || {
+            TextOptions::default()
+                .set_stored()
+                .set_indexing_options(
+                    TextFieldIndexing::default()
+                        .set_tokenizer("raw")
+                        .set_index_option(IndexRecordOption::Basic),
+                )
+                .set_fast("raw")
+        };
+        let raw_indexed = || {
+            TextOptions::default().set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_tokenizer("raw")
+                    .set_index_option(IndexRecordOption::Basic),
+            )
+        };
+
         let mut schema_builder = Schema::builder();
-        schema_builder.add_text_field(FIELD_REPO_ID, STRING | STORED);
-        schema_builder.add_text_field(FIELD_FULLPATH, STRING | STORED);
-        schema_builder.add_text_field(FIELD_FILENAME, TEXT | STORED);
+        schema_builder.add_text_field(FIELD_REPO_ID, raw_stored_fast());
+        schema_builder.add_text_field(FIELD_FULLPATH, raw_stored_fast());
+        // The unique document key: `repo_id` and `fullpath` cannot be combined in
+        // one term otherwise, and a single `delete_term` is cheaper than a query.
+        schema_builder.add_text_field(FIELD_DOC_KEY, raw_indexed());
+        schema_builder.add_text_field(
+            FIELD_FILENAME,
+            TextOptions::default().set_stored().set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_tokenizer(CONTENT_ANALYZER)
+                    .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+            ),
+        );
+        schema_builder.add_text_field(
+            FIELD_FILENAME_CHARS,
+            TextOptions::default().set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_tokenizer(FILENAME_CHARS_ANALYZER)
+                    .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+            ),
+        );
         schema_builder.add_text_field(
             FIELD_CONTENT,
             TextOptions::default().set_stored().set_indexing_options(
@@ -373,10 +511,34 @@ impl TextIndexer {
                     .set_index_option(IndexRecordOption::WithFreqsAndPositions),
             ),
         );
-        schema_builder.add_text_field(FIELD_FS_ID, STRING | STORED);
-        schema_builder.add_text_field(FIELD_EXTRACTOR_VERSION, STRING | STORED);
-        schema_builder.add_text_field(FIELD_STATUS, STRING | STORED);
-        schema_builder.add_text_field(FIELD_ATTEMPTED_AT, STRING | STORED);
+        schema_builder.add_text_field(
+            FIELD_CONTENT_UNIGRAM,
+            TextOptions::default().set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_tokenizer(UNIGRAM_ANALYZER)
+                    .set_index_option(IndexRecordOption::Basic),
+            ),
+        );
+        schema_builder.add_u64_field(
+            FIELD_IS_DIR,
+            NumericOptions::default()
+                .set_stored()
+                .set_indexed()
+                .set_fast(),
+        );
+        schema_builder.add_i64_field(
+            FIELD_MTIME,
+            NumericOptions::default().set_stored().set_fast(),
+        );
+        schema_builder.add_u64_field(
+            FIELD_SIZE,
+            NumericOptions::default().set_stored().set_fast(),
+        );
+        schema_builder.add_text_field(FIELD_SUFFIX, raw_indexed().set_fast("raw"));
+        schema_builder.add_text_field(FIELD_FS_ID, raw_stored_fast());
+        schema_builder.add_text_field(FIELD_EXTRACTOR_VERSION, raw_stored_fast());
+        schema_builder.add_text_field(FIELD_STATUS, raw_stored_fast());
+        schema_builder.add_text_field(FIELD_ATTEMPTED_AT, raw_stored_fast());
         let schema = schema_builder.build();
 
         // An index written by an older field set cannot be served by this code
@@ -457,20 +619,39 @@ impl TextIndexer {
         let schema = index.schema();
         let fields = SchemaFields::resolve(&schema)?;
 
-        // Register the dictionary-free analyzer for content fields; LowerCaser
-        // makes matching case-insensitive for non-CJK text. CJK runs become
-        // overlapping bigrams, so a multi-character query is a phrase query over
-        // adjacent bigrams instead of a dictionary lookup.
+        // Register the dictionary-free analyzers. `NormalizeFilter` runs before
+        // `LowerCaser`, so NFC, full-width and script folding happen once for both
+        // the indexed text and the query.
         index.tokenizers().register(
             CONTENT_ANALYZER,
             TextAnalyzer::builder(CjkBigramTokenizer::new())
+                .filter(NormalizeFilter)
                 .filter(tantivy::tokenizer::LowerCaser)
+                .build(),
+        );
+        index.tokenizers().register(
+            FILENAME_CHARS_ANALYZER,
+            TextAnalyzer::builder(CharTokenizer)
+                .filter(NormalizeFilter)
+                .filter(tantivy::tokenizer::LowerCaser)
+                .build(),
+        );
+        index.tokenizers().register(
+            UNIGRAM_ANALYZER,
+            TextAnalyzer::builder(CjkUnigramTokenizer)
+                .filter(NormalizeFilter)
                 .build(),
         );
 
         let writer: tantivy::IndexWriter<TantivyDocument> = index
-            .writer(50_000_000) // 50 MB memory budget
+            .writer_with_num_threads(1, 256_000_000)
             .map_err(|e| AppError::internal(format!("create tantivy writer: {e}")))?;
+        // A single writer thread produces fewer, larger segments. Updates and
+        // moves are delete+add pairs, so segments otherwise accumulate tombstones
+        // (the default policy never merges on delete ratio).
+        let mut merge_policy = tantivy::merge_policy::LogMergePolicy::default();
+        merge_policy.set_del_docs_ratio_before_merge(0.2);
+        writer.set_merge_policy(Box::new(merge_policy));
 
         // Use Manual reload policy — callers must commit() explicitly and the reader
         // picks up the new version on the next search() call via searcher.reload().
@@ -561,19 +742,35 @@ impl TextIndexer {
         let SchemaFields {
             repo_id: repo_id_field,
             fullpath: fullpath_field,
+            doc_key: doc_key_field,
             filename: filename_field,
+            filename_chars: filename_chars_field,
             content: content_field,
+            content_unigram: content_unigram_field,
+            is_dir: is_dir_field,
+            mtime: mtime_field,
+            size: size_field,
+            suffix: suffix_field,
             fs_id: fs_id_field,
             extractor_version: version_field,
             status: status_field,
             attempted_at: attempted_field,
         } = self.fields;
 
+        let key = doc_key(repo_id, fullpath);
+        let suffix = file_suffix(filename);
         let doc = doc!(
             repo_id_field => repo_id,
             fullpath_field => fullpath,
+            doc_key_field => key.as_str(),
             filename_field => filename,
+            filename_chars_field => filename,
             content_field => content,
+            content_unigram_field => content,
+            is_dir_field => u64::from(meta.is_dir),
+            mtime_field => meta.mtime,
+            size_field => meta.size,
+            suffix_field => suffix.as_str(),
             fs_id_field => meta.fs_id.as_str(),
             version_field => meta.extractor_version.to_string(),
             status_field => meta.status.as_str(),
@@ -592,14 +789,16 @@ impl TextIndexer {
 
     /// The stored state of every requested path, keyed by path; paths never seen are
     /// absent. The lookup is chunked so a repository pass does not build a huge query.
+    ///
+    /// State comes from fast fields, not the document store: a state lookup for a
+    /// batch of paths must not decode up to 8 MiB of stored content per document.
     pub fn doc_states(
         &self,
         repo_id: &str,
         paths: &[String],
     ) -> Result<std::collections::HashMap<String, DocState>, AppError> {
         use std::collections::HashMap;
-        use tantivy::query::{BooleanQuery, Occur, TermQuery};
-        use tantivy::schema::IndexRecordOption;
+        use tantivy::query::TermSetQuery;
 
         let mut out: HashMap<String, DocState> = HashMap::new();
         if paths.is_empty() {
@@ -609,80 +808,40 @@ impl TextIndexer {
             tracing::warn!("doc_states: reload failed: {e}");
         }
         let searcher = self.reader.searcher();
-
-        let SchemaFields {
-            repo_id: repo_id_field,
-            fullpath: fullpath_field,
-            fs_id: fs_id_field,
-            extractor_version: version_field,
-            status: status_field,
-            attempted_at: attempted_field,
-            ..
-        } = self.fields;
+        let doc_key_field = self.fields.doc_key;
 
         // 256 paths per query: a repository pass is a few round trips, yet the
         // query stays cheap.
         const CHUNK: usize = 256;
         for chunk in paths.chunks(CHUNK) {
-            let path_clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = chunk
+            let terms: Vec<tantivy::Term> = chunk
                 .iter()
-                .map(|path| {
-                    (
-                        Occur::Should,
-                        Box::new(TermQuery::new(
-                            tantivy::Term::from_field_text(fullpath_field, path),
-                            IndexRecordOption::Basic,
-                        )) as Box<dyn tantivy::query::Query>,
-                    )
-                })
+                .map(|path| tantivy::Term::from_field_text(doc_key_field, &doc_key(repo_id, path)))
                 .collect();
-            let query = BooleanQuery::new(vec![
-                (
-                    Occur::Must,
-                    Box::new(TermQuery::new(
-                        tantivy::Term::from_field_text(repo_id_field, repo_id),
-                        IndexRecordOption::Basic,
-                    )) as Box<dyn tantivy::query::Query>,
-                ),
-                (
-                    Occur::Must,
-                    Box::new(BooleanQuery::new(path_clauses)) as Box<dyn tantivy::query::Query>,
-                ),
-            ]);
-
+            let query = TermSetQuery::new(terms);
             let top_docs = searcher
                 .search(&query, &TopDocs::with_limit(chunk.len()).order_by_score())
                 .map_err(|e| AppError::internal(format!("doc_states search: {e}")))?;
-            for (_score, doc_address) in top_docs {
-                let doc = searcher
-                    .doc::<TantivyDocument>(doc_address)
-                    .map_err(|e| AppError::internal(format!("doc_states retrieve doc: {e}")))?;
-                let Some(path) = doc.get_first(fullpath_field).and_then(|v| v.as_str()) else {
+            for (_score, address) in top_docs {
+                let Some(path) = fast_text(&searcher, address, FIELD_FULLPATH) else {
                     continue;
                 };
                 let state = DocState {
-                    fs_id: doc
-                        .get_first(fs_id_field)
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    extractor_version: doc
-                        .get_first(version_field)
-                        .and_then(|v| v.as_str())
+                    fs_id: fast_text(&searcher, address, FIELD_FS_ID).unwrap_or_default(),
+                    extractor_version: fast_text(&searcher, address, FIELD_EXTRACTOR_VERSION)
                         .and_then(|s| s.parse().ok())
                         .unwrap_or(0),
-                    status: DocStatus::from_str(
-                        doc.get_first(status_field)
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("indexed"),
-                    ),
-                    attempted_at: doc
-                        .get_first(attempted_field)
-                        .and_then(|v| v.as_str())
+                    status: fast_text(&searcher, address, FIELD_STATUS)
+                        .map(|s| DocStatus::from_str(&s))
+                        .unwrap_or(DocStatus::Indexed),
+                    attempted_at: fast_text(&searcher, address, FIELD_ATTEMPTED_AT)
                         .and_then(|s| s.parse().ok())
                         .unwrap_or(0),
+                    is_dir: fast_u64(&searcher, address, FIELD_IS_DIR).unwrap_or(0) != 0,
+                    mtime: fast_i64(&searcher, address, FIELD_MTIME).unwrap_or(0),
+                    size: fast_u64(&searcher, address, FIELD_SIZE).unwrap_or(0),
                 };
-                out.insert(path.to_string(), state);
+                out.insert(path, state);
             }
         }
         Ok(out)
@@ -913,8 +1072,15 @@ impl TextIndexer {
         let SchemaFields {
             repo_id: repo_id_field,
             fullpath: fullpath_field,
+            doc_key: doc_key_field,
             filename: filename_field,
+            filename_chars: filename_chars_field,
             content: content_field,
+            content_unigram: content_unigram_field,
+            is_dir: is_dir_field,
+            mtime: mtime_field,
+            size: size_field,
+            suffix: suffix_field,
             fs_id: fs_id_field,
             extractor_version: version_field,
             status: status_field,
@@ -990,11 +1156,32 @@ impl TextIndexer {
                 let version = text(version_field);
                 let status = text(status_field);
                 let attempted = text(attempted_field);
+                let is_dir = doc
+                    .get_first(is_dir_field)
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let mtime = doc
+                    .get_first(mtime_field)
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let size = doc
+                    .get_first(size_field)
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let key = doc_key(repo_id, new);
+                let suffix = file_suffix(filename);
                 let new_doc = doc!(
                     repo_id_field => repo_id,
                     fullpath_field => new.as_str(),
+                    doc_key_field => key.as_str(),
                     filename_field => filename,
+                    filename_chars_field => filename,
                     content_field => content.as_str(),
+                    content_unigram_field => content.as_str(),
+                    is_dir_field => is_dir,
+                    mtime_field => mtime,
+                    size_field => size,
+                    suffix_field => suffix.as_str(),
                     fs_id_field => fs_id.as_str(),
                     version_field => version.as_str(),
                     status_field => status.as_str(),
@@ -1206,11 +1393,13 @@ impl TextIndexer {
     /// matching via `RegexQuery` (pattern `term.*`, no `^` anchor — Tantivy-fst's
     /// automaton matches full term strings, so "case" matches "caseend").
     fn text_query(&self, keyword: &str, filename_only: bool) -> Box<dyn tantivy::query::Query> {
-        use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery};
+        use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery, TermQuery};
+        use tantivy::schema::IndexRecordOption;
 
         let SchemaFields {
             filename: filename_field,
             content: content_field,
+            content_unigram: content_unigram_field,
             ..
         } = self.fields;
         let query_fields: Vec<Field> = if filename_only {
@@ -1253,6 +1442,20 @@ impl TextIndexer {
                     subqueries.push((Occur::Should, Box::new(regex_q)));
                 }
             }
+        }
+
+        // A single Han/Kana character is a term lookup on the unigram field. The
+        // bigram field has no token starting at the last character of a run, so
+        // without this a query like `试` could never match `测试`.
+        if !filename_only && let Some(ch) = single_cjk_char(keyword) {
+            let unigram = ch.to_string();
+            subqueries.push((
+                Occur::Should,
+                Box::new(TermQuery::new(
+                    tantivy::Term::from_field_text(content_unigram_field, &unigram),
+                    IndexRecordOption::Basic,
+                )),
+            ));
         }
 
         if subqueries.len() == 1 {
@@ -1471,43 +1674,18 @@ impl TextIndexer {
         Ok(out)
     }
 
-    /// Delete all documents matching `(repo_id, fullpath)`.
+    /// Delete the document at `(repo_id, fullpath)`.
+    ///
+    /// The unique `doc_key` makes this a single term delete instead of a query
+    /// over the repo term and the path term.
     fn delete_docs_inner(
         &self,
         writer: &mut tantivy::IndexWriter<TantivyDocument>,
         repo_id: &str,
         fullpath: &str,
     ) -> Result<(), AppError> {
-        use tantivy::query::{BooleanQuery, Occur, TermQuery};
-        use tantivy::schema::IndexRecordOption;
-
-        let SchemaFields {
-            repo_id: repo_id_field,
-            fullpath: fullpath_field,
-            ..
-        } = self.fields;
-
-        let subqueries = vec![
-            (
-                Occur::Must,
-                Box::new(TermQuery::new(
-                    tantivy::Term::from_field_text(repo_id_field, repo_id),
-                    IndexRecordOption::WithFreqs,
-                )) as Box<dyn tantivy::query::Query>,
-            ),
-            (
-                Occur::Must,
-                Box::new(TermQuery::new(
-                    tantivy::Term::from_field_text(fullpath_field, fullpath),
-                    IndexRecordOption::WithFreqs,
-                )) as Box<dyn tantivy::query::Query>,
-            ),
-        ];
-        let query = BooleanQuery::new(subqueries);
-        writer
-            .delete_query(Box::new(query))
-            .map_err(|e| AppError::internal(format!("delete query: {e}")))?;
-
+        let key = doc_key(repo_id, fullpath);
+        writer.delete_term(tantivy::Term::from_field_text(self.fields.doc_key, &key));
         Ok(())
     }
 
@@ -1801,6 +1979,76 @@ fn find_first_match(hay: &str, hay_lower: &str, terms: &[String]) -> Option<usiz
         }
     }
     best
+}
+
+/// The unique document key: `repo_id` and `fullpath` in one term.
+fn doc_key(repo_id: &str, fullpath: &str) -> String {
+    let mut key = String::with_capacity(repo_id.len() + fullpath.len() + 1);
+    key.push_str(repo_id);
+    key.push('\u{0}');
+    key.push_str(fullpath);
+    key
+}
+
+/// Lower-cased text after the last dot, or empty. Directories never carry one.
+fn file_suffix(filename: &str) -> String {
+    match filename.rsplit_once('.') {
+        Some((_, suffix)) if !suffix.is_empty() => suffix.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Read one string fast field for a document address.
+fn fast_text(
+    searcher: &tantivy::Searcher,
+    address: tantivy::DocAddress,
+    field_name: &str,
+) -> Option<String> {
+    let segment = searcher.segment_reader(address.segment_ord);
+    let column = segment.fast_fields().str(field_name).ok()??;
+    let term_ord = column.ords().first(address.doc_id)?;
+    let mut out = String::new();
+    column.ord_to_str(term_ord, &mut out).ok()?;
+    Some(out)
+}
+
+/// Read one u64 fast field for a document address.
+fn fast_u64(
+    searcher: &tantivy::Searcher,
+    address: tantivy::DocAddress,
+    field_name: &str,
+) -> Option<u64> {
+    let segment = searcher.segment_reader(address.segment_ord);
+    segment
+        .fast_fields()
+        .u64(field_name)
+        .ok()?
+        .first(address.doc_id)
+}
+
+/// Read one i64 fast field for a document address.
+fn fast_i64(
+    searcher: &tantivy::Searcher,
+    address: tantivy::DocAddress,
+    field_name: &str,
+) -> Option<i64> {
+    let segment = searcher.segment_reader(address.segment_ord);
+    segment
+        .fast_fields()
+        .i64(field_name)
+        .ok()?
+        .first(address.doc_id)
+}
+
+/// The one Han/Kana character a query asks for, if that is all it is.
+fn single_cjk_char(keyword: &str) -> Option<char> {
+    let mut chars = keyword.trim().chars();
+    let first = chars.next()?;
+    if chars.next().is_none() && tokenizer::is_cjk_run_char(first) {
+        Some(first)
+    } else {
+        None
+    }
 }
 
 /// Whether a keyword/repo pair may be handed to the query path at all.
@@ -2341,6 +2589,79 @@ mod tests {
         Ok(())
     }
 
+    /// A single CJK character that ends a run has no bigram starting at it.
+    /// The unigram field must make it findable; the old prefix fallback could
+    /// only match characters that start a bigram.
+    #[tokio::test]
+    async fn test_single_cjk_character_at_the_end_of_a_run_matches() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file("repo-1", "/cn.txt", "cn.txt", "这是一个测试文档的内容")?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("试", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(
+            results.len(),
+            1,
+            "the last character of a run must be searchable"
+        );
+
+        Ok(())
+    }
+
+    /// Japanese mixes Han and Kana inside one word; the analyzer has to keep
+    /// them in one bigram run or a query that crosses the boundary fails.
+    #[tokio::test]
+    async fn test_japanese_mixed_script_phrase_matches() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file("repo-1", "/ja.txt", "ja.txt", "東京都に行く")?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("都に", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(results.len(), 1, "a mixed Han/Kana phrase should match");
+
+        Ok(())
+    }
+
+    /// Full-width input from a CJK input method normalizes to ASCII, so the
+    /// indexed and queried spellings meet.
+    #[tokio::test]
+    async fn test_fullwidth_latin_is_searchable_as_ascii() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file("repo-1", "/fw.txt", "fw.txt", "Ｈｅｌｌｏ 世界")?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("hello", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(results.len(), 1, "full-width Latin should fold to ASCII");
+
+        Ok(())
+    }
+
+    /// NFC and decomposed spellings have to match: macOS filenames arrive
+    /// decomposed, while the query arrives composed.
+    #[tokio::test]
+    async fn test_decomposed_and_composed_accents_match() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        indexer.index_file("repo-1", "/accent.txt", "accent.txt", "café crème")?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("cafe\u{301}", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(results.len(), 1, "NFC should make both spellings match");
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_cjk_phrase_requires_adjacent_bigrams() -> Result<(), AppError> {
         let dir = tempfile::tempdir().unwrap();
@@ -2684,6 +3005,9 @@ mod document_state_tests {
             extractor_version: extract::EXTRACTOR_VERSION - 1,
             status: DocStatus::Skipped,
             attempted_at: 0,
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         };
         indexer
             .mark_file("repo-1", "/old.pdf", "old.pdf", &previous)
@@ -2707,6 +3031,9 @@ mod document_state_tests {
             extractor_version: DocMeta::MANUAL_VERSION,
             status: DocStatus::Indexed,
             attempted_at: 0,
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         };
         indexer
             .mark_file("repo-1", "/manual.txt", "manual.txt", &pinned)
@@ -2732,6 +3059,9 @@ mod document_state_tests {
             extractor_version: DocMeta::MANUAL_VERSION,
             status: DocStatus::Indexed,
             attempted_at: 0,
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         };
         indexer
             .index_file_with_meta("repo-1", "/scan.pdf", "scan.pdf", "ocr text", &meta)
@@ -2936,6 +3266,9 @@ mod document_state_tests {
             extractor_version: DocMeta::MANUAL_VERSION,
             status: DocStatus::Indexed,
             attempted_at: 0,
+            is_dir: false,
+            mtime: 0,
+            size: 0,
         };
         indexer.mark_file("repo-1", "/manual.txt", "manual.txt", &manual)?;
         indexer.commit()?;

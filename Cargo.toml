@@ -52,6 +52,7 @@ tokio = { version = "1", features = [
 ] }
 toml = "1.1"
 tracing = "0.1"
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # Unused code is an error in every build, not only where `ci.yml` runs clippy:

@@ -4768,6 +4768,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
+ "unicode-normalization",
  "usvg",
  "uuid",
  "windows-sys 0.61.2",
