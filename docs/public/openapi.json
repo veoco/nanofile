@@ -18324,7 +18324,7 @@
     "/api2/search/": {
       "get": {
         "summary": "Search files in libraries",
-        "description": "The legacy, library-spanning search the desktop client uses.\n\n| Query | Meaning |\n| --- | --- |\n| `q` | Search text. Matches file names, and indexed content unless `search_filename_only` is true. |\n| `per_page` | Hits per page, default 10, maximum 100. |\n| `page` | Page number, default 1. |\n| `search_repo` | A library id, or one of seahub's scope keywords (`all`, `mine`, `shared`, `group`, `public`, case-insensitive) — any keyword searches every library visible to the caller; empty does the same. |\n| `search_filename_only` | Skip the full-text index. |\n\nBoth `last_modified` and `mtime` are emitted because the desktop client reads the\nformer and iOS the latter. Requires `search.read`. Rate limited per user per\nminute (`auth.search_max_per_minute`).\n\n**Seafile** — same route and envelope. The Pro-only filters (`search_type`,\n`obj_type`, `time_from`, `size_from`, `search_path`, `with_permission`) are\nignored, and the endpoint works with the full-text index disabled (filename\nmatches only).",
+        "description": "The legacy, library-spanning search the desktop client uses.\n\n| Query | Meaning |\n| --- | --- |\n| `q` | Search text. Matches file names, and indexed content unless `search_filename_only` is true. |\n| `per_page` | Hits per page, default 10, maximum 100. |\n| `page` | Page number, default 1. |\n| `search_repo` | A library id, or one of seahub's scope keywords (`all`, `mine`, `shared`, `group`, `public`, case-insensitive) — any keyword searches every library visible to the caller; empty does the same. |\n| `search_filename_only` | Skip the content index; match names only. |\n| `search_path` | Repo-absolute directory to search under. Requires `search_repo` to name a single library; other scope keywords return `400`. A missing directory is `404`. |\n| `obj_type` | `file` or `dir` (also `folder`); empty returns both. |\n| `search_ftypes` | Seahub category: `all`, `text`, `image`, `video`, `audio`, `document`, `pdf` or `custom`. |\n| `ftype` | Comma-separated extensions, useful for clients that send a raw type filter. |\n| `input_fexts` | Comma-separated extensions for `search_ftypes=custom`; a non-empty list takes precedence over the category. |\n| `time_from`, `time_to` | Modification time bounds, Unix seconds, inclusive. |\n| `size_from`, `size_to` | Size bounds in bytes, inclusive. |\n| `with_permission` | Add the caller's `permission` (`rw`/`r`) to each result. |\n\nBoth `last_modified` and `mtime` are emitted because the desktop client reads the\nformer and iOS the latter. Requires `search.read`. Rate limited per user per\nminute (`auth.search_max_per_minute`).\n\n`repo_type` is `mine`, `shared` or `public`; `thumbnail_url` is the thumbnail\nendpoint for a still image and empty otherwise; the owner fields let a client\nshow who shared the library. With `with_permission=true` each result also\ncarries `permission`.\n\n**Seafile** — same route and envelope, and the filters above are applied. Group\nshares do not exist, so `search_repo=group` is an empty result; folder-level\npermissions are not modelled, so the library permission is the result\npermission. The shared 200-hit budget still bounds `total`.",
         "operationId": "get-api2-search",
         "tags": [
           "Metadata and search"
@@ -18374,9 +18374,31 @@
             "name": "search_filename_only",
             "in": "query",
             "required": false,
-            "description": "Skip the full-text index.",
+            "description": "Skip the content index; match names only.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "search_path",
+            "in": "query",
+            "required": false,
+            "description": "Repo-absolute directory to search under. Requires `search_repo` to name a single library; other scope keywords return `400`. A missing directory is `404`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "obj_type",
+            "in": "query",
+            "required": false,
+            "description": "`file` or `dir` (also `folder`); empty returns both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "file",
+                "dir"
+              ]
             }
           }
         ],
@@ -18436,6 +18458,26 @@
                           "content_highlight": {
                             "type": "string",
                             "example": ""
+                          },
+                          "repo_type": {
+                            "type": "string",
+                            "example": "mine"
+                          },
+                          "thumbnail_url": {
+                            "type": "string",
+                            "example": ""
+                          },
+                          "repo_owner_email": {
+                            "type": "string",
+                            "example": "owner@example.com"
+                          },
+                          "repo_owner_name": {
+                            "type": "string",
+                            "example": "Owner"
+                          },
+                          "repo_owner_contact_email": {
+                            "type": "string",
+                            "example": "owner@example.com"
                           }
                         },
                         "example": {
@@ -18449,7 +18491,12 @@
                           "size": 1204,
                           "is_dir": false,
                           "dir_url": "/libraries/<repo_id>/files/",
-                          "content_highlight": ""
+                          "content_highlight": "",
+                          "repo_type": "mine",
+                          "thumbnail_url": "",
+                          "repo_owner_email": "owner@example.com",
+                          "repo_owner_name": "Owner",
+                          "repo_owner_contact_email": "owner@example.com"
                         }
                       },
                       "example": [
@@ -18464,7 +18511,12 @@
                           "size": 1204,
                           "is_dir": false,
                           "dir_url": "/libraries/<repo_id>/files/",
-                          "content_highlight": ""
+                          "content_highlight": "",
+                          "repo_type": "mine",
+                          "thumbnail_url": "",
+                          "repo_owner_email": "owner@example.com",
+                          "repo_owner_name": "Owner",
+                          "repo_owner_contact_email": "owner@example.com"
                         }
                       ]
                     },
@@ -18490,7 +18542,12 @@
                         "size": 1204,
                         "is_dir": false,
                         "dir_url": "/libraries/<repo_id>/files/",
-                        "content_highlight": ""
+                        "content_highlight": "",
+                        "repo_type": "mine",
+                        "thumbnail_url": "",
+                        "repo_owner_email": "owner@example.com",
+                        "repo_owner_name": "Owner",
+                        "repo_owner_contact_email": "owner@example.com"
                       }
                     ],
                     "total": 1,
@@ -18510,13 +18567,24 @@
                       "size": 1204,
                       "is_dir": false,
                       "dir_url": "/libraries/<repo_id>/files/",
-                      "content_highlight": ""
+                      "content_highlight": "",
+                      "repo_type": "mine",
+                      "thumbnail_url": "",
+                      "repo_owner_email": "owner@example.com",
+                      "repo_owner_name": "Owner",
+                      "repo_owner_contact_email": "owner@example.com"
                     }
                   ],
                   "total": 1,
                   "has_more": false
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -18527,6 +18595,12 @@
           },
           "403": {
             "description": "The credential lacks the capability or library permission this call needs.",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "The library, file or entry does not exist.",
             "content": {
               "application/json": {}
             }

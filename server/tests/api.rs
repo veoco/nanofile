@@ -24,6 +24,7 @@ mod error_test;
 mod i18n_test;
 mod metadata_test;
 mod openapi_spec_test;
+mod seafile_search_compat_test;
 mod server_info_test;
 mod starred_ui_test;
 mod ui_test;

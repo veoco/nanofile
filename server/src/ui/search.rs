@@ -31,6 +31,10 @@ pub struct SearchTemplate {
     pub per_page: i32,
     pub current_page: i32,
     pub search_filename_only: bool,
+    /// Scope filter value: empty for all, or `mine`/`shared`/`public`.
+    pub search_repo: String,
+    /// Type filter value: empty for all, or `file`/`dir`.
+    pub search_obj_type: String,
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
@@ -79,6 +83,10 @@ pub struct SearchQuery {
     pub q: Option<String>,
     /// When true, search filenames only; absent or false searches content too.
     pub search_filename_only: Option<bool>,
+    /// Library scope: empty/all, mine, shared or public.
+    pub search_repo: Option<String>,
+    /// Object type: empty/all, file or dir.
+    pub obj_type: Option<String>,
 }
 
 /// GET /search?q=xxx — search page (Web UI).
@@ -93,6 +101,26 @@ pub async fn search_page(
 ) -> Result<Html<String>, AppError> {
     let q = query.q.unwrap_or_default();
     let search_filename_only = query.search_filename_only.unwrap_or(false);
+    let search_repo = match query
+        .search_repo
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+    {
+        "" | "all" => String::new(),
+        value @ ("mine" | "shared" | "public" | "group") => value.to_string(),
+        _ => String::new(),
+    };
+    let search_obj_type = match query.obj_type.as_deref().map(str::trim).unwrap_or_default() {
+        "file" => "file".to_string(),
+        "dir" | "folder" => "dir".to_string(),
+        _ => String::new(),
+    };
+    let obj_type = match search_obj_type.as_str() {
+        "file" => Some(crate::indexer::FilterObjType::File),
+        "dir" => Some(crate::indexer::FilterObjType::Dir),
+        _ => None,
+    };
     let per_page: i32 = 20;
     let current_page: i32 = 1;
 
@@ -109,10 +137,18 @@ pub async fn search_page(
                 &SearchRequest {
                     q: &q,
                     user_id: user.user_id,
-                    search_repo: None,
+                    search_repo: (!search_repo.is_empty()).then_some(search_repo.as_str()),
                     filename_only: search_filename_only,
                     // A browser session is not narrowed by a bound API key.
                     repo_scope: &RepoScope::all(),
+                    path_prefix: None,
+                    obj_type,
+                    suffixes: None,
+                    time_from: None,
+                    time_to: None,
+                    size_from: None,
+                    size_to: None,
+                    with_permission: false,
                 },
                 per_page,
                 current_page,
@@ -136,6 +172,8 @@ pub async fn search_page(
         per_page,
         current_page,
         search_filename_only,
+        search_repo,
+        search_obj_type,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,

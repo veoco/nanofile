@@ -1254,6 +1254,73 @@ async fn test_search_multiple_results_in_ui() {
 }
 
 #[tokio::test]
+async fn test_search_filters_are_rendered_and_applied() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    assert_eq!(
+        fixture
+            .client
+            .create_dir(&fixture.api_token, &fixture.repo_id, "/filters")
+            .await
+            .status(),
+        201
+    );
+    for (path, name) in [("/", "filter-file.txt"), ("/filters", "filter-note.txt")] {
+        assert_eq!(
+            fixture
+                .client
+                .upload_file(&fixture.api_token, &fixture.repo_id, path, name, b"x")
+                .await
+                .status(),
+            200
+        );
+    }
+
+    // The controls are present and the active value is selected.
+    let body = client
+        .get(format!(
+            "{}/search/?q=filter&search_repo=mine&obj_type=file",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("name=\"search_repo\""),
+        "scope select missing"
+    );
+    assert!(body.contains("name=\"obj_type\""), "type select missing");
+    assert!(
+        body.contains("<option value=\"mine\" selected>"),
+        "the selected scope must be preserved"
+    );
+    assert!(body.contains("filter-file.txt"));
+    assert!(body.contains("filter-note.txt"));
+
+    // Directories are filtered out when only files are requested.
+    let body = client
+        .get(format!(
+            "{}/search/?q=filter&obj_type=dir",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("/filters"), "the directory should match");
+    assert!(
+        !body.contains("filter-file.txt"),
+        "a file must not survive obj_type=dir"
+    );
+}
+
+#[tokio::test]
 async fn test_search_dir_and_file() {
     let fixture = TestFixture::new().await;
     let client = login_client(&fixture).await;

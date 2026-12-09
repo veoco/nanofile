@@ -207,8 +207,8 @@ Nanofile 没有评论功能。
 
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
-| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-search) | 忽略 Pro 专属过滤参数；全文索引关闭时也可用（只匹配文件名）。 |
-| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-search-file) | 结果最多 200 条；上游会遍历整棵树。 |
+| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api2-search) | 已实现 Pro 过滤（`search_path`、`obj_type`、`search_ftypes`/`ftype`/`input_fexts`、时间与大小、`with_permission`）与结果富化；群组共享尚未实现，因此 group 范围为空。 |
+| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-search-file) | 结果限制在共用的 200 条预算内；上游遍历整棵树。 |
 
 ### File tags
 
@@ -721,7 +721,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **版本字符串。** `/api2/server-info/` 返回 `server.version`（默认 `8.0.0`），客户端据此裁剪功能；本页描述实际存在的路由，与该字符串无关。
 - **时间。** 多数是 Unix 秒。`search-file` 的 `mtime` 与 `file/detail/` 的 `last_modified` 用 RFC 3339，而 `file/detail/` 的 `mtime` 仍是 Unix 秒；`dir/detail/` 返回数字，而 seahub 返回字符串。
 - **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。递归形式（`?recursive=1`）及其 v2.1 对应接口最多返回 `server.max_propfind_entries` 项（默认 100,000；`0` 关闭上限），超过返回 `400`。`fileops/{delete,copy,move}` 与批量接口每个请求最多 1000 个名称，重复名称只执行一次。
-- **搜索。** `/api/v2.1/search-file/` 最多 200 条；`/api2/search/` 忽略 Pro 专属过滤参数。
+- **搜索。** `/api/v2.1/search-file/` 最多 200 条；`/api2/search/` 已实现 Pro 过滤与结果富化；`total` 受共用的 200 条预算限制。
 - **传输。** 上传/更新链接指向 `/upload-api/` 与 `/update-api/`（没有 `/seafhttp/` 前缀），客户端原样使用返回的 URL。下载 URL 是根路径的 fileserver 形状 `/files/{token}/{filename}`。`zip-task` 用 `POST`。
 - **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。自包含拼写 `/blks/{token}/{file_id}/{block_id}` 自 0.1.26 起返回 `404`。
 - **头像。** 图片字节由 `/avatar/render_primary/{email}/{size}/` 提供，这是 seahub 公开的头像视图（seahub 会把该视图重定向到 `/media/avatars/…`，本服务未实现那个前缀，直接返回字节）。`/avatars/…` 拼写自 0.1.26 起返回 `404`。

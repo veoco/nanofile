@@ -229,7 +229,7 @@
 
 ## 搜索资料库中的文件 {#get-api2-search}
 
-`GET /api2/search/?q=<text>&per_page=<n>&page=<n>&search_repo=<id|all>&search_filename_only=<bool>`
+`GET /api2/search/?q=<text>&per_page=<n>&page=<n>&search_repo=<id|all>&search_filename_only=<bool>&search_path=<dir>&obj_type=<file|dir>`
 
 桌面端使用的旧版跨库搜索。
 
@@ -239,7 +239,15 @@
 | `per_page` | 每页条数，默认 10，最大 100。 |
 | `page` | 页码，默认 1。 |
 | `search_repo` | 资料库 id，或 seahub 的范围关键字之一（`all`、`mine`、`shared`、`group`、`public`，不区分大小写）——任一关键字都会搜索调用者可见的全部资料库；留空同理。 |
-| `search_filename_only` | 跳过全文索引。 |
+| `search_filename_only` | 跳过正文索引，只匹配文件名。 |
+| `search_path` | 限定到资料库内的某个目录（路径以 `/` 开头）。要求 `search_repo` 指向单个资料库；换成范围关键字会返回 `400`，目录不存在返回 `404`。 |
+| `obj_type` | `file` 或 `dir`（也接受 `folder`）；留空表示两者都返回。 |
+| `search_ftypes` | seahub 类别：`all`、`text`、`image`、`video`、`audio`、`document`、`pdf` 或 `custom`。 |
+| `ftype` | 逗号分隔的扩展名，供直接传类型过滤的客户端使用。 |
+| `input_fexts` | `search_ftypes=custom` 时使用的逗号分隔扩展名；非空时优先于类别。 |
+| `time_from`、`time_to` | 修改时间范围，Unix 秒，包含边界。 |
+| `size_from`、`size_to` | 大小范围，字节，包含边界。 |
+| `with_permission` | 在每个结果里附带调用者的 `permission`（`rw`/`r`）。 |
 
 **响应 `200`**
 
@@ -257,7 +265,12 @@
       "size": 1204,
       "is_dir": false,
       "dir_url": "/libraries/<repo_id>/files/",
-      "content_highlight": ""
+      "content_highlight": "",
+      "repo_type": "mine",
+      "thumbnail_url": "",
+      "repo_owner_email": "owner@example.com",
+      "repo_owner_name": "Owner",
+      "repo_owner_contact_email": "owner@example.com"
     }
   ],
   "total": 1,
@@ -267,7 +280,9 @@
 
 同时输出 `last_modified` 与 `mtime`，因为桌面端读前者、iOS 读后者。需要 `search.read`，并按用户每分钟限流（`auth.search_max_per_minute`）。
 
-**Seafile** —— 路由与外层结构相同。Pro 专属过滤参数（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`）被忽略；全文索引关闭时也可用（只匹配文件名）。
+`repo_type` 为 `mine`、`shared` 或 `public`；`thumbnail_url` 对静态图片给出缩略图接口地址，其他情况为空；owner 字段用于展示资料库的共享者。`with_permission=true` 时每个结果还带 `permission`。
+
+**Seafile** —— 路由与外层结构相同，上面的过滤参数都会生效。群组共享尚未实现，因此 `search_repo=group` 返回空结果；没有目录级权限，结果里的权限就是资料库权限。结果总数仍受共用的 200 条预算限制。
 
 ## 按名称搜索资料库中的文件 {#get-api-v2-1-search-file}
 

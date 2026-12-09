@@ -120,7 +120,14 @@ deleted — newest first. An entry links back to its library and directory.
   shows the matching snippet. With `[ocr] enabled`, text recognised in images and in
   PDF pages without a text layer is part of that content as well; see
   [Text in images and PDFs](/guide/use/ocr).
+- Use the **scope** selector to search all libraries, only your own, those shared
+  with you, or public libraries.
+- Use the **object type** selector to keep only files or only folders.
 - Tick **filename only** to match names alone.
+
+Filename matches come from the index too, so a fresh upload is searchable by name
+before its content has been extracted; the first search after a large import may
+fall back to a bounded tree walk while the backfill catches up.
 
 Results keep loading as you scroll. When nothing is found, check that indexing is on:
 see [Maintenance](/guide/operate/maintenance).

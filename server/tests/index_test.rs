@@ -1295,16 +1295,27 @@ async fn test_zero_repo_user_cannot_search_other_repos() {
     let other_token = &other.api_token;
 
     for (q, repo) in [
-        ("zqxjwv", None),                                         // no search_repo at all
-        ("topsecretfile", None),                                  // filename term
-        ("zqxjwv", Some(f.repo_id.as_str())),                     // explicit victim repo id
-        ("zqxjwv", Some("00000000-0000-0000-0000-000000000000")), // bogus id
+        ("zqxjwv", None),        // no search_repo at all
+        ("topsecretfile", None), // filename term
     ] {
         let results = search_results_with_repo(&other, other_token, q, repo).await;
         assert!(
             results.is_empty(),
-            "zero-repo user must not see other repos' files (q={q:?}, search_repo={repo:?}), got {results:?}"
+            "zero-repo user must not see other repos' files (q={q:?}), got {results:?}"
         );
+    }
+    // A named library that does not exist on this server is 404; the previous
+    // contract (200 with an empty list) leaked less but disagreed with the
+    // reference server. Either way no hit may come back.
+    for repo in [f.repo_id.as_str(), "00000000-0000-0000-0000-000000000000"] {
+        let resp = other
+            .client
+            .get(
+                &format!("/api2/search/?q=zqxjwv&search_filename_only=false&search_repo={repo}"),
+                Some(other_token),
+            )
+            .await;
+        assert_eq!(resp.status(), 404, "search_repo={repo}");
     }
 
     let resp = other

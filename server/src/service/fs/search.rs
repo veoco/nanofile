@@ -3,7 +3,6 @@ use std::time::Instant;
 
 use crate::domain::permission::RepoScope;
 use crate::repository::Repositories;
-use crate::service::permission::accessible_repo_ids;
 use base::error::AppError;
 use infra::common::EMPTY_SHA1;
 use infra::serialization::S_IFDIR;
@@ -44,6 +43,18 @@ pub struct FileSearchResult {
     /// HTML snippet with `<mark>` highlighting around the content match; empty for a filename-only
     /// match.
     pub content_highlight: String,
+    /// Category of the result's library: `mine`, `shared` or `public`.
+    pub repo_type: String,
+    /// Thumbnail endpoint URL for a still image; empty for other files and folders.
+    pub thumbnail_url: String,
+    pub repo_owner_email: String,
+    pub repo_owner_name: String,
+    /// Address clients may use to contact the owner; the account email here.
+    pub repo_owner_contact_email: String,
+    /// The caller's permission on the library (`rw`/`r`), present only when the
+    /// request asked for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<String>,
     /// Relevance score from the index. Internal ordering only, never serialized.
     #[serde(skip)]
     pub score: f32,
@@ -64,10 +75,32 @@ pub struct SearchRequest<'a> {
     /// A single library id, a seahub scope keyword (`all`/`mine`/`shared`/`group`/`public`), or
     /// `None` for every accessible library.
     pub search_repo: Option<&'a str>,
-    /// Filename-only mode skips the content index; the tree walk always runs.
+    /// Filename-only mode matches names only.
     pub filename_only: bool,
     /// The caller's library allow-list (a bound API key narrows it).
     pub repo_scope: &'a RepoScope,
+    /// Repo-absolute directory to restrict results to.
+    pub path_prefix: Option<&'a str>,
+    /// Restrict to files or to directories.
+    pub obj_type: Option<crate::indexer::FilterObjType>,
+    /// Restrict file results to these lower-case extensions. `Some(empty)` matches
+    /// no file.
+    pub suffixes: Option<&'a [String]>,
+    pub time_from: Option<i64>,
+    pub time_to: Option<i64>,
+    pub size_from: Option<u64>,
+    pub size_to: Option<u64>,
+    /// Attach the caller's library permission to every result.
+    pub with_permission: bool,
+}
+
+/// The categories one search may see, plus the per-library labels the results
+/// carry. Resolved before the index query so its allow-list and the result
+/// enrichment cannot disagree.
+struct ScopeContext {
+    ids: Vec<String>,
+    repo_types: std::collections::HashMap<String, &'static str>,
+    permissions: std::collections::HashMap<String, String>,
 }
 
 /// One page of results, plus the totals the endpoints report.
@@ -160,6 +193,19 @@ impl SearchService {
         Ok(self.repos.repo.find_by_id(repo_id).await?.is_some())
     }
 
+    /// Whether `path` is an existing directory in the library's HEAD.
+    pub async fn dir_exists(&self, repo_id: &str, path: &str) -> Result<bool, AppError> {
+        let head = crate::fs::core::repo_head(&self.repos, repo_id).await?;
+        if head.head_commit_id.is_none() || head.root_id == EMPTY_SHA1 {
+            return Ok(path == "/");
+        }
+        Ok(
+            crate::fs::core::resolve_dir_fs_id(&self.repos, repo_id, &head.root_id, path)
+                .await
+                .is_ok(),
+        )
+    }
+
     /// Collect every hit the caller may see, up to the shared result budget.
     ///
     /// Callers that paginate themselves (the Web UI page, `/api/v2.1/search-file/`) use this
@@ -175,9 +221,22 @@ impl SearchService {
         let started = Instant::now();
         let query_len = q.len();
 
-        let repo_ids = self
-            .get_accessible_repo_ids(req.user_id, req.search_repo, req.repo_scope)
+        let scope = self
+            .resolve_scope(req.user_id, req.search_repo, req.repo_scope)
             .await?;
+        let repo_ids = scope.ids.clone();
+        let filters = crate::indexer::QueryFilters {
+            path_prefix: req
+                .path_prefix
+                .map(|prefix| prefix.trim_end_matches('/').to_string())
+                .filter(|prefix| !prefix.is_empty()),
+            obj_type: req.obj_type,
+            suffixes: req.suffixes.map(|suffixes| suffixes.to_vec()),
+            time_from: req.time_from,
+            time_to: req.time_to,
+            size_from: req.size_from,
+            size_to: req.size_to,
+        };
         // `repo_ids` is the caller's access-control allow-list: an empty list must never be handed
         // to the indexer as "no filter" (that leaked every repo's filenames and content snippets).
         // The indexer also fails closed on an empty list; this early return keeps it explicit here.
@@ -252,11 +311,17 @@ impl SearchService {
                             &highlights,
                         )
                         .await;
-                    all_results.extend(metas.into_iter().flatten().map(|mut hit| {
-                        hit.source = 0;
-                        hit.score = 0.0;
-                        hit
-                    }));
+                    all_results.extend(
+                        metas
+                            .into_iter()
+                            .flatten()
+                            .map(|mut hit| {
+                                hit.source = 0;
+                                hit.score = 0.0;
+                                hit
+                            })
+                            .filter(|hit| hit_matches_filters(hit, &filters)),
+                    );
                 }
             }
         }
@@ -273,7 +338,14 @@ impl SearchService {
             && let Some(indexer) = &self.indexer
         {
             match indexer
-                .search_candidates(q, &repo_ids, index_budget, 0, req.filename_only)
+                .search_candidates_with_filters(
+                    q,
+                    &repo_ids,
+                    index_budget,
+                    0,
+                    req.filename_only,
+                    &filters,
+                )
                 .await
             {
                 Ok((candidates, _total)) => {
@@ -413,6 +485,7 @@ impl SearchService {
                         &mut all_results,
                         &mut seen,
                         phase2_budget,
+                        &filters,
                     ),
                 )
                 .await
@@ -431,6 +504,8 @@ impl SearchService {
                 .then_with(|| b.is_dir.cmp(&a.is_dir))
                 .then_with(|| a.name.cmp(&b.name))
         });
+        self.enrich_results(&mut all_results, &scope, req.with_permission)
+            .await;
         let elapsed_ms = started.elapsed().as_millis();
         let walk_ms = walk_started.elapsed().as_millis();
         let walk_hits = all_results.len().saturating_sub(after_index);
@@ -468,39 +543,169 @@ impl SearchService {
         Ok(all_results)
     }
 
-    async fn get_accessible_repo_ids(
+    /// Resolve the categories one search may see and the labels its results carry.
+    async fn resolve_scope(
         &self,
         user_id: i32,
-        repo_id_filter: Option<&str>,
+        search_repo: Option<&str>,
         repo_scope: &RepoScope,
-    ) -> Result<Vec<String>, AppError> {
-        let mut ids: Vec<String> = accessible_repo_ids(&self.repos, user_id, repo_scope)
-            .await?
-            .into_iter()
-            .collect();
-        ids.sort();
+    ) -> Result<ScopeContext, AppError> {
+        use crate::domain::repo_visibility::RepoVisibility;
+        use std::collections::{HashMap, HashSet};
 
-        if let Some(filter) = repo_id_filter {
-            // seahub scope keywords ("all"/"mine"/"shared"/"group"/"public") mean "search across
-            // all accessible repos", not a specific repo. Seadroid sends search_repo="all" for
-            // global search; treating it as a repo id would filter out every repo.
-            //
-            // seahub lowercases `search_repo` before comparing (`api2/views.py`), so the scope
-            // match must be case-insensitive for a client that sends e.g. "ALL".
-            let scope = filter.trim().to_ascii_lowercase();
-            let is_scope = matches!(
-                scope.as_str(),
-                "all" | "mine" | "shared" | "group" | "public"
-            );
-            if !is_scope {
-                // A filter naming a repo the caller cannot access leaves the list empty, which
-                // means "no access" — NOT "no filter". It must never widen the search (see
-                // `collect_hits`).
-                ids.retain(|id| id == filter);
-            }
+        let owned = self.repos.repo.find_by_owner_id(user_id).await?;
+        let members = self.repos.member.find_by_user_id(user_id).await?;
+        let public = self
+            .repos
+            .repo
+            .find_by_visibility(RepoVisibility::Public.as_str())
+            .await?;
+
+        let owned_ids: HashSet<String> = owned.iter().map(|repo| repo.id.clone()).collect();
+        let member_permissions: HashMap<String, String> = members
+            .iter()
+            .map(|member| (member.repo_id.clone(), member.permission.clone()))
+            .collect();
+        let public_ids: HashSet<String> = public.iter().map(|repo| repo.id.clone()).collect();
+        let all_ids: HashSet<String> = owned_ids
+            .iter()
+            .chain(member_permissions.keys())
+            .chain(public_ids.iter())
+            .cloned()
+            .collect();
+        let mut ids = repo_scope.filter_read(all_ids);
+
+        let filter = search_repo.map(str::trim).filter(|value| !value.is_empty());
+        let keyword = filter
+            .map(|value| value.to_ascii_lowercase())
+            .filter(|value| {
+                matches!(
+                    value.as_str(),
+                    "all" | "mine" | "shared" | "group" | "public"
+                )
+            });
+        if let Some(keyword) = keyword {
+            ids = match keyword.as_str() {
+                "mine" => ids.intersection(&owned_ids).cloned().collect(),
+                "shared" => ids
+                    .intersection(&member_permissions.keys().cloned().collect())
+                    .cloned()
+                    .collect(),
+                "public" => ids.intersection(&public_ids).cloned().collect(),
+                // No group shares exist yet; the scope is accepted and empty.
+                "group" => HashSet::new(),
+                _ => ids,
+            };
+        } else if let Some(repo_id) = filter {
+            // A specific repo the caller cannot access leaves the list empty,
+            // which means "no access" — never "no filter".
+            ids.retain(|id| id == repo_id);
         }
 
-        Ok(ids)
+        let mut repo_types: HashMap<String, &'static str> = HashMap::new();
+        let mut permissions: HashMap<String, String> = HashMap::new();
+        for repo_id in &ids {
+            let owned_here = owned_ids.contains(repo_id);
+            let public_here = public_ids.contains(repo_id);
+            let member_permission = member_permissions.get(repo_id);
+            let repo_type = if owned_here {
+                "mine"
+            } else if public_here {
+                "public"
+            } else {
+                "shared"
+            };
+            let permission = if owned_here {
+                "rw".to_string()
+            } else if let Some(permission) = member_permission {
+                permission.clone()
+            } else {
+                "r".to_string()
+            };
+            repo_types.insert(repo_id.clone(), repo_type);
+            permissions.insert(repo_id.clone(), permission);
+        }
+
+        let mut ids: Vec<String> = ids.into_iter().collect();
+        ids.sort();
+        Ok(ScopeContext {
+            ids,
+            repo_types,
+            permissions,
+        })
+    }
+
+    /// Attach the library labels, owner contact and thumbnail URLs the Pro search
+    /// response carries. Batched: one repo query and one user query per page.
+    async fn enrich_results(
+        &self,
+        hits: &mut [FileSearchResult],
+        scope: &ScopeContext,
+        with_permission: bool,
+    ) {
+        if hits.is_empty() {
+            return;
+        }
+        let mut repo_ids: Vec<String> = hits.iter().map(|hit| hit.repo_id.clone()).collect();
+        repo_ids.sort();
+        repo_ids.dedup();
+        let repos = self
+            .repos
+            .repo
+            .find_by_ids(&repo_ids)
+            .await
+            .unwrap_or_default();
+        let mut owner_ids: Vec<i32> = repos.iter().map(|repo| repo.owner_id).collect();
+        owner_ids.sort_unstable();
+        owner_ids.dedup();
+        let users = self
+            .repos
+            .user
+            .find_by_ids(&owner_ids)
+            .await
+            .unwrap_or_default();
+        let repo_map: std::collections::HashMap<&str, _> =
+            repos.iter().map(|repo| (repo.id.as_str(), repo)).collect();
+        let user_map: std::collections::HashMap<i32, _> =
+            users.iter().map(|user| (user.id, user)).collect();
+
+        for hit in hits {
+            hit.repo_type = scope
+                .repo_types
+                .get(&hit.repo_id)
+                .copied()
+                .unwrap_or_default()
+                .to_string();
+            if with_permission {
+                hit.permission = scope.permissions.get(&hit.repo_id).cloned();
+            }
+            if let Some(repo) = repo_map.get(hit.repo_id.as_str())
+                && let Some(owner) = user_map.get(&repo.owner_id)
+            {
+                hit.repo_owner_email = owner.email.clone();
+                hit.repo_owner_contact_email = owner.email.clone();
+                hit.repo_owner_name = owner
+                    .display_name
+                    .clone()
+                    .or_else(|| owner.name.clone())
+                    .unwrap_or_else(|| owner.email.clone());
+            }
+            if !hit.is_dir {
+                let suffix = hit
+                    .name
+                    .rsplit_once('.')
+                    .map(|(_, suffix)| suffix.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if crate::thumbnail_util::is_thumbnail_image_ext(&suffix) {
+                    hit.thumbnail_url = format!(
+                        "/api2/repos/{}/thumbnail/?p={}&size={}",
+                        hit.repo_id,
+                        crate::service::urls::encode_repo_path(&hit.fullpath),
+                        crate::thumbnail_util::THUMBNAIL_SIZE_SMALL
+                    );
+                }
+            }
+        }
     }
 
     /// Resolve file metadata for many fullpaths of a single repo in a shared batched walk, returning
@@ -595,10 +800,69 @@ impl SearchService {
                 content_highlight: highlights.get(i).cloned().unwrap_or_default(),
                 score: 0.0,
                 source: 1,
+                repo_type: String::new(),
+                thumbnail_url: String::new(),
+                repo_owner_email: String::new(),
+                repo_owner_name: String::new(),
+                repo_owner_contact_email: String::new(),
+                permission: None,
             }));
         }
         results
     }
+}
+
+/// Whether a resolved hit satisfies the push-down filters. The index query
+/// applies the same predicates; tag and tree-walk hits go through this so all
+/// three sources agree.
+fn hit_matches_filters(hit: &FileSearchResult, filters: &crate::indexer::QueryFilters) -> bool {
+    if let Some(prefix) = filters.path_prefix.as_deref()
+        && hit.fullpath != prefix
+        && !hit.fullpath.starts_with(&format!("{prefix}/"))
+    {
+        return false;
+    }
+    if let Some(obj_type) = filters.obj_type {
+        let wanted_dir = obj_type == crate::indexer::FilterObjType::Dir;
+        if hit.is_dir != wanted_dir {
+            return false;
+        }
+    }
+    if let Some(suffixes) = filters.suffixes.as_deref() {
+        if hit.is_dir {
+            return false;
+        }
+        let suffix = hit
+            .name
+            .rsplit_once('.')
+            .map(|(_, suffix)| suffix.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !suffixes.iter().any(|wanted| wanted == &suffix) {
+            return false;
+        }
+    }
+    if let Some(from) = filters.time_from
+        && hit.mtime < from
+    {
+        return false;
+    }
+    if let Some(to) = filters.time_to
+        && hit.mtime > to
+    {
+        return false;
+    }
+    let size = hit.size.max(0) as u64;
+    if let Some(from) = filters.size_from
+        && size < from
+    {
+        return false;
+    }
+    if let Some(to) = filters.size_to
+        && size > to
+    {
+        return false;
+    }
+    true
 }
 
 /// Recursively search the FS tree for files/directories whose name contains the keyword.
@@ -615,6 +879,7 @@ async fn search_fs_tree(
     results: &mut Vec<FileSearchResult>,
     seen: &mut std::collections::HashSet<(String, String)>,
     max_results: usize,
+    filters: &crate::indexer::QueryFilters,
 ) {
     let keyword_lower = keyword.to_lowercase();
     // Level frontier: each level reads all its directories with one batched `IN` query
@@ -679,7 +944,7 @@ async fn search_fs_tree(
                                 .unwrap_or("/");
                             format!("/libraries/{}/files{}", repo_id, parent)
                         };
-                        results.push(FileSearchResult {
+                        let hit = FileSearchResult {
                             repo_id: repo_id.to_string(),
                             repo_name: repo_name.to_string(),
                             name: entry.name.clone(),
@@ -693,7 +958,16 @@ async fn search_fs_tree(
                             content_highlight: String::new(),
                             score: 0.0,
                             source: 2,
-                        });
+                            repo_type: String::new(),
+                            thumbnail_url: String::new(),
+                            repo_owner_email: String::new(),
+                            repo_owner_name: String::new(),
+                            repo_owner_contact_email: String::new(),
+                            permission: None,
+                        };
+                        if hit_matches_filters(&hit, filters) {
+                            results.push(hit);
+                        }
                         if results.len() >= max_results {
                             return;
                         }

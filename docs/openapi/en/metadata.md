@@ -254,7 +254,7 @@ Requires `library.read`.
 
 ## Search files in libraries {#get-api2-search}
 
-`GET /api2/search/?q=<text>&per_page=<n>&page=<n>&search_repo=<id|all>&search_filename_only=<bool>`
+`GET /api2/search/?q=<text>&per_page=<n>&page=<n>&search_repo=<id|all>&search_filename_only=<bool>&search_path=<dir>&obj_type=<file|dir>`
 
 The legacy, library-spanning search the desktop client uses.
 
@@ -264,7 +264,15 @@ The legacy, library-spanning search the desktop client uses.
 | `per_page` | Hits per page, default 10, maximum 100. |
 | `page` | Page number, default 1. |
 | `search_repo` | A library id, or one of seahub's scope keywords (`all`, `mine`, `shared`, `group`, `public`, case-insensitive) — any keyword searches every library visible to the caller; empty does the same. |
-| `search_filename_only` | Skip the full-text index. |
+| `search_filename_only` | Skip the content index; match names only. |
+| `search_path` | Repo-absolute directory to search under. Requires `search_repo` to name a single library; other scope keywords return `400`. A missing directory is `404`. |
+| `obj_type` | `file` or `dir` (also `folder`); empty returns both. |
+| `search_ftypes` | Seahub category: `all`, `text`, `image`, `video`, `audio`, `document`, `pdf` or `custom`. |
+| `ftype` | Comma-separated extensions, useful for clients that send a raw type filter. |
+| `input_fexts` | Comma-separated extensions for `search_ftypes=custom`; a non-empty list takes precedence over the category. |
+| `time_from`, `time_to` | Modification time bounds, Unix seconds, inclusive. |
+| `size_from`, `size_to` | Size bounds in bytes, inclusive. |
+| `with_permission` | Add the caller's `permission` (`rw`/`r`) to each result. |
 
 **Response `200`**
 
@@ -282,7 +290,12 @@ The legacy, library-spanning search the desktop client uses.
       "size": 1204,
       "is_dir": false,
       "dir_url": "/libraries/<repo_id>/files/",
-      "content_highlight": ""
+      "content_highlight": "",
+      "repo_type": "mine",
+      "thumbnail_url": "",
+      "repo_owner_email": "owner@example.com",
+      "repo_owner_name": "Owner",
+      "repo_owner_contact_email": "owner@example.com"
     }
   ],
   "total": 1,
@@ -294,10 +307,15 @@ Both `last_modified` and `mtime` are emitted because the desktop client reads th
 former and iOS the latter. Requires `search.read`. Rate limited per user per
 minute (`auth.search_max_per_minute`).
 
-**Seafile** — same route and envelope. The Pro-only filters (`search_type`,
-`obj_type`, `time_from`, `size_from`, `search_path`, `with_permission`) are
-ignored, and the endpoint works with the full-text index disabled (filename
-matches only).
+`repo_type` is `mine`, `shared` or `public`; `thumbnail_url` is the thumbnail
+endpoint for a still image and empty otherwise; the owner fields let a client
+show who shared the library. With `with_permission=true` each result also
+carries `permission`.
+
+**Seafile** — same route and envelope, and the filters above are applied. Group
+shares do not exist, so `search_repo=group` is an empty result; folder-level
+permissions are not modelled, so the library permission is the result
+permission. The shared 200-hit budget still bounds `total`.
 
 ## Search files by name in a library {#get-api-v2-1-search-file}
 

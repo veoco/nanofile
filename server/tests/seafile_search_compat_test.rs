@@ -1,0 +1,196 @@
+//! Seafile `/api2/search/` compatibility: Pro filters, enrichment and the
+//! reference server's error statuses.
+
+use axum::http::StatusCode;
+use serde_json::Value;
+
+use crate::common::TestFixture;
+
+async fn search(f: &TestFixture, params: &str) -> (StatusCode, Value) {
+    let resp = f
+        .client
+        .get(&format!("/api2/search/?{params}"), Some(&f.api_token))
+        .await;
+    let status = resp.status();
+    let body = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+async fn fixture_with_files() -> TestFixture {
+    let f = TestFixture::new().await;
+    let token = &f.api_token;
+    assert_eq!(
+        f.client
+            .create_dir(token, &f.repo_id, "/docs")
+            .await
+            .status(),
+        201
+    );
+    for (path, name, body) in [
+        ("/", "alpha.txt", b"alpha content".as_slice()),
+        ("/", "photo.png", b"\x89PNG\r\n\x1a\n".as_slice()),
+        ("/docs", "alpha-note.md", b"note content".as_slice()),
+    ] {
+        assert_eq!(
+            f.client
+                .upload_file(token, &f.repo_id, path, name, body)
+                .await
+                .status(),
+            200,
+            "upload {path}/{name}"
+        );
+    }
+    f
+}
+
+#[tokio::test]
+async fn test_search_enrichment_and_permission() {
+    let f = fixture_with_files().await;
+    let (status, body) = search(&f, "q=alpha.txt&per_page=10&with_permission=true").await;
+    assert_eq!(status, 200, "{body}");
+    let hit = &body["results"][0];
+    assert_eq!(hit["name"], "alpha.txt");
+    assert_eq!(hit["repo_type"], "mine");
+    assert_eq!(hit["repo_owner_email"], "test@example.com");
+    assert_eq!(hit["repo_owner_contact_email"], "test@example.com");
+    assert!(!hit["repo_owner_name"].as_str().unwrap().is_empty());
+    assert_eq!(hit["permission"], "rw");
+    assert_eq!(hit["thumbnail_url"], "");
+
+    // Without the flag the permission field is absent, not null.
+    let (status, body) = search(&f, "q=alpha.txt").await;
+    assert_eq!(status, 200);
+    assert!(body["results"][0].get("permission").is_none());
+
+    // A still image advertises the thumbnail endpoint.
+    let (status, body) = search(&f, "q=photo").await;
+    assert_eq!(status, 200, "{body}");
+    let url = body["results"][0]["thumbnail_url"].as_str().unwrap();
+    assert!(
+        url.contains("/thumbnail/") && url.contains("photo.png"),
+        "unexpected thumbnail url: {url}"
+    );
+}
+
+#[tokio::test]
+async fn test_search_obj_type_and_path_filters() {
+    let f = fixture_with_files().await;
+
+    let (status, body) = search(&f, "q=docs&obj_type=dir").await;
+    assert_eq!(status, 200, "{body}");
+    let hits = body["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["is_dir"], true);
+
+    let (status, body) = search(&f, "q=docs&obj_type=file").await;
+    assert_eq!(status, 200);
+    assert!(body["results"].as_array().unwrap().is_empty());
+
+    let (status, plain) = search(&f, &format!("q=alpha&search_repo={}", f.repo_id)).await;
+    assert_eq!(status, 200, "repo={} plain={plain}", f.repo_id);
+    assert_eq!(
+        plain["results"].as_array().unwrap().len(),
+        2,
+        "plain={plain}"
+    );
+    let (status, body) = search(
+        &f,
+        &format!("q=alpha&search_repo={}&search_path=/docs", f.repo_id),
+    )
+    .await;
+    assert_eq!(status, 200, "repo={} plain={plain} path={body}", f.repo_id);
+    let hits = body["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "{body}");
+    assert_eq!(hits[0]["fullpath"], "/docs/alpha-note.md");
+
+    // search_path needs a single library.
+    let (status, _) = search(&f, "q=alpha&search_repo=all&search_path=/docs").await;
+    assert_eq!(status, 400);
+    let (status, _) = search(
+        &f,
+        &format!("q=alpha&search_repo={}&search_path=/missing", f.repo_id),
+    )
+    .await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn test_search_file_type_filters() {
+    let f = fixture_with_files().await;
+
+    let (status, body) = search(&f, "q=alpha&search_ftypes=text").await;
+    assert_eq!(status, 200, "{body}");
+    let names: Vec<&str> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|hit| hit["name"].as_str())
+        .collect();
+    assert!(names.contains(&"alpha.txt"), "{names:?}");
+    assert!(names.contains(&"alpha-note.md"), "{names:?}");
+
+    let (status, body) = search(&f, "q=photo&search_ftypes=image").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["results"].as_array().unwrap().len(), 1);
+
+    let (status, body) = search(&f, "q=alpha&input_fexts=md").await;
+    assert_eq!(status, 200);
+    let names: Vec<&str> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|hit| hit["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["alpha-note.md"]);
+
+    let (status, _) = search(&f, "q=alpha&search_ftypes=bogus").await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn test_search_time_and_size_filters() {
+    let f = fixture_with_files().await;
+
+    // Every file is smaller than this, so no file (and no zero-size folder)
+    // matches.
+    let (status, body) = search(&f, "q=alpha.txt&size_from=999999999").await;
+    assert_eq!(status, 200);
+    assert!(body["results"].as_array().unwrap().is_empty());
+
+    // Future timestamps match nothing.
+    let (status, body) = search(&f, "q=alpha.txt&time_from=9999999999").await;
+    assert_eq!(status, 200);
+    assert!(body["results"].as_array().unwrap().is_empty());
+
+    let (status, _) = search(&f, "q=alpha.txt&time_from=not-a-number").await;
+    assert_eq!(status, 400);
+    let (status, _) = search(&f, "q=alpha.txt&size_to=-1").await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn test_search_scope_and_error_statuses() {
+    let f = fixture_with_files().await;
+
+    let (status, body) = search(&f, "q=alpha&search_repo=mine").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["results"].as_array().unwrap().len(), 2);
+
+    // No group shares exist; the accepted scope is empty, not an error.
+    let (status, body) = search(&f, "q=alpha&search_repo=group").await;
+    assert_eq!(status, 200);
+    assert!(body["results"].as_array().unwrap().is_empty());
+
+    // A missing library is 404, and a bad enum is 400.
+    let (status, _) = search(&f, "q=alpha&search_repo=no-such-library").await;
+    assert_eq!(status, 404);
+    let (status, _) = search(&f, "q=alpha&obj_type=symlink").await;
+    assert_eq!(status, 400);
+
+    // Empty q is a valid empty response.
+    let (status, body) = search(&f, "q=").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["total"], 0);
+    assert!(body["results"].as_array().unwrap().is_empty());
+    assert_eq!(body["has_more"], false);
+}

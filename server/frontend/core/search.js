@@ -15,6 +15,12 @@ import { formatFileSize } from "./format.js";
     var query = list.dataset.query;
     // The template always writes "true" or "false"; anything else means the attribute is missing.
     var filenameOnly = list.dataset.searchFilenameOnly === 'true';
+    // The page URL carries the active filters (scope, type, filename-only), so
+    // appended pages must reuse them instead of sending only `q` and the page.
+    var baseParams = new URLSearchParams(window.location.search);
+    baseParams.delete('page');
+    baseParams.delete('per_page');
+    baseParams.delete('search_filename_only');
     var hasMore = list.dataset.hasMore === 'true';
     var loading = false;
 
@@ -77,7 +83,10 @@ import { formatFileSize } from "./format.js";
             // front meant one failed (or non-2xx) request silently skipped a whole page.
             var next = page + 1;
             try {
-                var params = new URLSearchParams({ q: query, page: next, per_page: perPage });
+                var params = new URLSearchParams(baseParams);
+                params.set('q', query);
+                params.set('page', String(next));
+                params.set('per_page', String(perPage));
                 params.set('search_filename_only', filenameOnly ? 'true' : 'false');
 
                 var resp = await fetch('/api2/search/?' + params.toString());

@@ -14,6 +14,17 @@
                    placeholder="{{ t.tr("search.placeholder") }}"
                    aria-label="{{ t.tr("search.placeholder") }}">
         </label>
+        <select name="search_repo" class="select" aria-label="{{ t.tr("search.scope") }}" data-auto-submit>
+            <option value="all" {% if search_repo.is_empty() %}selected{% endif %}>{{ t.tr("search.scope_all") }}</option>
+            <option value="mine" {% if search_repo == "mine" %}selected{% endif %}>{{ t.tr("search.scope_mine") }}</option>
+            <option value="shared" {% if search_repo == "shared" %}selected{% endif %}>{{ t.tr("search.scope_shared") }}</option>
+            <option value="public" {% if search_repo == "public" %}selected{% endif %}>{{ t.tr("search.scope_public") }}</option>
+        </select>
+        <select name="obj_type" class="select" aria-label="{{ t.tr("search.type") }}" data-auto-submit>
+            <option value="all" {% if search_obj_type.is_empty() %}selected{% endif %}>{{ t.tr("search.type_all") }}</option>
+            <option value="file" {% if search_obj_type == "file" %}selected{% endif %}>{{ t.tr("search.type_file") }}</option>
+            <option value="dir" {% if search_obj_type == "dir" %}selected{% endif %}>{{ t.tr("search.type_dir") }}</option>
+        </select>
         <button type="submit" class="btn btn-solid">{{ t.tr("nav.search") }}</button>
         <label class="tbtn inline-flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" name="search_filename_only" value="true"

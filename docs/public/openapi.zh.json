@@ -18324,7 +18324,7 @@
     "/api2/search/": {
       "get": {
         "summary": "搜索资料库中的文件",
-        "description": "桌面端使用的旧版跨库搜索。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `q` | 搜索文本。匹配文件名；`search_filename_only` 为真时只匹配文件名。 |\n| `per_page` | 每页条数，默认 10，最大 100。 |\n| `page` | 页码，默认 1。 |\n| `search_repo` | 资料库 id，或 seahub 的范围关键字之一（`all`、`mine`、`shared`、`group`、`public`，不区分大小写）——任一关键字都会搜索调用者可见的全部资料库；留空同理。 |\n| `search_filename_only` | 跳过全文索引。 |\n\n同时输出 `last_modified` 与 `mtime`，因为桌面端读前者、iOS 读后者。需要 `search.read`，并按用户每分钟限流（`auth.search_max_per_minute`）。\n\n**Seafile** —— 路由与外层结构相同。Pro 专属过滤参数（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`）被忽略；全文索引关闭时也可用（只匹配文件名）。",
+        "description": "桌面端使用的旧版跨库搜索。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `q` | 搜索文本。匹配文件名；`search_filename_only` 为真时只匹配文件名。 |\n| `per_page` | 每页条数，默认 10，最大 100。 |\n| `page` | 页码，默认 1。 |\n| `search_repo` | 资料库 id，或 seahub 的范围关键字之一（`all`、`mine`、`shared`、`group`、`public`，不区分大小写）——任一关键字都会搜索调用者可见的全部资料库；留空同理。 |\n| `search_filename_only` | 跳过正文索引，只匹配文件名。 |\n| `search_path` | 限定到资料库内的某个目录（路径以 `/` 开头）。要求 `search_repo` 指向单个资料库；换成范围关键字会返回 `400`，目录不存在返回 `404`。 |\n| `obj_type` | `file` 或 `dir`（也接受 `folder`）；留空表示两者都返回。 |\n| `search_ftypes` | seahub 类别：`all`、`text`、`image`、`video`、`audio`、`document`、`pdf` 或 `custom`。 |\n| `ftype` | 逗号分隔的扩展名，供直接传类型过滤的客户端使用。 |\n| `input_fexts` | `search_ftypes=custom` 时使用的逗号分隔扩展名；非空时优先于类别。 |\n| `time_from`、`time_to` | 修改时间范围，Unix 秒，包含边界。 |\n| `size_from`、`size_to` | 大小范围，字节，包含边界。 |\n| `with_permission` | 在每个结果里附带调用者的 `permission`（`rw`/`r`）。 |\n\n同时输出 `last_modified` 与 `mtime`，因为桌面端读前者、iOS 读后者。需要 `search.read`，并按用户每分钟限流（`auth.search_max_per_minute`）。\n\n`repo_type` 为 `mine`、`shared` 或 `public`；`thumbnail_url` 对静态图片给出缩略图接口地址，其他情况为空；owner 字段用于展示资料库的共享者。`with_permission=true` 时每个结果还带 `permission`。\n\n**Seafile** —— 路由与外层结构相同，上面的过滤参数都会生效。群组共享尚未实现，因此 `search_repo=group` 返回空结果；没有目录级权限，结果里的权限就是资料库权限。结果总数仍受共用的 200 条预算限制。",
         "operationId": "get-api2-search",
         "tags": [
           "元数据与搜索"
@@ -18374,9 +18374,31 @@
             "name": "search_filename_only",
             "in": "query",
             "required": false,
-            "description": "跳过全文索引。",
+            "description": "跳过正文索引，只匹配文件名。",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "search_path",
+            "in": "query",
+            "required": false,
+            "description": "限定到资料库内的某个目录（路径以 `/` 开头）。要求 `search_repo` 指向单个资料库；换成范围关键字会返回 `400`，目录不存在返回 `404`。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "obj_type",
+            "in": "query",
+            "required": false,
+            "description": "`file` 或 `dir`（也接受 `folder`）；留空表示两者都返回。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "file",
+                "dir"
+              ]
             }
           }
         ],
@@ -18436,6 +18458,26 @@
                           "content_highlight": {
                             "type": "string",
                             "example": ""
+                          },
+                          "repo_type": {
+                            "type": "string",
+                            "example": "mine"
+                          },
+                          "thumbnail_url": {
+                            "type": "string",
+                            "example": ""
+                          },
+                          "repo_owner_email": {
+                            "type": "string",
+                            "example": "owner@example.com"
+                          },
+                          "repo_owner_name": {
+                            "type": "string",
+                            "example": "Owner"
+                          },
+                          "repo_owner_contact_email": {
+                            "type": "string",
+                            "example": "owner@example.com"
                           }
                         },
                         "example": {
@@ -18449,7 +18491,12 @@
                           "size": 1204,
                           "is_dir": false,
                           "dir_url": "/libraries/<repo_id>/files/",
-                          "content_highlight": ""
+                          "content_highlight": "",
+                          "repo_type": "mine",
+                          "thumbnail_url": "",
+                          "repo_owner_email": "owner@example.com",
+                          "repo_owner_name": "Owner",
+                          "repo_owner_contact_email": "owner@example.com"
                         }
                       },
                       "example": [
@@ -18464,7 +18511,12 @@
                           "size": 1204,
                           "is_dir": false,
                           "dir_url": "/libraries/<repo_id>/files/",
-                          "content_highlight": ""
+                          "content_highlight": "",
+                          "repo_type": "mine",
+                          "thumbnail_url": "",
+                          "repo_owner_email": "owner@example.com",
+                          "repo_owner_name": "Owner",
+                          "repo_owner_contact_email": "owner@example.com"
                         }
                       ]
                     },
@@ -18490,7 +18542,12 @@
                         "size": 1204,
                         "is_dir": false,
                         "dir_url": "/libraries/<repo_id>/files/",
-                        "content_highlight": ""
+                        "content_highlight": "",
+                        "repo_type": "mine",
+                        "thumbnail_url": "",
+                        "repo_owner_email": "owner@example.com",
+                        "repo_owner_name": "Owner",
+                        "repo_owner_contact_email": "owner@example.com"
                       }
                     ],
                     "total": 1,
@@ -18510,13 +18567,24 @@
                       "size": 1204,
                       "is_dir": false,
                       "dir_url": "/libraries/<repo_id>/files/",
-                      "content_highlight": ""
+                      "content_highlight": "",
+                      "repo_type": "mine",
+                      "thumbnail_url": "",
+                      "repo_owner_email": "owner@example.com",
+                      "repo_owner_name": "Owner",
+                      "repo_owner_contact_email": "owner@example.com"
                     }
                   ],
                   "total": 1,
                   "has_more": false
                 }
               }
+            }
+          },
+          "400": {
+            "description": "请求格式错误，或引用了服务器不接受的值。",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -18527,6 +18595,12 @@
           },
           "403": {
             "description": "凭据缺少该接口所需的能力或资料库权限。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "资料库、文件或条目不存在。",
             "content": {
               "application/json": {}
             }

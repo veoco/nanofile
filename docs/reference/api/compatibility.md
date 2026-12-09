@@ -207,8 +207,8 @@ Nanofile has no comments.
 
 | Official operation | Status | Nanofile | Notes |
 | --- | --- | --- | --- |
-| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | Differs | [our endpoint](/reference/api/operations/get-api2-search) | Pro-only filters are ignored and the endpoint works without a full-text index (filename matches only). |
-| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-search-file) | Results are capped at 200 hits; upstream walks the whole tree. |
+| [Search files in libraries](https://seafile-api.readme.io/reference/get_api2-search)<br>`GET /api2/search/` | Differs | [our endpoint](/reference/api/operations/get-api2-search) | Pro filters (`search_path`, `obj_type`, `search_ftypes`/`ftype`/`input_fexts`, time and size bounds, `with_permission`) and result enrichment are implemented; the group scope is empty because group shares do not exist. |
+| [Search files by name in library](https://seafile-api.readme.io/reference/get_api-v2-1-search-file)<br>`GET /api/v2.1/search-file/` | Differs | [our endpoint](/reference/api/operations/get-api-v2-1-search-file) | Results are capped at the shared 200-hit budget; upstream walks the whole tree. |
 
 ### File tags
 
@@ -725,7 +725,7 @@ Route-level rows cannot capture everything. These differences apply across the s
 - **Version string.** `/api2/server-info/` reports `server.version` (`8.0.0` by default). Clients gate features on it; this page describes the routes that actually exist, independent of that string.
 - **Timestamps.** Most are Unix seconds. `search-file`'s `mtime` and `file/detail/`'s `last_modified` use RFC 3339, while `file/detail/`'s `mtime` stays Unix seconds; `dir/detail/` returns a number where seahub returns a string.
 - **Listings.** The legacy directory listing hides `_Internal`, sorts directories first by lowercased name, and reports the real `dir_perm`/`permission`; `?oid=` revalidation is not implemented. The recursive form (`?recursive=1`) and its v2.1 counterpart stop at `server.max_propfind_entries` entries (default 100,000; `0` disables the cap) and answer `400` beyond it. `fileops/{delete,copy,move}` and the batch endpoints accept at most 1000 names per request; a repeated name is applied once.
-- **Search.** `/api/v2.1/search-file/` caps results at 200; `/api2/search/` ignores the Pro-only filters.
+- **Search.** `/api/v2.1/search-file/` caps results at 200; `/api2/search/` implements the Pro filters and result enrichment; the shared 200-hit budget bounds `total`.
 - **Transfers.** Upload/update links point at `/upload-api/` and `/update-api/` (no `/seafhttp/` prefix); clients use the returned URL verbatim. The download URL is the fileserver's `/files/{token}/{filename}` at the root. `zip-task` mints with `POST`.
 - **Block downloads.** `GET /blks/{token}/{block_id}` keeps the fileserver's two-segment shape: the token names the file, the path only the block. The self-contained `/blks/{token}/{file_id}/{block_id}` spelling answers `404` since 0.1.26.
 - **Avatars.** The image bytes are served from `/avatar/render_primary/{email}/{size}/`, seahub's public avatar view (seahub redirects that view to `/media/avatars/…`, a prefix this server does not implement; the bytes come back directly). The `/avatars/…` spelling answers `404` since 0.1.26.
