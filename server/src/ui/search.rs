@@ -94,31 +94,33 @@ pub async fn search_page(
     let q = query.q.unwrap_or_default();
     let search_filename_only = query.search_filename_only.unwrap_or(false);
     let per_page: i32 = 20;
-    let page: i32 = 1;
+    let current_page: i32 = 1;
 
-    let hits = if q.trim().is_empty() {
-        Vec::new()
+    // The page and `/api2/search/` share one pipeline: the page renders the first
+    // page of the same request the JSON endpoint serves, and its infinite scroll
+    // appends the following pages. Snippets are materialized by the service only
+    // for the page it returns.
+    let (results, total, has_more) = if q.trim().is_empty() {
+        (Vec::new(), 0, false)
     } else {
-        state
+        let page = state
             .search_service()
-            .collect_hits(&SearchRequest {
-                q: &q,
-                user_id: user.user_id,
-                search_repo: None,
-                filename_only: search_filename_only,
-                // A browser session is not narrowed by a bound API key.
-                repo_scope: &RepoScope::all(),
-            })
-            .await?
+            .search(
+                &SearchRequest {
+                    q: &q,
+                    user_id: user.user_id,
+                    search_repo: None,
+                    filename_only: search_filename_only,
+                    // A browser session is not narrowed by a bound API key.
+                    repo_scope: &RepoScope::all(),
+                },
+                per_page,
+                current_page,
+            )
+            .await?;
+        (page.results, page.total, page.has_more)
     };
-
-    let total = hits.len() as i32;
-    let has_more = total > per_page;
-    let results: Vec<SearchResultItem> = hits
-        .into_iter()
-        .take(per_page as usize)
-        .map(SearchResultItem::from)
-        .collect();
+    let results: Vec<SearchResultItem> = results.into_iter().map(SearchResultItem::from).collect();
 
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
     let tpl = SearchTemplate {
@@ -132,7 +134,7 @@ pub async fn search_page(
         total,
         has_more,
         per_page,
-        current_page: page,
+        current_page,
         search_filename_only,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,

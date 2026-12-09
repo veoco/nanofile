@@ -99,12 +99,13 @@ impl SearchService {
         let offset = (i64::from(page) - 1).saturating_mul(i64::from(per_page)) as usize;
         let page_end = offset.saturating_add(per_page as usize);
 
-        let results = if offset < hits.len() {
+        let mut results = if offset < hits.len() {
             let end = page_end.min(hits.len());
             hits[offset..end].to_vec()
         } else {
             Vec::new()
         };
+        self.materialize_highlights(req.q, &mut results).await;
         let has_more = page_end < hits.len();
 
         Ok(SearchPage {
@@ -112,6 +113,42 @@ impl SearchService {
             total,
             has_more,
         })
+    }
+
+    /// Materialize content snippets for the hits a caller is about to return.
+    ///
+    /// Hits must already be resolved against the FS tree: this only reads stored
+    /// content, so a path that no longer resolves was dropped before this point.
+    /// Directory hits and hits without indexed content keep an empty snippet.
+    pub async fn materialize_highlights(&self, q: &str, hits: &mut [FileSearchResult]) {
+        let Some(indexer) = &self.indexer else {
+            return;
+        };
+        let pairs: Vec<(String, String)> = hits
+            .iter()
+            .filter(|hit| !hit.is_dir)
+            .map(|hit| (hit.repo_id.clone(), hit.fullpath.clone()))
+            .collect();
+        if pairs.is_empty() {
+            return;
+        }
+        match indexer.content_highlights(q, &pairs).await {
+            Ok(highlights) => {
+                let mut highlights = highlights.into_iter();
+                for hit in hits.iter_mut().filter(|hit| !hit.is_dir) {
+                    hit.content_highlight = highlights.next().unwrap_or_default();
+                }
+            }
+            Err(e) => tracing::warn!("search highlight failed: {e}"),
+        }
+    }
+
+    /// Whether the library exists, independent of the caller's permission.
+    ///
+    /// `/api/v2.1/search-file/` answers 404 for a missing library before the
+    /// permission check turns it into 403, matching the reference server.
+    pub async fn repo_exists(&self, repo_id: &str) -> Result<bool, AppError> {
+        Ok(self.repos.repo.find_by_id(repo_id).await?.is_some())
     }
 
     /// Collect every hit the caller may see, up to the shared result budget.
@@ -217,22 +254,26 @@ impl SearchService {
         // covers binary files the index never sees.
         let index_started = Instant::now();
         let mut index_hits = 0usize;
+        let index_budget = MAX_SEARCH_RESULTS.saturating_sub(all_results.len());
         if has_accessible_repos
             && !req.filename_only
+            && index_budget > 0
             && let Some(indexer) = &self.indexer
         {
             match indexer
-                .search(q, &repo_ids, MAX_SEARCH_RESULTS, 0, false)
+                .search_candidates(q, &repo_ids, index_budget, 0, false)
                 .await
             {
-                Ok(ft_results) => {
-                    index_hits = ft_results.len();
+                Ok((candidates, _total)) => {
+                    index_hits = candidates.len();
                     // Unique hits grouped by repo, so the repo record + head commit are resolved
-                    // once per repo and all hit paths in a shared batched walk.
-                    let mut unique_hits: Vec<crate::indexer::IndexHit> = Vec::new();
-                    for hit in &ft_results {
+                    // once per repo and all hit paths in a shared batched walk. Content snippets are
+                    // materialized only for the page a caller returns (see
+                    // [`SearchService::materialize_highlights`]).
+                    let mut unique_hits: Vec<crate::indexer::IndexCandidate> = Vec::new();
+                    for hit in candidates {
                         if seen.insert((hit.repo_id.clone(), hit.fullpath.clone())) {
-                            unique_hits.push(hit.clone());
+                            unique_hits.push(hit);
                         }
                     }
 
@@ -258,10 +299,7 @@ impl SearchService {
                             .iter()
                             .map(|&i| unique_hits[i].fullpath.clone())
                             .collect();
-                        let highlights: Vec<String> = indices
-                            .iter()
-                            .map(|&i| unique_hits[i].content_highlight.clone())
-                            .collect();
+                        let highlights = vec![String::new(); fullpaths.len()];
                         let metas = self
                             .resolve_file_metadata_batch(
                                 &found_repo_id,

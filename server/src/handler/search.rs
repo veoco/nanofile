@@ -51,11 +51,14 @@ pub async fn search_file(
         return Err(AppError::TooManyRequests);
     }
 
-    // The repo id arrives in the query string, so the path-based key guard
-    // never sees it: enforce the key's library scope here.
-    auth.ensure_repo_allowed(&query.repo_id, false)?;
-
     let svc = state.search_service();
+    // The reference server checks the library first (404) and only then the
+    // caller's permission (403). Do the same: the repo id arrives in the query
+    // string, so the path-based key guard never sees it.
+    if !svc.repo_exists(&query.repo_id).await? {
+        return Err(AppError::NotFound("Library not found.".into()));
+    }
+    auth.ensure_repo_allowed(&query.repo_id, false)?;
     // Filename-only, single-repo: collect the whole (budgeted) match set and shape it below,
     // rather than asking for a "page" merely to discard its pagination.
     let hits = svc

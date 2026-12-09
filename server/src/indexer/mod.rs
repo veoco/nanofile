@@ -85,6 +85,10 @@ pub const FAILED_RETRY_AFTER_SECS: i64 = 3600;
 /// not a timeout: the timeout lives in [`TextIndexer::search`].
 const SLOW_SEARCH_WARN_MS: u128 = 300;
 
+/// Bound the keyword length so a multi-MB payload never reaches the Tantivy
+/// parser or the blocking pool. Callers see an empty result, not an error.
+const MAX_SEARCH_KEYWORD_LEN: usize = 256;
+
 /// What the index recorded about a file, independent of its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocStatus {
@@ -233,6 +237,14 @@ pub struct IndexHit {
     /// HTML snippet around the first content match (`<mark>` around matches);
     /// empty when the hit matched only the filename or has no indexed content.
     pub content_highlight: String,
+}
+
+/// A scored search candidate before its stored content is materialized.
+#[derive(Debug, Clone)]
+pub struct IndexCandidate {
+    pub repo_id: String,
+    pub fullpath: String,
+    pub score: f32,
 }
 
 /// The schema fields every read and write path needs, resolved once, so a missing
@@ -386,7 +398,7 @@ impl TextIndexer {
                 .all(|name| index.schema().get_field(name).is_ok())
         };
 
-        let index = match Index::open_in_dir(&index_dir) {
+        let mut index = match Index::open_in_dir(&index_dir) {
             Ok(index) => {
                 let stale_marker = on_disk.is_some_and(|v| v != SCHEMA_VERSION);
                 if stale_marker || !schema_is_compatible(&index) {
@@ -428,6 +440,16 @@ impl TextIndexer {
 
         if let Err(e) = std::fs::write(&marker, SCHEMA_VERSION.to_string()) {
             tracing::warn!("could not write the index schema marker: {e}");
+        }
+
+        // Search the per-segment scorers in parallel. A small pool is deliberate:
+        // the server also runs extraction, the sandbox and the HTTP workers, and a
+        // desktop install should not see a search borrow every core.
+        let search_threads = std::thread::available_parallelism()
+            .map(|n| n.get().min(4))
+            .unwrap_or(1);
+        if let Err(e) = index.set_multithread_executor(search_threads) {
+            tracing::warn!("could not enable the multi-threaded search executor: {e}");
         }
 
         // Take the fields from the index, not the schema just built: the guard above
@@ -1041,23 +1063,11 @@ impl TextIndexer {
             .map_err(|e| AppError::internal(format!("index reload: {e}")))
     }
 
-    /// Search the full-text index.
+    /// Search the full-text index and materialize one content snippet per hit.
     ///
-    /// Exact term matching via Tantivy's QueryParser; case-insensitivity comes from
-    /// the LowerCaser filter on the content analyzer. A CJK query of two or more
-    /// characters is analyzed into adjacent bigrams, which QueryParser turns into a
-    /// phrase query. For substring/prefix filename matching the caller should also
-    /// run the filename fallback (FS tree traversal with `strcasestr`).
-    /// `filename_only` restricts the query to the filename
-    /// field. Hits are limited by `limit` and offset by `offset`, and each carries a
-    /// `content_highlight` snippet only when the stored content matches a term.
-    ///
-    /// # Access control
-    ///
-    /// `repo_ids` is the **allow-list of repos the caller may see** and must be
-    /// non-empty: an empty list yields no results. Treating it as "no filter" would
-    /// leak every repo's filenames and content snippets, so callers must resolve the
-    /// caller's accessible repos *before* searching and skip the search if empty.
+    /// This is the convenience used by the indexer's own tests and by callers
+    /// that do not paginate. The service path uses [`Self::search_candidates`]
+    /// first and materializes snippets only for the page it is about to return.
     pub async fn search(
         &self,
         keyword: &str,
@@ -1066,36 +1076,60 @@ impl TextIndexer {
         offset: usize,
         filename_only: bool,
     ) -> Result<Vec<IndexHit>, AppError> {
-        if keyword.trim().is_empty() {
+        let (candidates, _total) = self
+            .search_candidates(keyword, repo_ids, limit, offset, filename_only)
+            .await?;
+        if candidates.is_empty() {
             return Ok(Vec::new());
         }
-        // Fail closed: an empty allow-list can never mean "match every repo".
-        if repo_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Bound the keyword length so a multi-MB payload doesn't reach the Tantivy
-        // parser or the blocking pool.
-        const MAX_KEYWORD_LEN: usize = 256;
-        if keyword.len() > MAX_KEYWORD_LEN {
-            return Ok(Vec::new());
+        let pairs: Vec<(String, String)> = candidates
+            .iter()
+            .map(|candidate| (candidate.repo_id.clone(), candidate.fullpath.clone()))
+            .collect();
+        let highlights = if filename_only {
+            vec![String::new(); pairs.len()]
+        } else {
+            self.content_highlights(keyword, &pairs).await?
+        };
+        Ok(candidates
+            .into_iter()
+            .zip(highlights)
+            .map(|(candidate, content_highlight)| IndexHit {
+                repo_id: candidate.repo_id,
+                fullpath: candidate.fullpath,
+                content_highlight,
+            })
+            .collect())
+    }
+
+    /// Search the index and return candidates plus the true number of matching
+    /// documents, without touching the document store.
+    ///
+    /// `total` counts every document matching the query, including hits beyond
+    /// `offset + limit`; callers decide how much of that range they serve.
+    pub async fn search_candidates(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        offset: usize,
+        filename_only: bool,
+    ) -> Result<(Vec<IndexCandidate>, u64), AppError> {
+        if !search_input_is_usable(keyword, repo_ids) {
+            return Ok((Vec::new(), 0));
         }
         let idx = self.clone();
         let keyword_len = keyword.len();
         let repo_count = repo_ids.len();
         let keyword = keyword.to_string();
         let repo_ids = repo_ids.to_vec();
-        // The query build, search and highlight are CPU-bound and run on the
-        // calling thread (Tantivy's default executor is single-threaded), so
-        // offload them to the blocking pool rather than occupy an async worker.
         let started = Instant::now();
         let join = tokio::task::spawn_blocking(move || {
-            idx.search_sync(&keyword, &repo_ids, limit, offset, filename_only)
+            idx.search_candidates_sync(&keyword, &repo_ids, limit, offset, filename_only)
         });
-        // Cap wall-clock time; the blocking thread may still run to completion
-        // but the HTTP request won't wait indefinitely for a slow query.
         match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
             Ok(res) => {
-                let hits = res.map_err(|e| {
+                let (candidates, total) = res.map_err(|e| {
                     AppError::internal(format!("indexer search task failed: {e}"))
                 })??;
                 let elapsed_ms = started.elapsed().as_millis();
@@ -1107,8 +1141,9 @@ impl TextIndexer {
                         limit,
                         offset,
                         filename_only,
-                        hits = hits.len(),
-                        "indexer search is slow"
+                        returned = candidates.len(),
+                        total,
+                        "indexer search candidates are slow"
                     );
                 } else {
                     tracing::debug!(
@@ -1118,11 +1153,12 @@ impl TextIndexer {
                         limit,
                         offset,
                         filename_only,
-                        hits = hits.len(),
-                        "indexer search"
+                        returned = candidates.len(),
+                        total,
+                        "indexer search candidates"
                     );
                 }
-                Ok(hits)
+                Ok((candidates, total))
             }
             Err(_) => {
                 tracing::warn!(
@@ -1131,46 +1167,52 @@ impl TextIndexer {
                     repos = repo_count,
                     "indexer search timed out"
                 );
-                Ok(Vec::new())
+                Ok((Vec::new(), 0))
             }
         }
     }
 
-    /// Synchronous core of [`TextIndexer::search`], run by callers on a blocking thread.
-    fn search_sync(
+    /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
+    ///
+    /// The result is aligned with `hits`; a hit without indexed content gets an
+    /// empty string. Prefix-only matches (which a [`SnippetGenerator`] cannot
+    /// highlight) fall back to the substring highlighter.
+    pub async fn content_highlights(
         &self,
         keyword: &str,
-        repo_ids: &[String],
-        limit: usize,
-        offset: usize,
-        filename_only: bool,
-    ) -> Result<Vec<IndexHit>, AppError> {
-        let started = Instant::now();
-        // Always reload: cheap, and needed to see documents committed by the
-        // debounce, the background committer, or an explicit commit() since the
-        // last search. The fsync is never on this read path.
-        if let Err(e) = self.reader.reload() {
-            tracing::warn!("search: reload failed: {e}");
+        hits: &[(String, String)],
+    ) -> Result<Vec<String>, AppError> {
+        if hits.is_empty() {
+            return Ok(Vec::new());
         }
-        let reader = self.reader.clone();
-        let searcher = reader.searcher();
-        let reload_ms = started.elapsed().as_millis();
+        let idx = self.clone();
+        let keyword = keyword.to_string();
+        let hits = hits.to_vec();
+        let hit_count = hits.len();
+        let join =
+            tokio::task::spawn_blocking(move || idx.content_highlights_sync(&keyword, &hits));
+        match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
+            Ok(res) => res
+                .map_err(|e| AppError::internal(format!("indexer highlight task failed: {e}")))?
+                .map_err(|e| AppError::internal(format!("indexer highlight failed: {e}"))),
+            Err(_) => {
+                tracing::warn!(hits = hit_count, "indexer highlight timed out");
+                Ok(vec![String::new(); hit_count])
+            }
+        }
+    }
+
+    /// The text part of a query: exact term matching via `QueryParser`; prefix
+    /// matching via `RegexQuery` (pattern `term.*`, no `^` anchor — Tantivy-fst's
+    /// automaton matches full term strings, so "case" matches "caseend").
+    fn text_query(&self, keyword: &str, filename_only: bool) -> Box<dyn tantivy::query::Query> {
+        use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery};
 
         let SchemaFields {
             filename: filename_field,
             content: content_field,
-            repo_id: repo_id_field,
-            fullpath: fullpath_field,
             ..
         } = self.fields;
-
-        // Combine: exact term matching via QueryParser; prefix matching via
-        // RegexQuery (pattern `term.*`, no `^` anchor — Tantivy-fst's automaton
-        // matches full term strings, so "case" matches "caseend"); plus a repo_id
-        // filter pushed down as a MUST so Tantivy only scores allowed repos.
-        use tantivy::query::{BooleanQuery, Occur, QueryParser, RegexQuery, TermQuery};
-        use tantivy::schema::IndexRecordOption;
-
         let query_fields: Vec<Field> = if filename_only {
             vec![filename_field]
         } else {
@@ -1178,8 +1220,8 @@ impl TextIndexer {
         };
         let query_parser = QueryParser::for_index(&self.index, query_fields);
         // Lenient parsing: invalid syntax (unbalanced quotes, field:foo, /regex/
-        // which is disabled by default) becomes a match-nothing subquery instead of
-        // a hard error, so garbage input yields an empty result set — the expected UX.
+        // which is disabled by default) becomes a match-nothing subquery instead
+        // of a hard error, so garbage input yields an empty result set.
         let (exact_query, _errors) = query_parser.parse_query_lenient(keyword);
 
         let mut subqueries: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
@@ -1200,10 +1242,7 @@ impl TextIndexer {
                     c => escaped.push(c),
                 }
             }
-            // `hello.*` matches any term starting with "hello". No `^` anchor —
-            // Tantivy-fst's regex automaton matches the full term string by design.
             let pattern = format!("{escaped}.*");
-
             let regex_fields: &[Field] = if filename_only {
                 &[filename_field]
             } else {
@@ -1216,19 +1255,52 @@ impl TextIndexer {
             }
         }
 
-        // `repo_ids` is guaranteed non-empty, so the query is always
-        // Must(text_or_prefix_match) AND Must(repo_id ∈ repo_ids). There is deliberately
-        // no "no filter" branch: an unscoped query would expose every repo's content.
-        let text_query: Box<dyn tantivy::query::Query> = if subqueries.len() == 1 {
+        if subqueries.len() == 1 {
             subqueries
                 .into_iter()
                 .next()
-                .map(|(_, q)| q)
+                .map(|(_, query)| query)
                 .expect("non-empty subqueries")
         } else {
             Box::new(BooleanQuery::new(subqueries))
-        };
+        }
+    }
 
+    fn search_candidates_sync(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        offset: usize,
+        filename_only: bool,
+    ) -> Result<(Vec<IndexCandidate>, u64), AppError> {
+        use tantivy::collector::Count;
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        let started = Instant::now();
+        // Always reload: cheap, and needed to see documents committed by the
+        // debounce, the background committer, or an explicit commit() since the
+        // last search. The fsync is never on this read path.
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("search: reload failed: {e}");
+        }
+        let reader = self.reader.clone();
+        let searcher = reader.searcher();
+        let reload_ms = started.elapsed().as_millis();
+
+        let SchemaFields {
+            repo_id: repo_id_field,
+            fullpath: fullpath_field,
+            status: status_field,
+            ..
+        } = self.fields;
+
+        let text_query = self.text_query(keyword, filename_only);
+
+        // `repo_ids` is guaranteed non-empty, so the query is always
+        // Must(text_match) AND Must(repo_id ∈ repo_ids). There is deliberately
+        // no "no filter" branch: an unscoped query would expose every repo.
         let repo_query: Box<dyn tantivy::query::Query> = if repo_ids.len() == 1 {
             Box::new(TermQuery::new(
                 tantivy::Term::from_field_text(repo_id_field, &repo_ids[0]),
@@ -1238,19 +1310,19 @@ impl TextIndexer {
             let repo_subqueries: Vec<(Occur, Box<dyn tantivy::query::Query>)> = repo_ids
                 .iter()
                 .map(|rid| {
-                    let tq: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
+                    let term_query: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
                         tantivy::Term::from_field_text(repo_id_field, rid),
                         IndexRecordOption::Basic,
                     ));
-                    (Occur::Should, tq)
+                    (Occur::Should, term_query)
                 })
                 .collect();
             Box::new(BooleanQuery::new(repo_subqueries))
         };
 
-        // Only documents that actually carry text are searchable: a "skipped" or "failed"
-        // document exists for its state alone and must not surface as a hit with no content.
-        let status_field = self.fields.status;
+        // Only documents that actually carry text are searchable: a "skipped" or
+        // "failed" document exists for its state alone and must not surface as a
+        // hit with no content.
         let status_query: Box<dyn tantivy::query::Query> = Box::new(TermQuery::new(
             tantivy::Term::from_field_text(status_field, DocStatus::Indexed.as_str()),
             IndexRecordOption::Basic,
@@ -1263,20 +1335,19 @@ impl TextIndexer {
         ]));
         let build_ms = started.elapsed().as_millis();
 
-        let top_docs = searcher
+        let (top_docs, total) = searcher
             .search(
                 &query,
-                &TopDocs::with_limit(limit + offset).order_by_score(),
+                &(TopDocs::with_limit(limit + offset).order_by_score(), Count),
             )
             .map_err(|e| AppError::internal(format!("search: {e}")))?;
         let search_ms = started.elapsed().as_millis();
 
-        let mut results: Vec<IndexHit> = Vec::new();
-        for (_score, doc_address) in top_docs.into_iter().skip(offset) {
+        let mut candidates: Vec<IndexCandidate> = Vec::with_capacity(limit);
+        for (score, doc_address) in top_docs.into_iter().skip(offset) {
             let doc = searcher
                 .doc::<TantivyDocument>(doc_address)
                 .map_err(|e| AppError::internal(format!("retrieve doc: {e}")))?;
-
             let repo_id = doc
                 .get_first(repo_id_field)
                 .and_then(|v| v.as_str())
@@ -1287,38 +1358,117 @@ impl TextIndexer {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let content = doc
-                .get_first(content_field)
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-
-            let content_highlight = build_content_highlight(content, keyword);
-
-            results.push(IndexHit {
+            candidates.push(IndexCandidate {
                 repo_id,
                 fullpath,
-                content_highlight,
+                score,
             });
-
-            if results.len() >= limit {
+            if candidates.len() >= limit {
                 break;
             }
         }
 
-        let total_ms = started.elapsed().as_millis();
         tracing::debug!(
             reload_ms,
             build_ms,
             search_ms,
-            materialize_ms = total_ms.saturating_sub(search_ms),
-            total_ms,
+            total,
             limit,
             offset,
             filename_only,
-            returned = results.len(),
-            "indexer search_sync"
+            returned = candidates.len(),
+            "indexer search_candidates_sync"
         );
-        Ok(results)
+        Ok((candidates, total as u64))
+    }
+
+    fn content_highlights_sync(
+        &self,
+        keyword: &str,
+        hits: &[(String, String)],
+    ) -> Result<Vec<String>, AppError> {
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+        use tantivy::snippet::SnippetGenerator;
+
+        let mut out = vec![String::new(); hits.len()];
+        if hits.is_empty() {
+            return Ok(out);
+        }
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("highlight: reload failed: {e}");
+        }
+        let reader = self.reader.clone();
+        let searcher = reader.searcher();
+        let SchemaFields {
+            repo_id: repo_id_field,
+            fullpath: fullpath_field,
+            content: content_field,
+            ..
+        } = self.fields;
+
+        let text_query = self.text_query(keyword, false);
+        let generator = SnippetGenerator::create(&searcher, &*text_query, content_field)
+            .map_err(|e| AppError::internal(format!("create snippet generator: {e}")))?;
+
+        // One query per chunk keeps the `should` clause count sane without a
+        // round trip per hit. 128 pairs is the same order as `doc_states`.
+        const CHUNK: usize = 128;
+        for (chunk_index, chunk) in hits.chunks(CHUNK).enumerate() {
+            let mut clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> =
+                Vec::with_capacity(chunk.len());
+            for (repo_id, fullpath) in chunk {
+                let pair: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+                    (
+                        Occur::Must,
+                        Box::new(TermQuery::new(
+                            tantivy::Term::from_field_text(repo_id_field, repo_id),
+                            IndexRecordOption::Basic,
+                        )) as Box<dyn tantivy::query::Query>,
+                    ),
+                    (
+                        Occur::Must,
+                        Box::new(TermQuery::new(
+                            tantivy::Term::from_field_text(fullpath_field, fullpath),
+                            IndexRecordOption::Basic,
+                        )) as Box<dyn tantivy::query::Query>,
+                    ),
+                ]));
+                clauses.push((Occur::Should, pair));
+            }
+            let query = BooleanQuery::new(clauses);
+            let docs = searcher
+                .search(&query, &TopDocs::with_limit(chunk.len()).order_by_score())
+                .map_err(|e| AppError::internal(format!("highlight search: {e}")))?;
+            let mut contents: std::collections::HashMap<(String, String), String> =
+                std::collections::HashMap::new();
+            for (_score, doc_address) in docs {
+                let doc = searcher
+                    .doc::<TantivyDocument>(doc_address)
+                    .map_err(|e| AppError::internal(format!("highlight retrieve doc: {e}")))?;
+                let Some(repo_id) = doc.get_first(repo_id_field).and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(fullpath) = doc.get_first(fullpath_field).and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let content = doc
+                    .get_first(content_field)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                contents.insert(
+                    (repo_id.to_string(), fullpath.to_string()),
+                    content.to_string(),
+                );
+            }
+            for (offset_in_chunk, key) in chunk.iter().enumerate() {
+                if let Some(content) = contents.get(key) {
+                    out[chunk_index * CHUNK + offset_in_chunk] =
+                        render_content_highlight(&generator, content, keyword);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Delete all documents matching `(repo_id, fullpath)`.
@@ -1651,6 +1801,38 @@ fn find_first_match(hay: &str, hay_lower: &str, terms: &[String]) -> Option<usiz
         }
     }
     best
+}
+
+/// Whether a keyword/repo pair may be handed to the query path at all.
+fn search_input_is_usable(keyword: &str, repo_ids: &[String]) -> bool {
+    !keyword.trim().is_empty() && !repo_ids.is_empty() && keyword.len() <= MAX_SEARCH_KEYWORD_LEN
+}
+
+/// Render one hit's content snippet from the analyzer-aware generator.
+///
+/// `SnippetGenerator` does not highlight regex-prefix matches (regex queries
+/// expose no terms), so an empty snippet falls back to the substring
+/// highlighter, which is what the prefix fallback needs. The fragment's byte
+/// range decides the `…` markers so a truncated window looks like before.
+fn render_content_highlight(
+    generator: &tantivy::snippet::SnippetGenerator,
+    content: &str,
+    keyword: &str,
+) -> String {
+    let mut snippet = generator.snippet(content);
+    if snippet.is_empty() {
+        return build_content_highlight(content, keyword);
+    }
+    snippet.set_snippet_prefix_postfix("<mark>", "</mark>");
+    let range = snippet.fragment_range();
+    let mut html = snippet.to_html();
+    if range.start > 0 {
+        html.insert(0, '…');
+    }
+    if range.end < content.len() {
+        html.push('…');
+    }
+    html
 }
 
 /// Build an HTML snippet from `content` highlighting matches of any
@@ -2123,6 +2305,37 @@ mod tests {
                 .contains("<mark>测试文档</mark>"),
             "CJK match should be highlighted, got {:?}",
             results[0].content_highlight
+        );
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_snippet_is_escaped_and_keeps_ellipsis() -> Result<(), AppError> {
+        let dir = tempfile::tempdir().unwrap();
+        let indexer = TextIndexer::new(dir.path())?;
+        let mut content = "x ".repeat(200);
+        content.push_str("<b>needle</b>");
+        content.push_str(&" y".repeat(200));
+        indexer.index_file("repo-1", "/long.txt", "long.txt", &content)?;
+        indexer.commit()?;
+
+        let results = indexer
+            .search("needle", &["repo-1".to_string()], 10, 0, false)
+            .await?;
+        assert_eq!(results.len(), 1);
+        let highlight = &results[0].content_highlight;
+        assert!(
+            highlight.starts_with('…') && highlight.ends_with('…'),
+            "a truncated snippet keeps both ellipsis markers, got {highlight:?}"
+        );
+        assert!(
+            highlight.contains("&lt;b&gt;") && highlight.contains("&lt;/b&gt;"),
+            "document markup must be escaped, got {highlight:?}"
+        );
+        assert!(
+            highlight.contains("<mark>needle</mark>"),
+            "the matched term is wrapped in <mark>, got {highlight:?}"
         );
 
         Ok(())

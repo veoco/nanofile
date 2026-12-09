@@ -886,6 +886,28 @@ async fn test_v21_dir_recursive_invalid_params() {
     assert_eq!(resp.status(), 400);
 }
 
+/// A missing library is a 404, matching the reference server: the route takes a
+/// library id, not a search scope keyword.
+#[tokio::test]
+async fn test_search_file_missing_library_is_404() {
+    let f = TestFixture::new().await;
+
+    for repo_id in [
+        "00000000-0000-0000-0000-000000000000",
+        // A scope keyword is not a library id.
+        "all",
+    ] {
+        let resp = f
+            .client
+            .get(
+                &format!("/api/v2.1/search-file/?repo_id={repo_id}&q=anything"),
+                Some(&f.api_token),
+            )
+            .await;
+        assert_eq!(resp.status(), 404, "repo_id={repo_id} must be a 404");
+    }
+}
+
 /// `/api/v2.1/search-file/` collects the whole budgeted match set, not one page of it: it used to
 /// ask the search service for a "page" and then discard the pagination, which clamped the result at
 /// the 100-entry page size instead of the 200-entry search budget.
