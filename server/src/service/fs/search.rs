@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::domain::permission::RepoScope;
 use crate::repository::Repositories;
@@ -10,6 +11,10 @@ use infra::serialization::S_IFDIR;
 /// Cap the total result set so a huge repo can't force a full-tree walk (and unbounded memory) on
 /// every search. Phase 1 (content) and Phase 2 (filename) share this budget.
 const MAX_SEARCH_RESULTS: usize = 200;
+
+/// A search slower than this logs at WARN. Diagnostic only: the hard timeout is enforced by the
+/// indexer query path, and the walk is bounded by `MAX_SEARCH_RESULTS`.
+const SLOW_SEARCH_WARN_MS: u128 = 300;
 
 /// Largest page size the search endpoint accepts.
 ///
@@ -121,6 +126,8 @@ impl SearchService {
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        let started = Instant::now();
+        let query_len = q.len();
 
         let repo_ids = self
             .get_accessible_repo_ids(req.user_id, req.search_repo, req.repo_scope)
@@ -129,12 +136,15 @@ impl SearchService {
         // to the indexer as "no filter" (that leaked every repo's filenames and content snippets).
         // The indexer also fails closed on an empty list; this early return keeps it explicit here.
         let has_accessible_repos = !repo_ids.is_empty();
+        let repo_count = repo_ids.len();
+        let scope_ms = started.elapsed().as_millis();
 
         let mut seen = std::collections::HashSet::new();
         let mut all_results: Vec<FileSearchResult> = Vec::new();
 
         // Phase 0: tag names and the people-tag aliases. This runs before full
         // text so an exact tag hit is not pushed out by content matches.
+        let tag_started = Instant::now();
         if has_accessible_repos && !req.filename_only && all_results.len() < MAX_SEARCH_RESULTS {
             let alias_keys = tag_keys_for_query(q);
             let q_lower = q.to_lowercase();
@@ -200,10 +210,13 @@ impl SearchService {
                 }
             }
         }
+        let tag_ms = tag_started.elapsed().as_millis();
 
         // Phase 1: full-text (content) search via Tantivy, in full-text mode only. Filename-only
         // mode skips it because the FS tree walk below is the authoritative filename matcher and
         // covers binary files the index never sees.
+        let index_started = Instant::now();
+        let mut index_hits = 0usize;
         if has_accessible_repos
             && !req.filename_only
             && let Some(indexer) = &self.indexer
@@ -213,6 +226,7 @@ impl SearchService {
                 .await
             {
                 Ok(ft_results) => {
+                    index_hits = ft_results.len();
                     // Unique hits grouped by repo, so the repo record + head commit are resolved
                     // once per repo and all hit paths in a shared batched walk.
                     let mut unique_hits: Vec<crate::indexer::IndexHit> = Vec::new();
@@ -265,6 +279,8 @@ impl SearchService {
                 }
             }
         }
+        let index_ms = index_started.elapsed().as_millis();
+        let after_index = all_results.len();
 
         // Phase 2: filename search via FS tree walk — always run, since it is the only complete
         // filename matcher (covers binary/non-indexed files and does true substring matching).
@@ -296,6 +312,7 @@ impl SearchService {
 
         // Phase 2 only tops up the budget left over from Phase 1; once the cap is reached the walk
         // stops, so a huge repo cannot force a full traversal on every search.
+        let walk_started = Instant::now();
         let phase2_budget = MAX_SEARCH_RESULTS.saturating_sub(all_results.len());
         if phase2_budget > 0 {
             for repo_id in &repo_ids {
@@ -328,6 +345,40 @@ impl SearchService {
         }
 
         all_results.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
+        let elapsed_ms = started.elapsed().as_millis();
+        let walk_ms = walk_started.elapsed().as_millis();
+        let walk_hits = all_results.len().saturating_sub(after_index);
+        if elapsed_ms >= SLOW_SEARCH_WARN_MS {
+            tracing::warn!(
+                elapsed_ms,
+                query_len,
+                repos = repo_count,
+                scope_ms,
+                tag_ms,
+                index_ms,
+                walk_ms,
+                index_hits,
+                walk_hits,
+                results = all_results.len(),
+                filename_only = req.filename_only,
+                "search is slow"
+            );
+        } else {
+            tracing::debug!(
+                elapsed_ms,
+                query_len,
+                repos = repo_count,
+                scope_ms,
+                tag_ms,
+                index_ms,
+                walk_ms,
+                index_hits,
+                walk_hits,
+                results = all_results.len(),
+                filename_only = req.filename_only,
+                "search"
+            );
+        }
         Ok(all_results)
     }
 

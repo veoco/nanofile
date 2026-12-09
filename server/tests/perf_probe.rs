@@ -196,3 +196,113 @@ async fn probe_http_listing_and_history() {
         println!("perf http_scenario_rss: before={before} KiB after={after} KiB");
     }
 }
+
+/// Directory size in bytes, for reporting what the index costs on disk.
+fn dir_size(path: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => total += dir_size(&entry.path()),
+            Ok(_) => total += entry.metadata().map(|m| m.len()).unwrap_or(0),
+            Err(_) => {}
+        }
+    }
+    total
+}
+
+/// Search-path probe: index N synthetic documents directly (no HTTP, no
+/// extraction), then measure representative query shapes. This is the baseline
+/// the search refactor is measured against; `PERF_SEARCH_DOCS` overrides the
+/// corpus size (default 5,000, bounded).
+#[tokio::test]
+#[ignore = "manual performance probe"]
+async fn probe_search_queries() {
+    use server::indexer::{DocMeta, TextIndexer};
+
+    const ITERATIONS: usize = 30;
+
+    let docs: usize = std::env::var("PERF_SEARCH_DOCS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(5_000);
+    assert!(docs <= 50_000, "keep the probe bounded");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let indexer = TextIndexer::new(dir.path()).expect("create indexer");
+    let repos = ["repo-alpha", "repo-beta"];
+
+    let start = Instant::now();
+    for i in 0..docs {
+        let repo = repos[i % repos.len()];
+        let content = format!(
+            "document {i} 这是一个测试文档的内容 performance index search words 搜索性能测试 \
+             alpha beta gamma delta epsilon"
+        );
+        indexer
+            .index_file_with_meta(
+                repo,
+                &format!("/dir-{:02}/file-{i:06}.txt", i % 50),
+                &format!("file-{i:06}.txt"),
+                &content,
+                &DocMeta::indexed(format!("fs-{i}")),
+            )
+            .expect("index document");
+    }
+    indexer.commit().expect("commit");
+    report("search_index_build", start.elapsed(), docs as u64, "docs");
+    println!(
+        "perf search_index_size: {} KiB",
+        dir_size(dir.path()) / 1024
+    );
+
+    let all_repos: Vec<String> = repos.iter().map(|repo| repo.to_string()).collect();
+    let one_repo: Vec<String> = vec![repos[0].to_string()];
+    let scenarios: [(&str, &str, bool, &[String]); 8] = [
+        ("cjk_phrase", "测试文档", false, all_repos.as_slice()),
+        ("cjk_single", "测", false, all_repos.as_slice()),
+        ("english_word", "performance", false, all_repos.as_slice()),
+        ("english_prefix", "perf", false, all_repos.as_slice()),
+        (
+            "multi_term",
+            "index performance",
+            false,
+            all_repos.as_slice(),
+        ),
+        ("common_term", "document", false, all_repos.as_slice()),
+        ("repo_scoped", "document", false, one_repo.as_slice()),
+        ("filename_only", "file-0001", true, all_repos.as_slice()),
+    ];
+
+    for (name, query, filename_only, repo_ids) in scenarios {
+        // Warm the query once so the p50/p95 cover steady state, not first-use
+        // mmap/page-cache cost.
+        let hits = indexer
+            .search(query, repo_ids, 200, 0, filename_only)
+            .await
+            .expect("warmup search")
+            .len();
+        assert!(hits > 0, "scenario {name} produced no hits");
+
+        let mut samples = Vec::with_capacity(ITERATIONS);
+        for _ in 0..ITERATIONS {
+            let start = Instant::now();
+            let results = indexer
+                .search(query, repo_ids, 200, 0, filename_only)
+                .await
+                .expect("search");
+            samples.push(start.elapsed());
+            std::hint::black_box(results);
+        }
+        samples.sort_unstable();
+        let p50 = samples[samples.len() / 2].as_secs_f64() * 1000.0;
+        let p95 = samples[(samples.len() * 95) / 100].as_secs_f64() * 1000.0;
+        println!(
+            "perf search_{name}: p50={p50:.2} ms p95={p95:.2} ms hits={hits} rss={}",
+            rss_kib().map_or("n/a".to_string(), |kib| format!("{kib} KiB"))
+        );
+    }
+}

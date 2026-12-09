@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tantivy::Index;
 use tantivy::ReloadPolicy;
@@ -79,6 +79,11 @@ const REQUIRED_FIELDS: &[&str] = &[
 /// or unreadable file is not re-read on every pass (its extractor version is
 /// stamped current, so that check alone cannot hold it back).
 pub const FAILED_RETRY_AFTER_SECS: i64 = 3600;
+
+/// A search slower than this logs at WARN, so a regression is visible without
+/// turning every query into a log line. The number is a diagnostic threshold,
+/// not a timeout: the timeout lives in [`TextIndexer::search`].
+const SLOW_SEARCH_WARN_MS: u128 = 300;
 
 /// What the index recorded about a file, independent of its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1075,11 +1080,14 @@ impl TextIndexer {
             return Ok(Vec::new());
         }
         let idx = self.clone();
+        let keyword_len = keyword.len();
+        let repo_count = repo_ids.len();
         let keyword = keyword.to_string();
         let repo_ids = repo_ids.to_vec();
         // The query build, search and highlight are CPU-bound and run on the
         // calling thread (Tantivy's default executor is single-threaded), so
         // offload them to the blocking pool rather than occupy an async worker.
+        let started = Instant::now();
         let join = tokio::task::spawn_blocking(move || {
             idx.search_sync(&keyword, &repo_ids, limit, offset, filename_only)
         });
@@ -1087,10 +1095,42 @@ impl TextIndexer {
         // but the HTTP request won't wait indefinitely for a slow query.
         match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
             Ok(res) => {
-                res.map_err(|e| AppError::internal(format!("indexer search task failed: {e}")))?
+                let hits = res.map_err(|e| {
+                    AppError::internal(format!("indexer search task failed: {e}"))
+                })??;
+                let elapsed_ms = started.elapsed().as_millis();
+                if elapsed_ms >= SLOW_SEARCH_WARN_MS {
+                    tracing::warn!(
+                        elapsed_ms,
+                        query_len = keyword_len,
+                        repos = repo_count,
+                        limit,
+                        offset,
+                        filename_only,
+                        hits = hits.len(),
+                        "indexer search is slow"
+                    );
+                } else {
+                    tracing::debug!(
+                        elapsed_ms,
+                        query_len = keyword_len,
+                        repos = repo_count,
+                        limit,
+                        offset,
+                        filename_only,
+                        hits = hits.len(),
+                        "indexer search"
+                    );
+                }
+                Ok(hits)
             }
             Err(_) => {
-                tracing::warn!("indexer search timed out");
+                tracing::warn!(
+                    elapsed_ms = started.elapsed().as_millis(),
+                    query_len = keyword_len,
+                    repos = repo_count,
+                    "indexer search timed out"
+                );
                 Ok(Vec::new())
             }
         }
@@ -1105,6 +1145,7 @@ impl TextIndexer {
         offset: usize,
         filename_only: bool,
     ) -> Result<Vec<IndexHit>, AppError> {
+        let started = Instant::now();
         // Always reload: cheap, and needed to see documents committed by the
         // debounce, the background committer, or an explicit commit() since the
         // last search. The fsync is never on this read path.
@@ -1113,6 +1154,7 @@ impl TextIndexer {
         }
         let reader = self.reader.clone();
         let searcher = reader.searcher();
+        let reload_ms = started.elapsed().as_millis();
 
         let SchemaFields {
             filename: filename_field,
@@ -1219,6 +1261,7 @@ impl TextIndexer {
             (Occur::Must, repo_query),
             (Occur::Must, status_query),
         ]));
+        let build_ms = started.elapsed().as_millis();
 
         let top_docs = searcher
             .search(
@@ -1226,6 +1269,7 @@ impl TextIndexer {
                 &TopDocs::with_limit(limit + offset).order_by_score(),
             )
             .map_err(|e| AppError::internal(format!("search: {e}")))?;
+        let search_ms = started.elapsed().as_millis();
 
         let mut results: Vec<IndexHit> = Vec::new();
         for (_score, doc_address) in top_docs.into_iter().skip(offset) {
@@ -1261,6 +1305,19 @@ impl TextIndexer {
             }
         }
 
+        let total_ms = started.elapsed().as_millis();
+        tracing::debug!(
+            reload_ms,
+            build_ms,
+            search_ms,
+            materialize_ms = total_ms.saturating_sub(search_ms),
+            total_ms,
+            limit,
+            offset,
+            filename_only,
+            returned = results.len(),
+            "indexer search_sync"
+        );
         Ok(results)
     }
 
