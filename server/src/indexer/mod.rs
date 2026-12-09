@@ -1526,7 +1526,7 @@ impl TextIndexer {
     /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
     ///
     /// The result is aligned with `hits`; a hit without indexed content gets an
-    /// empty string. Prefix-only matches (which a [`SnippetGenerator`] cannot
+    /// empty string. Prefix-only matches (which a `SnippetGenerator` cannot
     /// highlight) fall back to the substring highlighter.
     pub async fn content_highlights(
         &self,
