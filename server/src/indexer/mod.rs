@@ -1499,6 +1499,30 @@ impl TextIndexer {
         }
     }
 
+    /// Typo-tolerant candidate lookup: one edit on whole terms, used only when
+    /// the exact query found nothing.
+    pub async fn search_fuzzy(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        let Some(keyword) = fuzzy_keyword(keyword) else {
+            return Ok(Vec::new());
+        };
+        if repo_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let idx = self.clone();
+        let repo_ids = repo_ids.to_vec();
+        tokio::task::spawn_blocking(move || {
+            idx.search_fuzzy_sync(&keyword, &repo_ids, limit, filename_only)
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("indexer fuzzy task failed: {e}")))?
+    }
+
     /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
     ///
     /// The result is aligned with `hits`; a hit without indexed content gets an
@@ -1823,6 +1847,83 @@ impl TextIndexer {
             "indexer search_candidates_sync"
         );
         Ok((candidates, total as u64))
+    }
+
+    fn search_fuzzy_sync(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        use tantivy::query::{BooleanQuery, FuzzyTermQuery, Occur, TermQuery, TermSetQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("fuzzy search: reload failed: {e}");
+        }
+        let searcher = self.reader.searcher();
+        let content_fuzzy: Box<dyn tantivy::query::Query> = Box::new(FuzzyTermQuery::new(
+            tantivy::Term::from_field_text(self.fields.content, keyword),
+            1,
+            true,
+        ));
+        let content_clause: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+            (Occur::Must, content_fuzzy),
+            (
+                Occur::Must,
+                Box::new(TermQuery::new(
+                    tantivy::Term::from_field_text(self.fields.status, DocStatus::Indexed.as_str()),
+                    IndexRecordOption::Basic,
+                )),
+            ),
+        ]));
+        let filename_fuzzy: Box<dyn tantivy::query::Query> = Box::new(FuzzyTermQuery::new(
+            tantivy::Term::from_field_text(self.fields.filename, keyword),
+            1,
+            true,
+        ));
+        let text_query: Box<dyn tantivy::query::Query> = if filename_only {
+            filename_fuzzy
+        } else {
+            Box::new(BooleanQuery::new(vec![
+                (Occur::Should, content_clause),
+                (Occur::Should, filename_fuzzy),
+            ]))
+        };
+        let repo_terms: Vec<tantivy::Term> = repo_ids
+            .iter()
+            .map(|repo_id| tantivy::Term::from_field_text(self.fields.repo_id, repo_id))
+            .collect();
+        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+            (Occur::Must, text_query),
+            (Occur::Must, Box::new(TermSetQuery::new(repo_terms))),
+        ]));
+        let top_docs = searcher
+            .search(&query, &TopDocs::with_limit(limit).order_by_score())
+            .map_err(|e| AppError::internal(format!("fuzzy search: {e}")))?;
+        let mut out = Vec::with_capacity(top_docs.len());
+        for (score, address) in top_docs {
+            let doc = searcher
+                .doc::<TantivyDocument>(address)
+                .map_err(|e| AppError::internal(format!("fuzzy retrieve doc: {e}")))?;
+            let repo_id = doc
+                .get_first(self.fields.repo_id)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let fullpath = doc
+                .get_first(self.fields.fullpath)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(IndexCandidate {
+                repo_id,
+                fullpath,
+                score,
+            });
+        }
+        Ok(out)
     }
 
     fn content_highlights_sync(
@@ -2300,6 +2401,19 @@ fn fast_i64(
         .i64(field_name)
         .ok()?
         .first(address.doc_id)
+}
+
+/// A single ASCII word long enough for one edit to be a typo rather than a
+/// different word.
+fn fuzzy_keyword(keyword: &str) -> Option<String> {
+    let keyword = keyword.trim();
+    if !(4..=32).contains(&keyword.len()) {
+        return None;
+    }
+    keyword
+        .chars()
+        .all(|c| c.is_ascii_alphabetic())
+        .then(|| keyword.to_ascii_lowercase())
 }
 
 /// The one Han/Kana character a query asks for, if that is all it is.
@@ -3228,6 +3342,33 @@ mod highlight_regression_tests {
 #[cfg(test)]
 mod document_state_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fuzzy_search_tolerates_one_typo() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_file(
+            "repo-1",
+            "/guide.txt",
+            "guide.txt",
+            "installation instructions",
+        )?;
+        indexer.commit()?;
+
+        let repos = vec!["repo-1".to_string()];
+        let hits = indexer
+            .search_fuzzy("instalation", &repos, 10, false)
+            .await?;
+        assert_eq!(hits.len(), 1, "one missing letter must still match");
+        assert_eq!(hits[0].fullpath, "/guide.txt");
+        assert!(
+            indexer
+                .search_fuzzy("完全不同的词", &repos, 10, false)
+                .await?
+                .is_empty(),
+            "the fallback only handles single ASCII words"
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn query_filters_restrict_candidates() -> Result<(), AppError> {

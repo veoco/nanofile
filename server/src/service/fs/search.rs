@@ -350,57 +350,8 @@ impl SearchService {
             {
                 Ok((candidates, _total)) => {
                     index_hits = candidates.len();
-                    // Unique hits grouped by repo, so the repo record + head commit are resolved
-                    // once per repo and all hit paths in a shared batched walk. Content snippets are
-                    // materialized only for the page a caller returns (see
-                    // [`SearchService::materialize_highlights`]).
-                    let mut unique_hits: Vec<crate::indexer::IndexCandidate> = Vec::new();
-                    for hit in candidates {
-                        if seen.insert((hit.repo_id.clone(), hit.fullpath.clone())) {
-                            unique_hits.push(hit);
-                        }
-                    }
-
-                    let mut by_repo: std::collections::HashMap<String, Vec<usize>> =
-                        std::collections::HashMap::new();
-                    for (idx, hit) in unique_hits.iter().enumerate() {
-                        by_repo.entry(hit.repo_id.clone()).or_default().push(idx);
-                    }
-
-                    for (found_repo_id, indices) in by_repo {
-                        let head = match crate::fs::core::repo_head(&self.repos, &found_repo_id)
-                            .await
-                        {
-                            Ok(head)
-                                if head.head_commit_id.is_some() && head.root_id != EMPTY_SHA1 =>
-                            {
-                                head
-                            }
-                            _ => continue,
-                        };
-
-                        let fullpaths: Vec<String> = indices
-                            .iter()
-                            .map(|&i| unique_hits[i].fullpath.clone())
-                            .collect();
-                        let highlights = vec![String::new(); fullpaths.len()];
-                        let metas = self
-                            .resolve_file_metadata_batch(
-                                &found_repo_id,
-                                &head.repo.name,
-                                &head.root_id,
-                                &fullpaths,
-                                &highlights,
-                            )
-                            .await;
-                        for (index, meta) in indices.iter().zip(metas) {
-                            if let Some(mut hit) = meta {
-                                hit.score = unique_hits[*index].score;
-                                hit.source = 1;
-                                all_results.push(hit);
-                            }
-                        }
-                    }
+                    self.add_index_candidates(candidates, &mut seen, &mut all_results, 1, &filters)
+                        .await;
                 }
                 Err(e) => {
                     tracing::warn!("Tantivy search failed: {e}");
@@ -408,6 +359,21 @@ impl SearchService {
             }
         }
         let index_ms = index_started.elapsed().as_millis();
+
+        // Exact and prefix matching found nothing: try one edit on a single
+        // ASCII word (a typo), before the tree walk. Filename-only queries still
+        // get fuzzy filename terms; content is only searched in full mode.
+        if all_results.is_empty()
+            && has_accessible_repos
+            && let Some(indexer) = &self.indexer
+            && let Some(fuzzy) = fuzzy_keyword(q)
+            && let Ok(candidates) = indexer
+                .search_fuzzy(&fuzzy, &repo_ids, MAX_SEARCH_RESULTS, req.filename_only)
+                .await
+        {
+            self.add_index_candidates(candidates, &mut seen, &mut all_results, 1, &filters)
+                .await;
+        }
         let after_index = all_results.len();
 
         // Phase 2: the tree walk is the safety net, not the primary filename
@@ -541,6 +507,60 @@ impl SearchService {
             );
         }
         Ok(all_results)
+    }
+
+    /// Resolve scored index candidates into hit records, deduplicating against
+    /// the hits already collected and applying the filters the query path cannot
+    /// see (the fuzzy fallback).
+    async fn add_index_candidates(
+        &self,
+        candidates: Vec<crate::indexer::IndexCandidate>,
+        seen: &mut std::collections::HashSet<(String, String)>,
+        all_results: &mut Vec<FileSearchResult>,
+        source: u8,
+        filters: &crate::indexer::QueryFilters,
+    ) {
+        let mut unique_hits: Vec<crate::indexer::IndexCandidate> = Vec::new();
+        for hit in candidates {
+            if seen.insert((hit.repo_id.clone(), hit.fullpath.clone())) {
+                unique_hits.push(hit);
+            }
+        }
+        let mut by_repo: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (idx, hit) in unique_hits.iter().enumerate() {
+            by_repo.entry(hit.repo_id.clone()).or_default().push(idx);
+        }
+
+        for (found_repo_id, indices) in by_repo {
+            let head = match crate::fs::core::repo_head(&self.repos, &found_repo_id).await {
+                Ok(head) if head.head_commit_id.is_some() && head.root_id != EMPTY_SHA1 => head,
+                _ => continue,
+            };
+            let fullpaths: Vec<String> = indices
+                .iter()
+                .map(|&i| unique_hits[i].fullpath.clone())
+                .collect();
+            let highlights = vec![String::new(); fullpaths.len()];
+            let metas = self
+                .resolve_file_metadata_batch(
+                    &found_repo_id,
+                    &head.repo.name,
+                    &head.root_id,
+                    &fullpaths,
+                    &highlights,
+                )
+                .await;
+            for (index, meta) in indices.iter().zip(metas) {
+                if let Some(mut hit) = meta {
+                    hit.score = unique_hits[*index].score;
+                    hit.source = source;
+                    if hit_matches_filters(&hit, filters) {
+                        all_results.push(hit);
+                    }
+                }
+            }
+        }
     }
 
     /// Resolve the categories one search may see and the labels its results carry.
@@ -810,6 +830,18 @@ impl SearchService {
         }
         results
     }
+}
+
+/// A single ASCII word long enough that one edit is a typo, not another word.
+fn fuzzy_keyword(query: &str) -> Option<String> {
+    let query = query.trim();
+    if !(4..=32).contains(&query.len()) {
+        return None;
+    }
+    query
+        .chars()
+        .all(|c| c.is_ascii_alphabetic())
+        .then(|| query.to_ascii_lowercase())
 }
 
 /// Whether a resolved hit satisfies the push-down filters. The index query

@@ -101,6 +101,12 @@ entries are selected. `POST /api/reindex/` rebuilds a single library: its body i
 There is no whole-site endpoint; rebuild each library in turn, or set
 `index.backfill_enabled` and restart the server to backfill every library.
 
+Search reads the index first: filenames, directories and extracted text all come
+from it, with a bounded tree walk only as the fallback while an upload's pending
+document or the first backfill pass is not there yet. A file whose name is missing
+from results is usually waiting for that pass; a file whose content is missing has
+not been extracted (check the sandbox) or was recorded as unsupported.
+
 Indexing depends on document extraction inside the sandbox (PDF, Office, images,
 …). While the sandbox is off, documents are not indexed — they are recorded as
 retryable and picked up once it is back on. See [Sandbox](/guide/admin/sandbox).

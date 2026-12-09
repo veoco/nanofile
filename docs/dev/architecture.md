@@ -142,6 +142,38 @@ work; a flow that must be atomic gets a narrow method instead. Work that is
 allowed to lag (activity logging, index scheduling) stays best-effort after the
 transaction.
 
+## Search pipeline
+
+The search index is a Tantivy index under the state directory, owned by
+`indexer::TextIndexer`. Its schema stores one document per path: a unique
+`doc_key` (`repo_id` + `fullpath`), the repo id, the path, the basename, the
+extracted content and three analyzed forms of it — Han/Kana bigrams plus Latin
+words, a character sequence for filename substring matching, and Han/Kana
+unigrams so a single character anywhere in a run is findable. Every analyzer
+shares one normalization filter (NFC, full-width folding, Greek sigma, Arabic and
+Hebrew diacritics), so indexed and queried spellings meet. Fast fields carry the
+state (`fs_id`, extractor version, status, attempt time) and the filter values
+(`is_dir`, mtime, size, suffix); reading a document's state never decodes its
+stored content.
+
+Writes go through `service::index::IndexScheduler`, which coalesces work from
+uploads, sync commits, renames and directory deletes. A new upload first writes a
+filename-only pending document, so the name is searchable before extraction
+finishes; extraction replaces it. Directories get a document of their own.
+A background pass reconciles every library against HEAD, deletes stale documents
+and fills what is missing; a commit batches pending operations by count and quiet
+time so a backfill does not create one segment per file.
+
+`SearchService` is the single read path for the JSON endpoints and the Web UI. It
+resolves the caller's libraries (owner, membership and public visibility),
+pushes the scope, path, object-type, suffix, time and size filters into the index
+query, resolves hit paths against HEAD for metadata, and materializes snippets
+only for the page being returned. A bounded tree walk runs only while the index
+cannot fill the result budget (a fresh upload, the first pass after an upgrade);
+a one-edit fallback follows an exact miss for a single ASCII word.
+`/api2/search/` and `/api/v2.1/search-file/` shape this result set for the Seafile
+clients. Group sharing and per-folder permissions are not modelled.
+
 ## Background tasks
 
 `tasks` is one registry of jobs, one bounded run store and one executor. Work

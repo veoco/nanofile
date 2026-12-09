@@ -73,9 +73,9 @@ async fn body_and_query_repository_ids_cannot_escape_a_bound_key() {
             Some(&key),
         )
         .await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["results"], json!([]), "search crossed the key scope");
+    // A key bound to other libraries is rejected for a named library it cannot
+    // read, rather than silently returning an empty page.
+    assert_eq!(resp.status(), 403);
 
     let resp = f
         .client

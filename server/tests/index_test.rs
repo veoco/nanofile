@@ -1228,6 +1228,47 @@ async fn test_invalid_query_syntax_returns_empty_not_500() {
     }
 }
 
+/// A single typo in an English content word still finds the document through
+/// the one-edit fallback, once the exact pass came back empty.
+#[tokio::test]
+async fn test_typo_fallback_finds_content() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+    assert_eq!(
+        f.client
+            .upload_file(
+                token,
+                &f.repo_id,
+                "/",
+                "installation-guide.txt",
+                b"installation instructions for the server",
+            )
+            .await
+            .status(),
+        200
+    );
+    let indexer = f.server.state.text_indexer().expect("indexer").clone();
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            indexer
+                .get_indexed_content(&f.repo_id, "/installation-guide.txt")
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .await,
+        "the exact word must be committed to the index first"
+    );
+
+    let hits = search_results(&f, token, "instalation").await;
+    assert!(
+        !hits.is_empty(),
+        "a one-letter typo should fall back to fuzzy matching"
+    );
+    assert_eq!(hits[0]["name"], "installation-guide.txt");
+}
+
 /// Overly long keyword should return 200 with empty results, not reach Tantivy.
 #[tokio::test]
 async fn test_overlong_keyword_returns_empty() {
