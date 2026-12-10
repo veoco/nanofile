@@ -1239,7 +1239,7 @@ async fn test_search_shows_results() {
         "each result should render its clickable folder path"
     );
     assert!(
-        body.contains("name=\"sort\""),
+        body.contains("js-search-sort-opt") && body.contains("data-sort=\"\""),
         "the result order control should be rendered"
     );
 }
@@ -1384,6 +1384,18 @@ async fn test_search_page_navigation_is_rendered_from_the_url() {
         page1.contains("1–20 of 21"),
         "the pager should report the visible range"
     );
+    assert!(
+        page1.contains("js-search-sort-opt") && page1.contains("data-sort-value=\"modified\""),
+        "the result header should render the segmented sort control"
+    );
+    assert!(
+        page1.contains("data-sort=\"\""),
+        "the initial relevance order must be exposed to the JS sort control"
+    );
+    assert!(
+        !page1.contains("js-search-more") && !page1.contains("nf-srh-act"),
+        "result rows no longer carry the overflow action menu"
+    );
 
     let page2 = client
         .get(format!(
@@ -1422,6 +1434,10 @@ async fn test_search_page_navigation_is_rendered_from_the_url() {
     assert!(
         filtered.contains("search_ftypes=text&#38;page=2"),
         "page links must carry the active filters"
+    );
+    assert!(
+        filtered.contains("search_ftypes=text&#38;sort=modified"),
+        "the modified-sort link must carry the active filters"
     );
 }
 
@@ -2248,8 +2264,8 @@ async fn test_search_page_and_api_report_the_same_hits() {
         .text()
         .await
         .unwrap();
-    // Each rendered row carries the path it represents; the row's action
-    // button repeats it, so parse only the row element itself.
+    // Each rendered row carries the path it represents; parse only the row
+    // element itself so result metadata cannot add another candidate.
     let mut from_page: Vec<String> = body
         .match_indices("<li class=\"nf-srh\"")
         .filter_map(|(index, _)| {

@@ -73,13 +73,17 @@
         <div class="nf-search-summary">
             <p class="nf-search-count js-search-count" aria-live="polite" data-total="{{ total }}">{{ total }} {% if total == 1 %}{{ t.tr("search.result_singular") }}{% else %}{{ t.tr("search.results_unit") }}{% endif %}</p>
             <p class="nf-search-capped js-search-capped{% if !total_capped %} hidden{% endif %}">{{ t.tr("search.capped") }}</p>
-            <label class="nf-search-sort">
-                <span>{{ t.tr("search.sort") }}</span>
-                <select id="search-sort" name="sort" form="search-form" aria-label="{{ t.tr("search.sort") }}">
-                    <option value="relevance" {% if search_sort.is_empty() || search_sort == "relevance" %}selected{% endif %}>{{ t.tr("search.sort_relevance") }}</option>
-                    <option value="modified" {% if search_sort == "modified" %}selected{% endif %}>{{ t.tr("search.sort_modified") }}</option>
-                </select>
-            </label>
+            <div class="nf-search-sort" role="group" aria-labelledby="search-sort-label">
+                <span id="search-sort-label" class="nf-search-sort-label">{{ t.tr("search.sort") }}</span>
+                <div class="nf-search-sort-seg">
+                    <a class="nf-search-sort-opt js-search-sort-opt{% if search_sort.is_empty() || search_sort == "relevance" %} is-on{% endif %}"
+                       data-sort-value="relevance" href="{{ sort_relevance_url }}"
+                       {% if search_sort.is_empty() || search_sort == "relevance" %}aria-current="true"{% endif %}>{{ t.tr("search.sort_relevance") }}</a>
+                    <a class="nf-search-sort-opt js-search-sort-opt{% if search_sort == "modified" %} is-on{% endif %}"
+                       data-sort-value="modified" href="{{ sort_modified_url }}"
+                       {% if search_sort == "modified" %}aria-current="true"{% endif %}>{{ t.tr("search.sort_modified") }}</a>
+                </div>
+            </div>
         </div>
 
         <div id="search-query-error" class="nf-banner is-err hidden" role="alert">
@@ -97,7 +101,8 @@
                 data-query="{{ query }}"
                 data-total="{{ total }}"
                 data-per-page="{{ per_page }}"
-                data-page="{{ current_page }}">
+                data-page="{{ current_page }}"
+                data-sort="{{ search_sort }}">
                 {% for item in results %}
                 {% include "includes/search_result_row.html" %}
                 {% endfor %}
@@ -347,12 +352,6 @@
                 <span class="nf-srh-dot hidden" data-t="size-dot" aria-hidden="true">·</span>
                 <span data-t="date" data-ts="" data-ts-mode="daytime"></span>
             </span>
-        </div>
-        <div class="nf-srh-act">
-            <button type="button" class="nf-more nf-srh-actbtn js-search-more"
-                    aria-haspopup="menu" aria-expanded="false" aria-label="{{ t.tr("search.more_actions") }}">
-                {{ icons::icon_dots("w-4 h-4") }}
-            </button>
         </div>
     </li>
 </template>

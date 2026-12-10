@@ -62,6 +62,9 @@ pub struct SearchTemplate {
     pub search_repo_name: String,
     /// Result order: empty for relevance, or `modified`.
     pub search_sort: String,
+    /// Sort links for the segmented control; both carry the active filters.
+    pub sort_relevance_url: String,
+    pub sort_modified_url: String,
     /// At least one returned hit is approximate (OCR-tolerant fallback).
     pub has_approximate: bool,
     /// Accessible libraries with the current query's hit count.
@@ -112,9 +115,6 @@ pub struct SearchResultItem {
     pub fullpath: String,
     pub size: i64,
     pub is_dir: bool,
-    /// URL for the directory containing this file (or the directory itself).
-    #[serde(skip)]
-    pub dir_url: String,
     /// HTML snippet with `<mark>` highlighting; empty for a filename-only match.
     pub content_highlight: String,
     /// File name with the matching terms in `<mark>`, or empty when none matched.
@@ -127,30 +127,10 @@ pub struct SearchResultItem {
     pub open_url: String,
     /// Clickable folder path from the library root to the parent directory.
     pub breadcrumbs: Vec<SearchBreadcrumb>,
-    /// URL for the directory containing the file (the folder itself for a directory).
-    pub parent_url: String,
-    /// Direct download URL for a file result; empty for a folder.
-    #[serde(skip)]
-    pub download_url: String,
 }
 
 impl From<FileSearchResult> for SearchResultItem {
     fn from(hit: FileSearchResult) -> Self {
-        let target_path = if hit.is_dir {
-            hit.fullpath.as_str()
-        } else {
-            infra::common::util::parent_path_from(&hit.fullpath)
-        };
-        let parent_url = format!("/libraries/{}/files{}", hit.repo_id, target_path);
-        let download_url = if hit.is_dir {
-            String::new()
-        } else {
-            format!(
-                "/repos/{}/files/{}?dl=1",
-                hit.repo_id,
-                crate::service::urls::encode_repo_path(&hit.fullpath)
-            )
-        };
         Self {
             repo_id: hit.repo_id,
             repo_name: hit.repo_name,
@@ -162,15 +142,12 @@ impl From<FileSearchResult> for SearchResultItem {
             fullpath: hit.fullpath,
             size: hit.size,
             is_dir: hit.is_dir,
-            dir_url: hit.dir_url,
             content_highlight: hit.content_highlight,
             name_highlight: hit.name_highlight,
             match_type: hit.match_type,
             thumbnail_url: hit.thumbnail_url,
             open_url: hit.open_url,
             breadcrumbs: hit.breadcrumbs,
-            parent_url,
-            download_url,
         }
     }
 }
@@ -224,21 +201,29 @@ fn encode_query_value(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, QUERY_VALUE_SAFE).to_string()
 }
 
-/// Build a real, shareable URL for one result page. `page=1` is omitted so the
-/// first page has one canonical URL.
-fn page_href(base: &[(String, String)], page: i32) -> String {
-    let mut parts: Vec<String> = base
+/// Build a real, shareable search URL from filter parameters. Keeping URL
+/// construction in one place means the pager and the sort control cannot drift.
+fn search_href(base: &[(String, String)]) -> String {
+    let parts: Vec<String> = base
         .iter()
         .map(|(key, value)| format!("{}={}", encode_query_value(key), encode_query_value(value)))
         .collect();
-    if page > 1 {
-        parts.push(format!("page={page}"));
-    }
     if parts.is_empty() {
         "/search/".to_string()
     } else {
         format!("/search/?{}", parts.join("&"))
     }
+}
+
+/// Build a real, shareable URL for one result page. `page=1` is omitted so the
+/// first page has one canonical URL.
+fn page_href(base: &[(String, String)], page: i32) -> String {
+    if page <= 1 {
+        return search_href(base);
+    }
+    let mut parts = base.to_vec();
+    parts.push(("page".to_string(), page.to_string()));
+    search_href(&parts)
 }
 
 /// GET /search?q=xxx — search page (Web UI).
@@ -361,6 +346,13 @@ pub async fn search_page(
             base_params.push((key.to_string(), value.clone()));
         }
     }
+    // Sort is a result-level choice: switching it returns to page 1 and keeps
+    // every active filter. Build both target URLs before the pager's base gets
+    // its own applied sort.
+    let sort_relevance_url = search_href(&base_params);
+    let mut modified_params = base_params.clone();
+    modified_params.push(("sort".to_string(), "modified".to_string()));
+    let sort_modified_url = search_href(&modified_params);
     if search_sort == "modified" {
         base_params.push(("sort".to_string(), search_sort.clone()));
     }
@@ -529,6 +521,8 @@ pub async fn search_page(
         search_repo_id,
         search_repo_name,
         search_sort,
+        sort_relevance_url,
+        sort_modified_url,
         has_approximate,
         library_filters,
         file_type_filters,

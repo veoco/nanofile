@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { createRepo, readState, seedRepo, uploadFile } from "../helpers/api";
+import { backdateFileMtimes } from "../helpers/mtime";
+import { createDir, createRepo, readState, seedRepo, uploadFile } from "../helpers/api";
 
 test.beforeAll(async () => {
   const state = readState();
@@ -115,20 +116,221 @@ test("advanced filters and sort apply in place", async ({ page }) => {
   await page.goto("/search/?q=alpha");
   await expect(page.locator("#search-results li").first()).toBeVisible();
 
+  // The URL keeps the page-level preset, while the in-place request must send
+  // the epoch bound the JSON endpoint actually understands.
   const timeFiltered = page.waitForResponse(
-    (response) => response.url().includes("/api2/search/") && response.url().includes("time_range=day"),
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes("time_from=") &&
+      !response.url().includes("time_range="),
   );
   await page.locator('input[name="time_range"][value="day"]').check({ force: true });
   await timeFiltered;
   await expect(page).toHaveURL(/time_range=day/);
   await expect(page.locator("#search-filters .nf-filter-head .js-search-reset-filters")).toBeVisible();
 
+  const modified = page.locator('.js-search-sort-opt[data-sort-value="modified"]');
+  await expect(modified).toHaveAttribute("href", /sort=modified/);
   const sorted = page.waitForResponse(
     (response) => response.url().includes("/api2/search/") && response.url().includes("sort=modified"),
   );
-  await page.selectOption("#search-sort", "modified");
+  await modified.click();
   await sorted;
   await expect(page).toHaveURL(/sort=modified/);
+  await expect(modified).toHaveAttribute("aria-current", "true");
+  await expect(page.locator('.js-search-sort-opt[data-sort-value="relevance"]')).not.toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+
+  const unsorted = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") && !response.url().includes("sort=modified"),
+  );
+  await page.locator('.js-search-sort-opt[data-sort-value="relevance"]').click();
+  await unsorted;
+  await expect(page).toHaveURL(/search\/?\?q=alpha&time_range=day$/);
+  await expect(page.locator('.js-search-sort-opt[data-sort-value="relevance"]')).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+
+  // Reset must actually clear the page-level preset, not just hide the button.
+  const resetDone = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && !response.url().includes("time_from="),
+  );
+  await page.locator("#search-filters .nf-filter-head .js-search-reset-filters").click();
+  await resetDone;
+  await expect(page).toHaveURL(/\/search\/\?q=alpha$/);
+  await expect(page.locator('input[name="time_range"][value=""]')).toBeChecked();
+  await expect(page.locator("#search-filters .nf-filter-head .js-search-reset-filters")).toBeHidden();
+});
+
+test("library and folder filters narrow the results in place", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-scope-repo");
+  const otherId = await createRepo(state.baseURL, state.adminToken, "search-scope-other");
+  await createDir(state.baseURL, state.adminToken, repoId, "/docs");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "scopeonly-root.txt", "scope root");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/docs", "scopeonly-note.txt", "scope note");
+  await uploadFile(state.baseURL, state.adminToken, otherId, "/", "scopeonly-other.txt", "scope other");
+
+  await page.goto("/search/?q=scopeonly");
+  const rows = page.locator("#search-results li");
+  await expect(rows).toHaveCount(3);
+
+  // The page URL keeps the library id, while the JSON request must send it as
+  // `search_repo`; the old request leaked `search_repo_id`, which the API ignored.
+  const libraryFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes(`search_repo=${repoId}`) &&
+      !response.url().includes("search_repo_id="),
+  );
+  await page.locator(`input[name="search_repo_id"][value="${repoId}"]`).check({ force: true });
+  await libraryFiltered;
+  await expect(page).toHaveURL(new RegExp(`search_repo_id=${repoId}`));
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#search-results")).not.toContainText("scopeonly-other.txt");
+
+  // Scope and concrete library are one choice: picking a scope clears the
+  // library, and the API receives the scope keyword through `search_repo`.
+  const scopeFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes("search_repo=mine") &&
+      !response.url().includes("search_repo_id="),
+  );
+  await page.locator('input[name="search_repo"][value="mine"]').check({ force: true });
+  await scopeFiltered;
+  await expect(page.locator('input[name="search_repo_id"][value=""]')).toBeChecked();
+  await expect(rows).toHaveCount(3);
+  await expect(page).toHaveURL(/search_repo=mine/);
+
+  // A folder context must survive the next in-place filter refresh: the API
+  // rejects search_path unless the same request names the single library.
+  await page.goto(`/search/?q=scopeonly&search_repo_id=${repoId}&search_path=/docs`);
+  await expect(rows).toHaveCount(1);
+  const pathFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes(`search_repo=${repoId}`) &&
+      response.url().includes("search_path=%2Fdocs"),
+  );
+  await page.locator('input[name="search_ftypes"][value="text"]').check({ force: true });
+  await pathFiltered;
+  await expect(page.locator("#search-query-error")).toBeHidden();
+  await expect(rows).toHaveCount(1);
+  await expect(page).toHaveURL(/search_path=%2Fdocs/);
+  await expect(page).toHaveURL(new RegExp(`search_repo_id=${repoId}`));
+});
+
+test("time and size presets apply in place", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-metric-repo");
+  const prefix = "metriconly";
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", `${prefix}-old-small.txt`, "old small");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", `${prefix}-new-small.txt`, "new small");
+  await uploadFile(
+    state.baseURL,
+    state.adminToken,
+    repoId,
+    "/",
+    `${prefix}-new-large.bin`,
+    new Uint8Array(2 * 1024 * 1024),
+  );
+  const sixWeeksAgo = Math.floor(Date.now() / 1000) - 40 * 24 * 60 * 60;
+  expect(backdateFileMtimes(`${prefix}-old-small`, sixWeeksAgo)).toBeGreaterThan(0);
+
+  await page.goto(`/search/?q=${prefix}`);
+  const rows = page.locator("#search-results li");
+  await expect(rows).toHaveCount(3);
+
+  const timeFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes("time_from=") &&
+      !response.url().includes("time_range="),
+  );
+  await page.locator('input[name="time_range"][value="day"]').check({ force: true });
+  await timeFiltered;
+  await expect(page).toHaveURL(/time_range=day/);
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#search-results")).not.toContainText(`${prefix}-old-small.txt`);
+
+  const timeCleared = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && !response.url().includes("time_from="),
+  );
+  await page.locator('input[name="time_range"][value=""]').check({ force: true });
+  await timeCleared;
+  await expect(rows).toHaveCount(3);
+
+  const sizeFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes("size_to=1048576") &&
+      !response.url().includes("size_range="),
+  );
+  await page.locator('input[name="size_range"][value="small"]').check({ force: true });
+  await sizeFiltered;
+  await expect(page).toHaveURL(/size_range=small/);
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator("#search-results")).not.toContainText(`${prefix}-new-large.bin`);
+});
+
+test("file type and custom extensions clear each other", async ({ page }) => {
+  await page.goto("/search/?q=alpha");
+  await expect(page.locator("#search-results li").first()).toBeVisible();
+
+  const imageFiltered = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("search_ftypes=image"),
+  );
+  await page.locator('input[name="search_ftypes"][value="image"]').check({ force: true });
+  await imageFiltered;
+  await expect(page.locator('input[name="input_fexts"]')).toHaveValue("");
+
+  const extensionFiltered = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      response.url().includes("input_fexts=txt") &&
+      !response.url().includes("search_ftypes=image"),
+  );
+  const extensions = page.locator('input[name="input_fexts"]');
+  await extensions.fill("txt");
+  await extensions.press("Tab");
+  await extensionFiltered;
+  await expect(page.locator('input[name="search_ftypes"][value=""]')).toBeChecked();
+  await expect(page).toHaveURL(/input_fexts=txt/);
+  await expect(page).not.toHaveURL(/search_ftypes=image/);
+});
+
+test("search uses the full content width and has no row action menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/search/?q=alpha");
+  await expect(page.locator("#search-results li").first()).toBeVisible();
+
+  const geometry = await page.evaluate(() => {
+    const main = document.querySelector("main");
+    const pageColumn = document.querySelector(".nf-search-page");
+    const commandRow = document.querySelector(".nf-search-row");
+    if (!main || !pageColumn || !commandRow) return null;
+    const mainBox = main.getBoundingClientRect();
+    const pageBox = pageColumn.getBoundingClientRect();
+    const style = getComputedStyle(main);
+    return {
+      leftGap: pageBox.left - (mainBox.left + parseFloat(style.paddingLeft)),
+      rightGap: mainBox.right - parseFloat(style.paddingRight) - pageBox.right,
+      commandWidth: commandRow.getBoundingClientRect().width,
+    };
+  });
+  expect(geometry).not.toBeNull();
+  expect(Math.abs(geometry!.leftGap)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry!.rightGap)).toBeLessThanOrEqual(1);
+  expect(geometry!.commandWidth).toBeLessThanOrEqual(881);
+
+  await expect(page.locator("#search-results .js-search-more")).toHaveCount(0);
+  await expect(page.locator("#search-results .nf-srh-act")).toHaveCount(0);
+  await expect(page.locator(".nf-search-sort")).toBeVisible();
 });
 
 test("narrow viewports use the filter sheet with an explicit apply", async ({ page }) => {

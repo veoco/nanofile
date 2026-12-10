@@ -1,9 +1,7 @@
 // search — search page behavior: recent searches, the filter rail/sheet,
-// flat result rendering, numbered page navigation, and the row action menu.
+// flat result rendering, numbered page navigation, and the sort choice.
 import { formatFileSize } from "./format.js";
-import { addMenuItem, registerRowMenu } from "./row-menu.js";
-import { copyText } from "./clipboard.js";
-import { Toast } from "./toast.js";
+import { apiSearchParams } from "./search-params.js";
 import { __t } from "./i18n.js";
 
 var RECENT_KEY = "nf.search.recent";
@@ -29,8 +27,8 @@ function filterControls() {
 }
 
 function radioValue(name) {
-  if (!form) return "";
-  var checked = form.querySelector('input[name="' + name + '"]:checked');
+  if (!filterRoot) return "";
+  var checked = filterRoot.querySelector('input[name="' + name + '"]:checked');
   return checked ? checked.value : "";
 }
 
@@ -103,12 +101,16 @@ function renderRecent() {
 
 var form = document.querySelector(".js-search-form");
 var input = form ? form.querySelector(".js-search-input") : null;
+// The filter rail lives outside <form> and reaches it through the HTML `form`
+// attribute. `form.querySelector` only walks form descendants, so it cannot
+// find those controls; the page root can. Querying the form itself for a radio
+// group silently returned nothing and left mutually exclusive controls on.
+var filterRoot = document.querySelector(".nf-search-page") || form;
 var resultsRoot = document.getElementById("search-results");
 var resultsRegion = document.querySelector(".js-search-region");
 var emptyState = document.getElementById("search-empty");
 var queryError = document.getElementById("search-query-error");
 var queryRetry = document.getElementById("search-query-retry");
-var sortSelect = document.getElementById("search-sort");
 var countLabel = document.querySelector(".js-search-count");
 var cappedLabel = document.querySelector(".js-search-capped");
 var approximateNote = document.getElementById("search-approximate-note");
@@ -131,6 +133,9 @@ var state = {
   perPage: resultsRoot
     ? parseInt(resultsRoot.dataset.perPage, 10) || DEFAULT_PER_PAGE
     : DEFAULT_PER_PAGE,
+  // The server renders the active sort onto the results list; the segmented
+  // control updates this in place, so the next filter refresh keeps the order.
+  sort: (resultsRoot && resultsRoot.dataset.sort) || "relevance",
   query: input ? input.value.trim() : "",
   loading: false,
   request: null,
@@ -145,17 +150,15 @@ function paramsFromForm() {
   if (!form) return params;
   var data = new FormData(form);
   data.forEach(function (value, key) {
-    // The sort select belongs to the form for submission, but it is added
-    // explicitly below so the default relevance value stays out of the URL.
+    // Sort is state, not a form field: keeping it here stops the default
+    // relevance order from leaking into every URL.
     if (key === "sort") return;
     var text = String(value).trim();
     // Empty values are the server defaults; leaving them out keeps URLs short.
     if (text === "" || text === "all") return;
     params.append(key, text);
   });
-  if (sortSelect && sortSelect.value && sortSelect.value !== "relevance") {
-    params.set("sort", sortSelect.value);
-  }
+  if (state.sort && state.sort !== "relevance") params.set("sort", state.sort);
   return params;
 }
 
@@ -179,12 +182,12 @@ function formFromParams(params) {
       var groupValue = params.get(field.name);
       if (groupValue === null) {
         // The first option is the default in every filter group.
-        var empty = form.querySelector(
+        var empty = filterRoot.querySelector(
           'input[type="radio"][name="' + field.name + '"][value=""]'
         );
         if (empty) groupValue = "";
       }
-      var radios = form.querySelectorAll(
+      var radios = filterRoot.querySelectorAll(
         'input[type="radio"][name="' + field.name + '"]'
       );
       for (var j = 0; j < radios.length; j++) {
@@ -199,6 +202,8 @@ function formFromParams(params) {
     }
     field.value = params.get(field.name) || "";
   }
+  state.sort = params.get("sort") === "modified" ? "modified" : "relevance";
+  renderSort(params);
   syncResetVisibility();
 }
 
@@ -429,23 +434,6 @@ function slot(root, name) {
   );
 }
 
-function downloadUrl(item) {
-  if (item.is_dir) return "";
-  return (
-    "/repos/" +
-    encodeURIComponent(item.repo_id) +
-    "/files" +
-    (item.fullpath || "")
-      .split("/")
-      .filter(Boolean)
-      .map(function (segment) {
-        return "/" + encodeURIComponent(segment);
-      })
-      .join("") +
-    "?dl=1"
-  );
-}
-
 function fillCrumbs(root, breadcrumbs) {
   var crumbs = slot(root, "crumbs");
   if (!crumbs) return;
@@ -480,7 +468,7 @@ function createResultItem(item) {
 
   var link = slot(li, "name");
   if (link) {
-    link.href = item.open_url || item.dir_url || "#";
+    link.href = item.open_url || "#";
     link.title = item.name || "";
     if (item.name_highlight) link.innerHTML = item.name_highlight;
     else link.textContent = item.name || "";
@@ -531,13 +519,6 @@ function createResultItem(item) {
     date.dataset.tsMode = "daytime";
   }
 
-  var more = li.querySelector(".js-search-more");
-  if (more) {
-    more.dataset.path = item.fullpath || "";
-    more.dataset.dirUrl = item.dir_url || "";
-    more.dataset.downloadUrl = downloadUrl(item);
-  }
-
   li.dataset.repoId = item.repo_id;
   li.dataset.path = item.fullpath || "";
   li.dataset.isDir = item.is_dir ? "true" : "false";
@@ -574,6 +555,31 @@ function pageHref(params, page) {
   if (page > 1) next.set("page", String(page));
   var query = next.toString();
   return query ? "/search/?" + query : "/search/";
+}
+
+function sortHref(params, sort) {
+  var next = new URLSearchParams(params);
+  next.delete("page");
+  next.delete("sort");
+  if (sort && sort !== "relevance") next.set("sort", sort);
+  var query = next.toString();
+  return query ? "/search/?" + query : "/search/";
+}
+
+/* The sort control is ordinary links so a no-JS page can still switch order.
+   Once JS runs, the same links are kept in step with in-page filter changes:
+   their hrefs carry the current filters and their selected state follows
+   `state.sort`, which is what the next filter refresh sends as well. */
+function renderSort(params) {
+  var active = state.sort === "modified" ? "modified" : "relevance";
+  document.querySelectorAll(".js-search-sort-opt").forEach(function (link) {
+    var value = link.dataset.sortValue === "modified" ? "modified" : "relevance";
+    var on = value === active;
+    link.classList.toggle("is-on", on);
+    if (on) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+    link.href = sortHref(params, value);
+  });
 }
 
 function makePagerPage(label, href, current, disabled) {
@@ -684,7 +690,11 @@ async function runSearch(params) {
   state.params = new URLSearchParams(params);
   state.params.delete("page");
   state.query = input ? input.value.trim() : state.query;
-  var api = new URLSearchParams(state.params);
+  renderSort(state.params);
+  // The page keeps readable preset names in its URL; the JSON endpoint expects
+  // the lower-level names (`search_repo`, `time_from`, `size_to`). Translate
+  // rather than leaking page-only parameters the endpoint would ignore.
+  var api = apiSearchParams(state.params);
   api.set("page", "1");
   api.set("per_page", String(state.perPage));
   try {
@@ -742,7 +752,7 @@ function restoreFilters(snapshot) {
   snapshot.forEach(function (saved) {
     if (saved.type === "radio") {
       if (seenRadios[saved.name]) return;
-      var radios = form.querySelectorAll(
+      var radios = filterRoot.querySelectorAll(
         'input[type="radio"][name="' + saved.name + '"]'
       );
       var matched = false;
@@ -754,7 +764,7 @@ function restoreFilters(snapshot) {
       seenRadios[saved.name] = true;
       return;
     }
-    var fields = form.querySelectorAll('[name="' + saved.name + '"]');
+    var fields = filterRoot.querySelectorAll('[name="' + saved.name + '"]');
     for (var j = 0; j < fields.length; j++) {
       if (fields[j].type === "checkbox") fields[j].checked = saved.checked;
       else fields[j].value = saved.value;
@@ -802,7 +812,7 @@ function resetFilters() {
   filterControls().forEach(function (field) {
     if (field.type === "radio") {
       if (seen[field.name]) return;
-      var radios = form.querySelectorAll(
+      var radios = filterRoot.querySelectorAll(
         'input[type="radio"][name="' + field.name + '"]'
       );
       var empty = null;
@@ -828,13 +838,13 @@ function onFilterChange(event) {
   var field = event.target;
   if (!field || !field.name) return;
   if (field.name === "search_repo_id" && field.value) {
-    var allScope = form.querySelector(
+    var allScope = filterRoot.querySelector(
       'input[type="radio"][name="search_repo"][value=""]'
     );
     if (allScope) allScope.checked = true;
   }
   if (field.name === "search_repo") {
-    var allLibrary = form.querySelector(
+    var allLibrary = filterRoot.querySelector(
       'input[type="radio"][name="search_repo_id"][value=""]'
     );
     if (allLibrary) allLibrary.checked = true;
@@ -843,10 +853,23 @@ function onFilterChange(event) {
   // discards it; otherwise the hidden path would silently scope the new
   // search to a directory that may not exist there.
   if (field.name === "search_repo" || field.name === "search_repo_id") {
-    var path = form.querySelector('input[name="search_path"]');
+    var path = filterRoot.querySelector('input[name="search_path"]');
     if (path) path.value = "";
     var context = document.querySelector(".nf-search-context");
     if (context) context.classList.add("hidden");
+  }
+  // The server gives a custom extension list precedence over a file-type
+  // category, so leaving both set would make the selected type look ignored.
+  // Each control clears the other, and the visible state matches the result.
+  if (field.name === "search_ftypes" && field.value) {
+    var extensions = filterRoot.querySelector('input[name="input_fexts"]');
+    if (extensions) extensions.value = "";
+  }
+  if (field.name === "input_fexts" && String(field.value || "").trim()) {
+    var anyType = filterRoot.querySelector(
+      'input[type="radio"][name="search_ftypes"][value=""]'
+    );
+    if (anyType) anyType.checked = true;
   }
   syncResetVisibility();
   if (isMobileFilters() && filterPanel && filterPanel.classList.contains("is-open")) {
@@ -928,11 +951,20 @@ if (form) {
   });
 }
 
-if (sortSelect) {
-  sortSelect.addEventListener("change", function () {
+document.querySelectorAll(".js-search-sort-opt").forEach(function (link) {
+  link.addEventListener("click", function (event) {
+    // Without JS this link reaches the server-rendered URL; here it refreshes
+    // the same result list in place, on page 1, keeping every active filter.
+    // Modified clicks keep the browser's new-tab/new-window behaviour.
+    if (!resultsRoot) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    var value = link.dataset.sortValue === "modified" ? "modified" : "relevance";
+    if (state.sort === value) return;
+    state.sort = value;
     submitSearch();
   });
-}
+});
 
 document.querySelectorAll(".js-search-reset-filters").forEach(function (button) {
   button.addEventListener("click", resetFilters);
@@ -980,11 +1012,11 @@ if (filterPanel) {
 
 document.querySelectorAll(".js-search-clear-context").forEach(function (button) {
   button.addEventListener("click", function () {
-    var allLibrary = form && form.querySelector(
+    var allLibrary = filterRoot.querySelector(
       'input[type="radio"][name="search_repo_id"][value=""]'
     );
     if (allLibrary) allLibrary.checked = true;
-    var path = form && form.querySelector('input[name="search_path"]');
+    var path = filterRoot.querySelector('input[name="search_path"]');
     if (path) path.value = "";
     var context = document.querySelector(".nf-search-context");
     if (context) context.classList.add("hidden");
@@ -1006,6 +1038,7 @@ if (resultsRoot) {
   state.query = input ? input.value.trim() : "";
   state.approximate =
     !!approximateNote && !approximateNote.classList.contains("hidden");
+  renderSort(state.params);
 }
 
 if (queryRetry) {
@@ -1099,29 +1132,7 @@ window.addEventListener("popstate", function () {
   });
 });
 
-/* ── Result actions ───────────────────────────────────────────────────── */
-
-registerRowMenu(function (button) {
-  if (!button.classList.contains("js-search-more")) return null;
-  var menu = document.createElement("div");
-  menu.className = "nf-menu";
-  menu.setAttribute("role", "menu");
-  addMenuItem(menu, {
-    label: __t("search.open_folder"),
-    href: button.dataset.dirUrl || "/libraries/",
-  });
-  if (button.dataset.downloadUrl) {
-    addMenuItem(menu, {
-      label: __t("common.download"),
-      href: button.dataset.downloadUrl,
-    });
-  }
-  addMenuItem(menu, {
-    label: __t("search.copy_path"),
-    attrs: { "data-copy-path": button.dataset.path || "" },
-  });
-  return menu;
-});
+/* ── Result thumbnails ────────────────────────────────────────────────── */
 
 document.addEventListener(
   "error",
@@ -1134,14 +1145,6 @@ document.addEventListener(
   },
   true
 );
-
-document.addEventListener("click", async function (e) {
-  var target = e.target.closest("[data-copy-path]");
-  if (!target) return;
-  var copied = await copyText(target.dataset.copyPath || "");
-  if (copied) Toast.success(__t("search.path_copied"));
-  else Toast.error(__t("search.copy_failed"));
-});
 
 renderRecent();
 syncResetVisibility();

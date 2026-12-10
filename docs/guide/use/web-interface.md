@@ -133,15 +133,19 @@ only**. Below 1280px the rail becomes a **Filters** sheet; its **Apply filters**
 button commits the selection. Active filters can be removed together with **Clear
 filters**; every filter state is stored in the URL, so a link is shareable and the
 back/forward buttons restore it. Changing a filter updates the list in place; it
-does not reload the page.
+does not reload the page. The file-type category and the custom-extension field
+clear each other, because the extension list takes precedence over the category
+on the server.
 
-Results are one flat list: relevance order across all libraries, or global
-modification order after switching to **Newest first**. Each result shows the
-highlighted file name and matching content underneath, with an image thumbnail on
-the right. The second line is the full clickable folder path from the library root,
-plus size and time: the file name opens the file, and each path segment opens that
-folder. The row actions menu can also open the containing folder, download the
-file, or copy its path. Long snippets are clipped to one line.
+The page uses the same full-width frame as the rest of the app: the result stream
+takes the available width and the filter rail stays pinned to the right edge, with
+the command row capped at a readable width. Results are one flat list: relevance
+order across all libraries, or global modification order after switching to **Newest
+first** in the result header's **Sort** control. Each result shows the highlighted
+file name and matching content underneath, with an image thumbnail on the right.
+The second line is the full clickable folder path from the library root, plus size
+and time: the file name opens the file, and each path segment opens that folder.
+Long snippets are clipped to one line.
 
 Results are paged 20 at a time. The pager below the list shows the visible range
 and numbered page links; every page is a normal URL, so opening a result and
