@@ -21,6 +21,7 @@
 //! excluded from search.
 
 pub mod extract;
+mod ocr_confusions;
 mod tokenizer;
 
 use std::path::{Path, PathBuf};
@@ -1560,6 +1561,39 @@ impl TextIndexer {
         }
     }
 
+    /// Candidate lookup through OCR-confusion query variants.
+    ///
+    /// The exact query already missed; this tries one-character substitutions from
+    /// the curated confusion table and runs the normal phrase query on each. It is
+    /// most useful for short CJK queries, where bigram overlap has too little signal.
+    pub async fn search_ocr_variants(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+        filters: &QueryFilters,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        if repo_ids.is_empty() || ocr_confusions::variants(keyword, 1).is_empty() {
+            return Ok(Vec::new());
+        }
+        let idx = self.clone();
+        let keyword = keyword.to_string();
+        let repo_ids = repo_ids.to_vec();
+        let filters = filters.clone();
+        let join = tokio::task::spawn_blocking(move || {
+            idx.search_ocr_variants_sync(&keyword, &repo_ids, limit, filename_only, &filters)
+        });
+        match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
+            Ok(res) => res
+                .map_err(|e| AppError::internal(format!("indexer OCR variant task failed: {e}")))?,
+            Err(_) => {
+                tracing::warn!("indexer OCR variant search timed out");
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
     ///
     /// The result is aligned with `hits`; a hit without indexed content gets an
@@ -2097,6 +2131,76 @@ impl TextIndexer {
             let doc = searcher
                 .doc::<TantivyDocument>(address)
                 .map_err(|e| AppError::internal(format!("approximate retrieve doc: {e}")))?;
+            let repo_id = doc
+                .get_first(self.fields.repo_id)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let fullpath = doc
+                .get_first(self.fields.fullpath)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(IndexCandidate {
+                repo_id,
+                fullpath,
+                score,
+                approximate: true,
+            });
+        }
+        Ok(out)
+    }
+
+    fn search_ocr_variants_sync(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+        filters: &QueryFilters,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        use tantivy::query::{BooleanQuery, Occur, TermSetQuery};
+
+        let variants = ocr_confusions::variants(keyword, 16);
+        if variants.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("OCR variant search: reload failed: {e}");
+        }
+        let searcher = self.reader.searcher();
+        let mut text_clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = variants
+            .iter()
+            .map(|variant| {
+                (
+                    Occur::Should,
+                    self.search_text_query(variant, filename_only),
+                )
+            })
+            .collect();
+        if text_clauses.len() == 1 {
+            // Keep the Boolean wrapper so scoring stays uniform with the multi-variant
+            // case and the minimum-should-match default (1) is explicit.
+            text_clauses.push((Occur::Should, Box::new(tantivy::query::EmptyQuery)));
+        }
+        let repo_terms: Vec<tantivy::Term> = repo_ids
+            .iter()
+            .map(|repo_id| tantivy::Term::from_field_text(self.fields.repo_id, repo_id))
+            .collect();
+        let mut clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = vec![
+            (Occur::Must, Box::new(BooleanQuery::new(text_clauses))),
+            (Occur::Must, Box::new(TermSetQuery::new(repo_terms))),
+        ];
+        clauses.extend(self.filter_queries(filters)?);
+        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(clauses));
+        let top_docs = searcher
+            .search(&query, &TopDocs::with_limit(limit).order_by_score())
+            .map_err(|e| AppError::internal(format!("OCR variant search: {e}")))?;
+        let mut out = Vec::with_capacity(top_docs.len());
+        for (score, address) in top_docs {
+            let doc = searcher
+                .doc::<TantivyDocument>(address)
+                .map_err(|e| AppError::internal(format!("OCR variant retrieve doc: {e}")))?;
             let repo_id = doc
                 .get_first(self.fields.repo_id)
                 .and_then(|v| v.as_str())
@@ -3593,6 +3697,29 @@ mod document_state_tests {
             "项目<mark>计划</mark>.docx"
         );
         assert_eq!(super::build_name_highlight("README.md", "missing"), "");
+    }
+
+    #[tokio::test]
+    async fn ocr_confusion_variants_find_a_corrected_phrase() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_file("repo-1", "/future.txt", "future.txt", "未来的计划已经完成")?;
+        indexer.commit()?;
+
+        let repos = vec!["repo-1".to_string()];
+        let filters = QueryFilters::default();
+        // Long query: 未 -> 末 (a common OCR confusion).
+        let hits = indexer
+            .search_ocr_variants("末来的计划", &repos, 10, false, &filters)
+            .await?;
+        assert_eq!(hits.len(), 1, "the corrected phrase should match");
+        assert_eq!(hits[0].fullpath, "/future.txt");
+
+        // Short query: no bigram fallback can help, the confusion table can.
+        let hits = indexer
+            .search_ocr_variants("己经", &repos, 10, false, &filters)
+            .await?;
+        assert_eq!(hits.len(), 1, "a two-character confusion should match");
+        Ok(())
     }
 
     #[tokio::test]

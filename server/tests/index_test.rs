@@ -1269,6 +1269,49 @@ async fn test_cjk_typo_fallback_finds_content() {
     assert_eq!(hits[0]["match_type"], "approximate");
 }
 
+/// A two-character Chinese query with an OCR confusion still finds the document
+/// through the confusion-table phrase expansion.
+#[tokio::test]
+async fn test_cjk_ocr_confusion_fallback_finds_short_query() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+    assert_eq!(
+        f.client
+            .upload_file(
+                token,
+                &f.repo_id,
+                "/",
+                "status.txt",
+                "任务已经完成".as_bytes(),
+            )
+            .await
+            .status(),
+        200
+    );
+    let indexer = f.server.state.text_indexer().expect("indexer").clone();
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            indexer
+                .get_indexed_content(&f.repo_id, "/status.txt")
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .await,
+        "the content must be committed before the fallback can see it"
+    );
+
+    let hits = search_results(&f, token, "己经").await;
+    assert!(
+        !hits.is_empty(),
+        "the 己/已 OCR confusion should still find the text"
+    );
+    assert_eq!(hits[0]["match_type"], "approximate");
+}
+
+/// A single typo in an English content word still finds the document through
+/// the one-edit fallback, once the exact pass came back empty.
 /// A single typo in an English content word still finds the document through
 /// the one-edit fallback, once the exact pass came back empty.
 #[tokio::test]
