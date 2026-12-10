@@ -113,24 +113,38 @@ deleted — newest first. An entry links back to its library and directory.
 
 ## Search
 
-`/search/` covers two scopes:
+`/search/` reads the index first, so file names, folder names and extracted text
+all come from the same index. It searches two scopes:
 
 - By default it searches **names and content** — the content comes from the text the
   indexer extracted, so PDFs and Office documents are findable too, and a result
   shows the matching snippet. With `[ocr] enabled`, text recognised in images and in
   PDF pages without a text layer is part of that content as well; see
   [Text in images and PDFs](/guide/use/ocr).
-- Use the **scope** selector to search all libraries, only your own, those shared
-  with you, or public libraries.
-- Use the **object type** selector to keep only files or only folders.
 - Tick **filename only** to match names alone.
 
-Filename matches come from the index too, so a fresh upload is searchable by name
-before its content has been extracted; the first search after a large import may
-fall back to a bounded tree walk while the backfill catches up.
+The filter row narrows a search before any result is read: library scope (all, my
+libraries, shared with me, public), object type (files, folders), file type (text,
+Office documents, images, video, audio, PDF), and **More filters** for modification
+time, size and extension. Active filters can be removed together with **Clear
+filters**; every filter state is stored in the URL, so a link is shareable and the
+back/forward buttons restore it. Changing a filter updates the list in place; it
+does not reload the page.
 
-Results keep loading as you scroll. When nothing is found, check that indexing is on:
-see [Maintenance](/guide/operate/maintenance).
+Results say **why** they matched (`Name match`, `Content match`, `Tag match`), show
+the matching file-name part highlighted, and expand long snippets on demand. Each
+row can be opened in its folder, downloaded, or have its path copied from the row
+actions. The order selector switches between **Relevance** and **Newest first**.
+The page remembers recent searches (in the browser only); press `/` to focus the
+search box and use the arrow keys to move from the box into the results.
+
+Starting a search from the top bar while inside a library keeps that context: the
+search page shows a removable **Library** chip (and a **Folder** chip when you were
+in a subfolder), and only that library/folder is searched until the chip is removed.
+
+When nothing is found the page suggests checking the filters, turning off
+filename-only, and waiting for the index to catch up; failed page loads keep the
+results already shown and offer a retry.
 
 ## Your settings
 

@@ -76,6 +76,46 @@ test("filters update the list without a full page reload", async ({ page }) => {
   await expect(page.locator("#search-results li")).toHaveCount(2);
 });
 
+test("advanced filters and sort apply in place", async ({ page }) => {
+  await page.goto("/search/?q=alpha");
+  await expect(page.locator("#search-results li").first()).toBeVisible();
+
+  await page.locator(".js-search-more-filters summary").click();
+  const timeFiltered = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("time_range=day"),
+  );
+  await page.selectOption('select[name="time_range"]', "day");
+  await timeFiltered;
+  await expect(page).toHaveURL(/time_range=day/);
+  await expect(page.locator("#search-reset-filters")).toBeVisible();
+
+  const sorted = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("sort=modified"),
+  );
+  await page.selectOption("#search-sort", "modified");
+  await sorted;
+  await expect(page).toHaveURL(/sort=modified/);
+});
+
+test("quick search inside a library carries the library and folder scope", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-context-repo");
+  const otherId = await createRepo(state.baseURL, state.adminToken, "search-context-other");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "contextonly.txt", "context");
+  await uploadFile(state.baseURL, state.adminToken, otherId, "/", "contextonly.txt", "context");
+
+  await page.goto(`/libraries/${repoId}/files/`);
+  await page.locator(".js-quick-search").fill("contextonly");
+  await page.locator(".js-quick-search").press("Enter");
+  await page.waitForURL(/\/search\/\?/);
+  const url = new URL(page.url());
+  expect(url.searchParams.get("search_repo_id")).toBe(repoId);
+  await expect(page.locator("#search-results li")).toHaveCount(1);
+  await expect(page.getByText("search-context-repo").first()).toBeVisible();
+});
+
+// A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
+// page number before the request, so one 500 skipped a whole page of results.
 // A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
 // page number before the request, so one 500 skipped a whole page of results.
 // A failed "load more" must not consume the page it was fetching: `search.js` used to increment the

@@ -113,12 +113,39 @@ if (darkToggle) {
   }
 }
 
+// A quick search started inside a library keeps its context: the result page is
+// scoped to that library and the folder the user was looking at. That is the
+// entry point for the search page's library/path filter chips.
+function searchContextParams() {
+  var match = window.location.pathname.match(/^\/libraries\/([^/]+)\/files(\/.*)?$/);
+  if (!match) return null;
+  var params = new URLSearchParams();
+  params.set("search_repo_id", match[1]);
+  var path = match[2] || "";
+  try {
+    path = decodeURIComponent(path);
+  } catch (e) {
+    // Keep the encoded form: the server will reject a malformed path rather than
+    // treating it as a repository-absolute filter.
+  }
+  if (path && path !== "/") params.set("search_path", path);
+  return params;
+}
+
 var searchInput = document.querySelector(".js-quick-search");
 if (searchInput) {
   searchInput.addEventListener("keydown", function (e) {
     if (e.key === "Enter") {
       var q = searchInput.value.trim();
-      if (q) window.location.href = "/search/?q=" + encodeURIComponent(q);
+      if (!q) return;
+      var params = new URLSearchParams({ q: q });
+      var context = searchContextParams();
+      if (context) {
+        context.forEach(function (value, key) {
+          params.set(key, value);
+        });
+      }
+      window.location.href = "/search/?" + params.toString();
     }
   });
 }

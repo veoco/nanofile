@@ -421,6 +421,13 @@ function updatePagingVisibility() {
 
 function apiParams(params, page) {
   var api = new URLSearchParams(params);
+  // The page keeps the library scope as `search_repo_id` so the scope select can
+  // stay on "all"; the JSON endpoint takes a library id through `search_repo`.
+  var repoId = api.get("search_repo_id");
+  if (repoId) {
+    api.delete("search_repo_id");
+    api.set("search_repo", repoId);
+  }
   api.set("per_page", String(state.perPage));
   api.set("page", String(page));
   return api;
@@ -578,6 +585,36 @@ if (form) {
       if (e.key === "Escape") {
         if (input.value) input.value = "";
         else input.blur();
+      } else if (e.key === "ArrowDown" && resultsList) {
+        var first = resultsList.querySelector("li.nf-hitrow a[data-f=\"name\"]");
+        if (first) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    });
+  }
+
+  // Arrow keys walk the result links; Escape returns to the search box. The list
+  // is a plain sequence of links, so this only moves focus, never reorders.
+  if (resultsList) {
+    resultsList.addEventListener("keydown", function (e) {
+      var link = e.target.closest("a[data-f=\"name\"]");
+      if (!link) return;
+      var links = Array.prototype.slice.call(
+        resultsList.querySelectorAll("li.nf-hitrow a[data-f=\"name\"]")
+      );
+      var index = links.indexOf(link);
+      if (e.key === "ArrowDown" && index >= 0 && index + 1 < links.length) {
+        e.preventDefault();
+        links[index + 1].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (index > 0) links[index - 1].focus();
+        else if (input) input.focus();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (input) input.focus();
       }
     });
   }
