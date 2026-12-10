@@ -123,30 +123,35 @@ all come from the same index. It searches two scopes:
   [Text in images and PDFs](/guide/use/ocr).
 - Tick **filename only** to match names alone.
 
-The filter row narrows a search before any result is read: library scope (all, my
-libraries, shared with me, public), object type (files, folders), file type (text,
-Office documents, images, video, audio, PDF), and **More filters** for modification
-time, size and extension. Active filters can be removed together with **Clear
+The **Filters** rail on the right narrows a search before any result is read:
+library scope (all, my libraries, shared with me, public), the libraries themselves
+with hit counts, object type (files, folders), file type (text, documents, images,
+video, audio, PDF), modification time, size, custom extensions, and **filename
+only**. Below 1280px the rail becomes a **Filters** sheet; its **Apply filters**
+button commits the selection. Active filters can be removed together with **Clear
 filters**; every filter state is stored in the URL, so a link is shareable and the
 back/forward buttons restore it. Changing a filter updates the list in place; it
 does not reload the page.
 
-Results say **why** they matched (`Name match`, `Content match`, `Tag match`), show
-the matching file-name part highlighted, and expand long snippets on demand. Each
-row can be opened in its folder, downloaded, or have its path copied from the row
-actions. The order selector switches between **Relevance** and **Newest first**.
+Results with relevance ordering are grouped by library, with the best-matching
+library first; the group header counts that library's hits. **Newest first** is one
+flat list in global modification order. Each result shows the highlighted file name
+and matching content underneath, with an image thumbnail on the right. The second
+line is the full clickable folder path from the library root, plus size and time:
+the file name opens the file, and each path segment opens that folder. The row
+actions menu can also open the containing folder, download the file, or copy its
+path. Long snippets are clipped to one line.
 
 Searches also tolerate OCR errors in indexed text. When the exact query finds
 nothing, a Chinese query can be recalled through overlapping bigrams or through a
 small table of visually confusable characters; an English word can carry one typo.
-Those rows are marked **Approximate match** with an explanation at the top of the
-list, and the snippet highlights whichever fragments were actually found. This is
-best-effort: a very short or very garbled query may still miss.
+The list then opens with an explanation that the results are approximate, and the
+snippet highlights whichever fragments were actually found. This is best-effort: a
+very short or very garbled query may still miss.
 
 The page remembers recent searches (in the browser only); press `/` to focus the
-search box and use the arrow keys to move from the box into the results. While
-typing, a suggestion list offers matching file names from the index; Enter opens the
-selected match.
+search box. While typing, a suggestion list offers matching file names from the
+index; the arrow keys move through it and Enter opens the selected match.
 
 Starting a search from the top bar while inside a library keeps that context: the
 search page shows a removable **Library** chip (and a **Folder** chip when you were
