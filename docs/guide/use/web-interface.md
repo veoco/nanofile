@@ -121,9 +121,11 @@ all come from the same index. It searches two scopes:
   shows the matching snippet. With `[ocr] enabled`, text recognised in images and in
   PDF pages without a text layer is part of that content as well; see
   [Text in images and PDFs](/guide/use/ocr).
-- Tick **filename only** to match names alone.
+- Turn on **filename only** to match names alone.
 
-The **Filters** rail on the right narrows a search before any result is read:
+The search page keeps the normal app shell: the top-bar search box and the
+sidebar library filter stay available, alongside the page's own command row. The
+**Filters** rail on the right narrows a search before any result is read:
 library scope (all, my libraries, shared with me, public), the libraries themselves
 with hit counts, object type (files, folders), file type (text, documents, images,
 video, audio, PDF), modification time, size, custom extensions, and **filename
@@ -133,14 +135,20 @@ filters**; every filter state is stored in the URL, so a link is shareable and t
 back/forward buttons restore it. Changing a filter updates the list in place; it
 does not reload the page.
 
-Results with relevance ordering are grouped by library, with the best-matching
-library first; the group header counts that library's hits. **Newest first** is one
-flat list in global modification order. Each result shows the highlighted file name
-and matching content underneath, with an image thumbnail on the right. The second
-line is the full clickable folder path from the library root, plus size and time:
-the file name opens the file, and each path segment opens that folder. The row
-actions menu can also open the containing folder, download the file, or copy its
-path. Long snippets are clipped to one line.
+Results are one flat list: relevance order across all libraries, or global
+modification order after switching to **Newest first**. Each result shows the
+highlighted file name and matching content underneath, with an image thumbnail on
+the right. The second line is the full clickable folder path from the library root,
+plus size and time: the file name opens the file, and each path segment opens that
+folder. The row actions menu can also open the containing folder, download the
+file, or copy its path. Long snippets are clipped to one line.
+
+Results are paged 20 at a time. The pager below the list shows the visible range
+and numbered page links; every page is a normal URL, so opening a result and
+pressing Back returns to the same page and restores the previous scroll position.
+Filters and the sort order are carried into every page link, and changing a filter
+returns to the first page. A search is capped at 200 hits, so there are at most ten
+pages.
 
 Searches also tolerate OCR errors in indexed text. When the exact query finds
 nothing, a Chinese query can be recalled through overlapping bigrams or through a
@@ -158,8 +166,8 @@ search page shows a removable **Library** chip (and a **Folder** chip when you w
 in a subfolder), and only that library/folder is searched until the chip is removed.
 
 When nothing is found the page suggests checking the filters, turning off
-filename-only, and waiting for the index to catch up; failed page loads keep the
-results already shown and offer a retry.
+filename-only, and waiting for the index to catch up. A failed in-place filter
+refresh keeps the results already shown and offers a retry.
 
 ## Your settings
 

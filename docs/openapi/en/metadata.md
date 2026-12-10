@@ -342,10 +342,11 @@ then a lower bound.
 
 `open_url` opens the file itself (the folder for a directory). `breadcrumbs`
 walks from the library root to the result's parent folder, and every segment
-carries its own URL. `facets.libraries` counts the full hit set per library in
-relevance order, with the best-hit library first; `facets.file_types` counts the
-six rail categories (`text`, `document`, `image`, `video`, `audio`, `pdf`). Both
-facets are computed over the whole hit set before pagination.
+carries its own URL. `facets.libraries` and `facets.file_types` are the counts
+for the filter rail: the former follows hit order (the best hit's library first
+under relevance), the latter uses the six fixed categories (`text`, `document`,
+`image`, `video`, `audio`, `pdf`). Both facets are computed over the whole hit
+set before pagination.
 
 **Seafile** — same route and envelope, and the filters above are applied. Group
 shares do not exist, so `search_repo=group` is an empty result; folder-level
