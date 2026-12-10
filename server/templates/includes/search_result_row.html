@@ -1,0 +1,43 @@
+{% import "includes/icons.html" as icons %}
+{# A search hit: the top line is file name / snippet / right-side thumbnail;
+   the bottom line is the full clickable folder path and size/date. The JS row
+   builder mirrors this shape in `#search-row-template`. #}
+<li class="nf-srh" data-repo-id="{{ item.repo_id }}" data-path="{{ item.fullpath }}" data-is-dir="{{ item.is_dir }}">
+    <div class="nf-srh-top">
+        <span class="nf-srh-ic" aria-hidden="true">
+            {% if item.is_dir %}
+            {{ icons::icon_folder("w-4 h-4") }}
+            {% else %}
+            {{ icons::icon_file("w-4 h-4") }}
+            {% endif %}
+        </span>
+        <div class="nf-srh-main">
+            <a class="nf-srh-name" data-f="name" href="{{ item.open_url }}" title="{{ item.name }}">{% if !item.name_highlight.is_empty() %}{{ item.name_highlight|safe }}{% else %}{{ item.name }}{% endif %}</a>
+            <p class="nf-srh-hi{% if item.content_highlight.is_empty() %} hidden{% endif %}" data-f="hi">{{ item.content_highlight|safe }}</p>
+        </div>
+        {% if !item.thumbnail_url.is_empty() %}
+        <img class="nf-srh-thumb" data-f="thumb" src="{{ item.thumbnail_url }}" alt="" loading="lazy" decoding="async">
+        {% endif %}
+    </div>
+    <div class="nf-srh-info">
+        <nav class="nf-srh-crumbs" data-f="crumbs" aria-label="{{ t.tr("search.breadcrumb_label") }}">
+            {% for crumb in item.breadcrumbs %}
+            {% if !loop.first %}<span class="nf-srh-sep" aria-hidden="true">›</span>{% endif %}
+            <a href="{{ crumb.url }}">{{ crumb.name }}</a>
+            {% endfor %}
+        </nav>
+        <span class="nf-srh-meta">
+            {% if !item.is_dir %}<span data-f="size">{{ item.size_display }}</span>{% endif %}
+            {% if !item.is_dir %}<span class="nf-srh-dot" aria-hidden="true">·</span>{% endif %}
+            <span data-f="date" data-ts="{{ item.last_modified }}" data-ts-mode="daytime"></span>
+        </span>
+    </div>
+    <div class="nf-srh-act">
+        <button type="button" class="nf-more nf-srh-actbtn js-search-more"
+                aria-haspopup="menu" aria-expanded="false" aria-label="{{ t.tr("search.more_actions") }}"
+                data-path="{{ item.fullpath }}" data-dir-url="{{ item.dir_url }}"
+                data-download-url="{{ item.download_url }}">
+            {{ icons::icon_dots("w-4 h-4") }}
+        </button>
+    </div>
+</li>

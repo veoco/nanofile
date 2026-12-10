@@ -72,6 +72,13 @@ function localized(ts, options, key, fallback) {
 
 // The display form for a `data-ts` cell: the reader's short date and time, which varies with
 // language and clock, so no column reserves a width.
+/** Time-of-day only, used next to Today/Yesterday in compact metadata rows. */
+export function formatLocalTime(ts) {
+  const date = new Date(ts * 1000);
+  if (!Number.isFinite(date.getTime())) return "";
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
 export function formatLocalDateTime(ts) {
   return localized(ts, { dateStyle: "short", timeStyle: "short" }, "short", numericDateTime);
 }

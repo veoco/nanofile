@@ -73,6 +73,12 @@
 </svg>
 {% endmacro %}
 
+{% macro icon_filter(class="h-5 w-5") %}
+<svg class="{{ class }}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" viewBox="0 0 24 24">
+    <path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>
+</svg>
+{% endmacro %}
+
 {% macro icon_search(class="h-5 w-5") %}
 <svg class="{{ class }}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>

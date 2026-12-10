@@ -1,4 +1,3 @@
-use crate::filters;
 use askama::Template;
 use axum::{
     extract::{Query, State},
@@ -10,7 +9,9 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::domain::permission::RepoScope;
 use crate::i18n::I18n;
-use crate::service::fs::search::{FileSearchResult, SearchRequest};
+use crate::service::fs::search::{
+    FileSearchResult, SearchBreadcrumb, SearchFacets, SearchPage, SearchRequest, SearchSort,
+};
 use crate::ui::files::format_size;
 use base::error::AppError;
 
@@ -26,6 +27,8 @@ pub struct SearchTemplate {
     pub query: String,
     pub active_page: &'static str,
     pub results: Vec<SearchResultItem>,
+    /// At least one result row is rendered on the first page.
+    pub has_results: bool,
     pub total: i32,
     pub has_more: bool,
     /// The result set hit the shared 200-hit budget.
@@ -34,7 +37,7 @@ pub struct SearchTemplate {
     pub current_page: i32,
     pub search_filename_only: bool,
     /// Scope filter value: empty for all, or `mine`/`shared`/`public`.
-    pub search_repo: String,
+    pub search_scope: String,
     /// Type filter value: empty for all, or `file`/`dir`.
     pub search_obj_type: String,
     /// File-type category: empty for all, or text/image/video/audio/document/pdf.
@@ -55,12 +58,48 @@ pub struct SearchTemplate {
     pub search_sort: String,
     /// At least one returned hit is approximate (OCR-tolerant fallback).
     pub has_approximate: bool,
+    /// Results grouped by library for the relevance-sorted, multi-library view.
+    pub groups: Vec<SearchGroup>,
+    /// Whether the page is rendered as library groups instead of one flat list.
+    pub grouped: bool,
+    /// Accessible libraries with the current query's hit count.
+    pub library_filters: Vec<LibraryFilter>,
+    /// File-type buckets with the current query's hit count.
+    pub file_type_filters: Vec<FileTypeFilter>,
+    /// Any non-default filter, scope or folder context is active.
+    pub filter_active: bool,
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+/// One library section in the grouped result list.
+#[derive(Debug, Clone)]
+pub struct SearchGroup {
+    pub repo_id: String,
+    pub repo_name: String,
+    pub count: i32,
+    pub results: Vec<SearchResultItem>,
+}
+
+/// One library choice in the right-side filter rail.
+#[derive(Debug, Clone)]
+pub struct LibraryFilter {
+    pub id: String,
+    pub name: String,
+    pub count: i32,
+    pub selected: bool,
+}
+
+/// One file-type choice in the right-side filter rail.
+#[derive(Debug, Clone)]
+pub struct FileTypeFilter {
+    pub kind: String,
+    pub count: i32,
+    pub selected: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
 pub struct SearchResultItem {
     pub repo_id: String,
     pub repo_name: String,
@@ -83,6 +122,10 @@ pub struct SearchResultItem {
     pub match_type: String,
     /// Image thumbnail URL, empty when the result has none.
     pub thumbnail_url: String,
+    /// URL that opens the file itself, or the folder for a directory.
+    pub open_url: String,
+    /// Clickable folder path from the library root to the parent directory.
+    pub breadcrumbs: Vec<SearchBreadcrumb>,
     /// URL for the directory containing the file (the folder itself for a directory).
     pub parent_url: String,
     /// Direct download URL for a file result; empty for a folder.
@@ -123,6 +166,8 @@ impl From<FileSearchResult> for SearchResultItem {
             name_highlight: hit.name_highlight,
             match_type: hit.match_type,
             thumbnail_url: hit.thumbnail_url,
+            open_url: hit.open_url,
+            breadcrumbs: hit.breadcrumbs,
             parent_url,
             download_url,
         }
@@ -175,7 +220,7 @@ pub async fn search_page(
 ) -> Result<Html<String>, AppError> {
     let q = query.q.unwrap_or_default();
     let search_filename_only = query.search_filename_only.unwrap_or(false);
-    let search_repo = match query
+    let search_scope = match query
         .search_repo
         .as_deref()
         .map(str::trim)
@@ -245,10 +290,19 @@ pub async fn search_page(
     let search_sort = normalize_choice(query.sort.as_deref(), &["relevance", "modified"]);
     let sort = crate::service::fs::search_filters::parse_sort(Some(search_sort.as_str()))
         .unwrap_or_default();
-    let search_repo = if search_repo_id.is_empty() {
-        search_repo
+    // A specific library wins over the scope shortcut. The UI keeps the two
+    // controls mutually exclusive; a hand-edited URL that sets both still has a
+    // deterministic meaning.
+    let search_repo_owned = if search_repo_id.is_empty() {
+        search_scope.clone()
     } else {
         search_repo_id.clone()
+    };
+    let search_repo = (!search_repo_owned.is_empty()).then_some(search_repo_owned.as_str());
+    let search_scope = if search_repo_id.is_empty() {
+        search_scope
+    } else {
+        String::new()
     };
     let per_page: i32 = 20;
     let current_page: i32 = 1;
@@ -271,8 +325,8 @@ pub async fn search_page(
     // page of the same request the JSON endpoint serves, and its infinite scroll
     // appends the following pages. Snippets are materialized by the service only
     // for the page it returns.
-    let (results, total, has_more, total_capped) = if q.trim().is_empty() {
-        (Vec::new(), 0, false, false)
+    let (results, total, has_more, total_capped, facets) = if q.trim().is_empty() {
+        (Vec::new(), 0, false, false, SearchFacets::default())
     } else {
         let page = svc
             .search(
@@ -280,7 +334,7 @@ pub async fn search_page(
                     q: &q,
                     user_id: user.user_id,
                     sort,
-                    search_repo: (!search_repo.is_empty()).then_some(search_repo.as_str()),
+                    search_repo,
                     filename_only: search_filename_only,
                     // A browser session is not narrowed by a bound API key.
                     repo_scope: &RepoScope::all(),
@@ -297,12 +351,85 @@ pub async fn search_page(
                 current_page,
             )
             .await?;
-        (page.results, page.total, page.has_more, page.capped)
+        let SearchPage {
+            results,
+            total,
+            has_more,
+            capped,
+            facets,
+        } = page;
+        (results, total, has_more, capped, facets)
     };
     let results: Vec<SearchResultItem> = results.into_iter().map(SearchResultItem::from).collect();
+    let has_results = !results.is_empty();
     let has_approximate = results.iter().any(|hit| hit.match_type == "approximate");
 
+    // Group by library only when relevance spans more than one library. A
+    // single-library scope and the explicit newest-first order stay flat.
+    let grouped = sort == SearchSort::Relevance && facets.libraries.len() > 1;
+    let groups = if grouped {
+        use std::collections::HashMap;
+        let mut by_repo: HashMap<&str, Vec<SearchResultItem>> = HashMap::new();
+        for item in &results {
+            by_repo
+                .entry(item.repo_id.as_str())
+                .or_default()
+                .push(item.clone());
+        }
+        let mut groups = Vec::new();
+        for facet in &facets.libraries {
+            if let Some(items) = by_repo.remove(facet.repo_id.as_str()) {
+                groups.push(SearchGroup {
+                    repo_id: facet.repo_id.clone(),
+                    repo_name: facet.name.clone(),
+                    count: facet.count,
+                    results: items,
+                });
+            }
+        }
+        groups
+    } else {
+        Vec::new()
+    };
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
+    let library_counts: std::collections::HashMap<&str, i32> = facets
+        .libraries
+        .iter()
+        .map(|facet| (facet.repo_id.as_str(), facet.count))
+        .collect();
+    let library_filters: Vec<LibraryFilter> = ctx
+        .left_panel_repos
+        .iter()
+        .map(|repo| LibraryFilter {
+            id: repo.id.clone(),
+            name: repo.name.clone(),
+            count: library_counts.get(repo.id.as_str()).copied().unwrap_or(0),
+            selected: repo.id == search_repo_id,
+        })
+        .collect();
+    let type_counts: std::collections::HashMap<&str, i32> = facets
+        .file_types
+        .iter()
+        .map(|facet| (facet.kind.as_str(), facet.count))
+        .collect();
+    let file_type_filters: Vec<FileTypeFilter> =
+        ["text", "document", "image", "video", "audio", "pdf"]
+            .into_iter()
+            .map(|kind| FileTypeFilter {
+                kind: kind.to_string(),
+                count: type_counts.get(kind).copied().unwrap_or(0),
+                selected: search_ftypes == kind,
+            })
+            .collect();
+    let filter_active = !search_scope.is_empty()
+        || !search_repo_id.is_empty()
+        || !search_obj_type.is_empty()
+        || !search_ftypes.is_empty()
+        || !search_time_range.is_empty()
+        || !search_size_range.is_empty()
+        || !search_input_fexts.is_empty()
+        || !search_path.is_empty()
+        || search_filename_only;
     let tpl = SearchTemplate {
         urls: ctx.urls,
         t: ctx.t,
@@ -311,13 +438,16 @@ pub async fn search_page(
         query: q,
         active_page: "search",
         results,
+        has_results,
+        groups,
+        grouped,
         total,
         has_more,
         total_capped,
         per_page,
         current_page,
         search_filename_only,
-        search_repo,
+        search_scope,
         search_obj_type,
         search_ftypes,
         search_time_range,
@@ -328,6 +458,9 @@ pub async fn search_page(
         search_repo_name,
         search_sort,
         has_approximate,
+        library_filters,
+        file_type_filters,
+        filter_active,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,

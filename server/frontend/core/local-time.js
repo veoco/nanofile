@@ -10,6 +10,7 @@ import {
   formatLocalDateTimeLong,
   formatLocalMediumDate,
   formatLocalShortDate,
+  formatLocalTime,
   relativeParts,
 } from "./format.js";
 
@@ -35,6 +36,19 @@ function render(el) {
   if (mode === "relative") {
     title(el, ts);
     setLive(el, renderRelative(el, ts));
+    return;
+  }
+
+  if (mode === "daytime") {
+    title(el, ts);
+    const now = Math.floor(Date.now() / 1000);
+    const day = formatLocalDate(ts);
+    const clock = formatLocalTime(ts);
+    let label = "";
+    if (day === formatLocalDate(now)) label = __t("activity.today");
+    else if (day === formatLocalDate(now - 86400)) label = __t("activity.yesterday");
+    else label = formatLocalMediumDate(ts);
+    el.textContent = [label, clock].filter(Boolean).join(" ");
     return;
   }
 

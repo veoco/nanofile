@@ -1222,14 +1222,21 @@ async fn test_search_shows_results() {
         body.contains("test-repo"),
         "search results should show repo name"
     );
-    assert!(body.contains("1 found"), "search results should show count");
+    assert!(
+        body.contains("data-total=\"1\""),
+        "search results should report one hit"
+    );
     assert!(
         body.contains("<mark>hello</mark>.txt"),
         "the matching filename part should be highlighted"
     );
     assert!(
-        body.contains("data-match=\"filename\""),
-        "the result should say why it matched"
+        body.contains("href=\"/libraries/") && body.contains("/files/hello.txt\""),
+        "the filename must link straight to the file"
+    );
+    assert!(
+        body.contains("data-f=\"crumbs\""),
+        "each result should render its clickable folder path"
     );
     assert!(
         body.contains("name=\"sort\""),
@@ -1262,7 +1269,115 @@ async fn test_search_multiple_results_in_ui() {
     assert!(body.contains("document-0.txt"), "should show document-0");
     assert!(body.contains("document-1.txt"), "should show document-1");
     assert!(body.contains("document-2.txt"), "should show document-2");
-    assert!(body.contains("3 found"), "should show count of 3");
+    assert!(body.contains("data-total=\"3\""), "should show count of 3");
+}
+
+#[tokio::test]
+async fn test_search_groups_libraries_and_hides_global_search_chrome() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    assert_eq!(
+        fixture
+            .client
+            .upload_file(
+                &fixture.api_token,
+                &fixture.repo_id,
+                "/",
+                "grouped-alpha-one.txt",
+                b"one"
+            )
+            .await
+            .status(),
+        200
+    );
+    let create = fixture
+        .client
+        .create_repo(&fixture.api_token, "grouped-second")
+        .await;
+    assert_eq!(create.status(), 200);
+    let second: serde_json::Value = create.json().await.unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    assert_eq!(
+        fixture
+            .client
+            .upload_file(
+                &fixture.api_token,
+                second_id,
+                "/",
+                "grouped-alpha-two.txt",
+                b"two"
+            )
+            .await
+            .status(),
+        200
+    );
+
+    let body = client
+        .get(format!(
+            "{}/search/?q=grouped-alpha",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    assert!(
+        body.contains("data-grouped=\"true\""),
+        "hits from two libraries must render as groups"
+    );
+    assert!(
+        body.contains(&format!("data-repo-id=\"{}\"", fixture.repo_id)),
+        "the first library group is missing"
+    );
+    assert!(
+        body.contains(&format!("data-repo-id=\"{second_id}\"")),
+        "the second library group is missing"
+    );
+    assert!(
+        body.contains("data-facet-repo=\"")
+            && body.contains(&format!("data-facet-repo=\"{second_id}\"")),
+        "the library filter counts should be rendered"
+    );
+    assert!(
+        body.contains("data-facet-type=\"text\""),
+        "the file-type facet count should be rendered"
+    );
+
+    // Newest-first is one global order, so the library grouping must flatten.
+    let flat = client
+        .get(format!(
+            "{}/search/?q=grouped-alpha&sort=modified",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        flat.contains("data-grouped=\"false\""),
+        "newest-first must not keep library groups"
+    );
+    assert!(
+        !flat.contains("data-grouped=\"true\""),
+        "newest-first must render one flat result list"
+    );
+
+    // The search page owns its command row: the shell's global search and the
+    // left panel's library filter would be duplicate controls there.
+    assert!(
+        !body.contains("js-quick-search"),
+        "the global search box must be hidden on the search page"
+    );
+    assert!(
+        !body.contains("js-repo-filter"),
+        "the sidebar library filter must be hidden on the search page"
+    );
 }
 
 #[tokio::test]
@@ -1307,7 +1422,7 @@ async fn test_search_filters_are_rendered_and_applied() {
     );
     assert!(body.contains("name=\"obj_type\""), "type select missing");
     assert!(
-        body.contains("<option value=\"mine\" selected>"),
+        body.contains("value=\"mine\" form=\"search-form\" checked"),
         "the selected scope must be preserved"
     );
     assert!(body.contains("filter-file.txt"));
@@ -1412,6 +1527,20 @@ async fn test_search_advanced_filters_and_path_context() {
     assert!(
         body.contains("name=\"search_path\""),
         "the page context must be preserved as a form field"
+    );
+    assert!(
+        body.contains(&format!(
+            "href=\"/libraries/{}/files/docs\"",
+            fixture.repo_id
+        )),
+        "the result must offer a clickable link to its parent folder"
+    );
+    assert!(
+        body.contains(&format!(
+            "href=\"/libraries/{}/files/docs/alpha-note.txt\"",
+            fixture.repo_id
+        )),
+        "the filename must link straight to the file"
     );
 
     // A stale/invalid filter value defaults instead of failing the page.
@@ -2074,14 +2203,15 @@ async fn test_search_page_and_api_report_the_same_hits() {
         .text()
         .await
         .unwrap();
-    // The template marks each row's path slot with `data-f="path"`.
+    // Each rendered row carries the path it represents; the row's action
+    // button repeats it, so parse only the row element itself.
     let mut from_page: Vec<String> = body
-        .match_indices("data-f=\"path\">")
-        .filter_map(|(index, marker)| {
-            body[index + marker.len()..]
-                .split('<')
-                .next()
-                .map(|path| path.trim().to_string())
+        .match_indices("<li class=\"nf-srh\"")
+        .filter_map(|(index, _)| {
+            let tag_end = index + body[index..].find('>')?;
+            let tag = &body[index..tag_end];
+            let start = tag.find("data-path=\"")? + "data-path=\"".len();
+            tag[start..].split('"').next().map(|path| path.to_string())
         })
         .collect();
     from_page.sort();

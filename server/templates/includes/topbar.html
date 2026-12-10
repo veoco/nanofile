@@ -11,9 +11,17 @@
             {{ icons::icon_brand_mark("h-[26px] w-[26px] shrink-0") }}
             <span class="hidden sm:inline text-[14px] font-semibold tracking-[-0.01em]">Nanofile</span>
         </a>
+        {% if active_page == "search" %}
+        <span class="hidden sm:flex items-center gap-2.5 text-[12.5px] text-ink-3" aria-hidden="true">
+            <span aria-hidden="true">/</span>
+            <span>{{ t.tr("nav.search") }}</span>
+        </span>
+        {% endif %}
     </div>
 
-    <!-- Search (flex-1, stays center-ish) -->
+    <!-- Search (flex-1, stays center-ish). The search page owns the command
+         row, so the global box would be a second, competing query input there. -->
+    {% if active_page != "search" %}
     <div class="flex-1 max-w-[420px] mx-2 lg:mx-6">
         <label class="nf-search w-full">
             {{ icons::icon_search("w-3.5 h-3.5 flex-shrink-0") }}
@@ -22,6 +30,7 @@
             <kbd class="hidden sm:inline">/</kbd>
         </label>
     </div>
+    {% endif %}
 
     <!-- Right-aligned actions -->
     <div class="flex items-center gap-0.5 ml-auto">

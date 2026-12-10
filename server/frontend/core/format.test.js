@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatFileSize, formatBitrate, formatHistorySize, formatLocalDateTime, formatLocalDateTimeLong, formatLocalMediumDate, formatLocalShortDate, formatLocalDate, relativeParts } from "./format.js";
+import { formatFileSize, formatBitrate, formatHistorySize, formatLocalDateTime, formatLocalDateTimeLong, formatLocalMediumDate, formatLocalShortDate, formatLocalDate, formatLocalTime, relativeParts } from "./format.js";
 
 // The time helpers format for `document.documentElement.lang`. Pin it so the
 // assertions follow the language under test and not the machine's default
@@ -168,4 +168,13 @@ test("relativeParts gives up at fourteen days", () => {
   var now = 1_800_000_000;
   assert.equal(relativeParts(now - 13 * 86400, now).key, "activity.days_ago");
   assert.equal(relativeParts(now - 14 * 86400, now), null);
+});
+
+test("formatLocalTime returns a localized clock time", () => {
+  useLang("en");
+  assert.equal(
+    formatLocalTime(TS),
+    intl("en", { hour: "numeric", minute: "2-digit" }, TS),
+  );
+  assert.equal(formatLocalTime("nope"), "");
 });

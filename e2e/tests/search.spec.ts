@@ -46,7 +46,7 @@ test("search with no matches shows the empty state", async ({ page }) => {
 test("filename-only toggle updates the query", async ({ page }) => {
   await page.goto("/search/?q=alpha");
   await expect(page.locator("#search-results li").first()).toBeVisible();
-  await page.locator('input[name="search_filename_only"]').check();
+  await page.locator('input[name="search_filename_only"]').check({ force: true });
   await page.waitForURL(/search_filename_only=true/);
   await expect(page.locator("#search-results li").first()).toBeVisible();
 });
@@ -65,7 +65,7 @@ test("filters update the list without a full page reload", async ({ page }) => {
   const filtered = page.waitForResponse(
     (response) => response.url().includes("/api2/search/") && response.url().includes("search_ftypes=image"),
   );
-  await page.selectOption('select[name="search_ftypes"]', "image");
+  await page.locator('input[name="search_ftypes"][value="image"]').check({ force: true });
   await filtered;
   await expect(page).toHaveURL(/search_ftypes=image/);
   await expect(page.locator("#search-results li")).toHaveCount(1);
@@ -106,14 +106,13 @@ test("advanced filters and sort apply in place", async ({ page }) => {
   await page.goto("/search/?q=alpha");
   await expect(page.locator("#search-results li").first()).toBeVisible();
 
-  await page.locator(".js-search-more-filters summary").click();
   const timeFiltered = page.waitForResponse(
     (response) => response.url().includes("/api2/search/") && response.url().includes("time_range=day"),
   );
-  await page.selectOption('select[name="time_range"]', "day");
+  await page.locator('input[name="time_range"][value="day"]').check({ force: true });
   await timeFiltered;
   await expect(page).toHaveURL(/time_range=day/);
-  await expect(page.locator("#search-reset-filters")).toBeVisible();
+  await expect(page.locator("#search-filters .nf-filter-head .js-search-reset-filters")).toBeVisible();
 
   const sorted = page.waitForResponse(
     (response) => response.url().includes("/api2/search/") && response.url().includes("sort=modified"),
@@ -121,6 +120,25 @@ test("advanced filters and sort apply in place", async ({ page }) => {
   await page.selectOption("#search-sort", "modified");
   await sorted;
   await expect(page).toHaveURL(/sort=modified/);
+});
+
+test("narrow viewports use the filter sheet with an explicit apply", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/search/?q=alpha");
+  await expect(page.locator(".js-quick-search")).toHaveCount(0);
+  await expect(page.locator(".js-filter-toggle")).toBeVisible();
+  await expect(page.locator("#search-filters")).toBeHidden();
+
+  await page.locator(".js-filter-toggle").click();
+  await expect(page.locator("#search-filters")).toHaveClass(/is-open/);
+  const filtered = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("search_ftypes=image"),
+  );
+  await page.locator('.nf-ftype:has(input[name="search_ftypes"][value="image"])').click();
+  await page.locator(".js-search-apply-filters").click();
+  await filtered;
+  await expect(page).toHaveURL(/search_ftypes=image/);
+  await expect(page.locator("#search-filters")).not.toHaveClass(/is-open/);
 });
 
 test("quick search inside a library carries the library and folder scope", async ({ page }) => {
@@ -140,10 +158,31 @@ test("quick search inside a library carries the library and folder scope", async
   await expect(page.getByText("search-context-repo").first()).toBeVisible();
 });
 
-// A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
-// page number before the request, so one 500 skipped a whole page of results.
-// A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
-// page number before the request, so one 500 skipped a whole page of results.
+test("result filename opens the file and the folder path opens the folder", async ({ page }) => {
+  await page.goto("/search/?q=nested");
+  const row = page.locator("#search-results li").first();
+  const nameLink = row.locator("a.nf-srh-name");
+  await expect(nameLink).toHaveText("nested.txt");
+  const fileHref = await nameLink.getAttribute("href");
+  expect(fileHref).toMatch(/\/libraries\/[^/]+\/files\/subdir\/nested\.txt$/);
+
+  const crumbs = row.locator(".nf-srh-crumbs a");
+  await expect(crumbs.last()).toHaveAttribute("href", /\/libraries\/[^/]+\/files\/subdir$/);
+  await expect(crumbs.last()).toHaveText("subdir");
+
+  const fileRes = await page.request.get(fileHref!);
+  expect(fileRes.ok()).toBeTruthy();
+
+  // The anchors navigate for real: the name opens the file preview, and the
+  // parent segment opens the folder page.
+  await nameLink.click();
+  await expect(page).toHaveURL(/\/libraries\/[^/]+\/files\/subdir\/nested\.txt$/);
+  await page.goBack();
+  await expect(page.locator("#search-results li").first()).toBeVisible();
+  await page.locator("#search-results li .nf-srh-crumbs a").last().click();
+  await expect(page).toHaveURL(/\/libraries\/[^/]+\/files\/subdir$/);
+});
+
 // A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
 // page number before the request, so one 500 skipped a whole page of results.
 test("a failed page load does not skip results", async ({ page }) => {
@@ -171,16 +210,13 @@ test("a failed page load does not skip results", async ({ page }) => {
   await failed;
   await expect(page.locator("#loading-spinner")).toBeHidden();
   await expect(rows).toHaveCount(20);
+  await expect(page.locator("#search-retry")).toBeVisible();
 
-  // The retry must ask for page 2 again, not page 3. The list scrolls inside <main>, so the
-  // sentinel has to leave and re-enter that viewport for the observer to fire again.
-  await page.locator("main").evaluate((element) => {
-    element.scrollTop = 0;
-  });
+  // The retry must ask for page 2 again, not page 3.
   const retried = page.waitForResponse(
     (response) => response.url().includes("/api2/search/") && response.url().includes("page=2"),
   );
-  await page.locator("#scroll-sentinel").scrollIntoViewIfNeeded();
+  await page.locator("#search-retry").click();
   await retried;
   await expect(rows).toHaveCount(21);
 });
