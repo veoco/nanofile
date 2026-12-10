@@ -308,6 +308,30 @@
 
 **Seafile** —— 路由与形状相同，但 Nanofile 把结果限制在共用的 200 条预算内；上游遍历整棵树。
 
+## 搜索建议 {#get-api-search-suggest}
+
+`GET /api/search/suggest/?q=<text>&repo_id=<id>&limit=<n>`
+
+Web UI 搜索框的文件名建议。这是 Nanofile 自有接口：只读文件名字段，不读正文，适合在输入防抖后调用。
+
+**响应 `200`**
+
+```json
+{
+  "suggestions": [
+    {
+      "text": "notes.txt",
+      "kind": "file",
+      "repo_id": "…",
+      "repo_name": "Docs",
+      "fullpath": "/notes.txt"
+    }
+  ]
+}
+```
+
+`kind` 为 `file` 或 `folder`。可选的 `repo_id` 把建议限定到一个资料库，校验方式与普通搜索一致（资料库不存在 `404`，无权限 `403`）。需要 `search.read`，并与其他搜索调用共用按用户限流。
+
 ## 更新文件的索引文本 {#post-api2-index-file-text}
 
 `POST /api/index-file-text/`

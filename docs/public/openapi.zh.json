@@ -2692,6 +2692,151 @@
         "x-nanofile-try-it": true
       }
     },
+    "/api/search/suggest/": {
+      "get": {
+        "summary": "搜索建议",
+        "description": "Web UI 搜索框的文件名建议。这是 Nanofile 自有接口：只读文件名字段，不读正文，适合在输入防抖后调用。\n\n`kind` 为 `file` 或 `folder`。可选的 `repo_id` 把建议限定到一个资料库，校验方式与普通搜索一致（资料库不存在 `404`，无权限 `403`）。需要 `search.read`，并与其他搜索调用共用按用户限流。",
+        "operationId": "get-api-search-suggest",
+        "tags": [
+          "元数据与搜索"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "查询参数。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo_id",
+            "in": "query",
+            "required": false,
+            "description": "查询参数。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "查询参数。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功响应。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "suggestions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "example": "notes.txt"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "example": "file"
+                          },
+                          "repo_id": {
+                            "type": "string",
+                            "example": "…"
+                          },
+                          "repo_name": {
+                            "type": "string",
+                            "example": "Docs"
+                          },
+                          "fullpath": {
+                            "type": "string",
+                            "example": "/notes.txt"
+                          }
+                        },
+                        "example": {
+                          "text": "notes.txt",
+                          "kind": "file",
+                          "repo_id": "…",
+                          "repo_name": "Docs",
+                          "fullpath": "/notes.txt"
+                        }
+                      },
+                      "example": [
+                        {
+                          "text": "notes.txt",
+                          "kind": "file",
+                          "repo_id": "…",
+                          "repo_name": "Docs",
+                          "fullpath": "/notes.txt"
+                        }
+                      ]
+                    }
+                  },
+                  "example": {
+                    "suggestions": [
+                      {
+                        "text": "notes.txt",
+                        "kind": "file",
+                        "repo_id": "…",
+                        "repo_name": "Docs",
+                        "fullpath": "/notes.txt"
+                      }
+                    ]
+                  }
+                },
+                "example": {
+                  "suggestions": [
+                    {
+                      "text": "notes.txt",
+                      "kind": "file",
+                      "repo_id": "…",
+                      "repo_name": "Docs",
+                      "fullpath": "/notes.txt"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少凭据或凭据无效。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "403": {
+            "description": "凭据缺少该接口所需的能力或资料库权限。",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "资料库、文件或条目不存在。",
+            "content": {
+              "application/json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-nanofile-access": "capability",
+        "x-nanofile-success": "200",
+        "x-nanofile-try-it": true
+      }
+    },
     "/api/v2.1/activities/": {
       "get": {
         "summary": "动态流",

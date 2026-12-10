@@ -22,6 +22,9 @@ a11y.main_content = "主内容"
 a11y.mobile_nav = "移动端导航"
 
 search.placeholder = "搜索文件..."
+search.suggestions = "搜索建议"
+search.suggest_loading = "正在搜索..."
+
 nav.admin = "管理员"
 
 # 无障碍标签

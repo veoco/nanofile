@@ -16,6 +16,8 @@
                        placeholder="{{ t.tr("search.placeholder") }}"
                        aria-label="{{ t.tr("search.placeholder") }}"
                        autocomplete="off" spellcheck="false"
+                       role="combobox" aria-autocomplete="list"
+                       aria-controls="search-suggest" aria-expanded="false"
                        class="js-search-input">
                 {% if !query.is_empty() %}
                 <button type="button" class="nf-search-clear js-search-clear"
@@ -26,6 +28,8 @@
                 {% endif %}
             </label>
             <button type="submit" class="btn btn-solid nf-search-submit">{{ t.tr("nav.search") }}</button>
+            <div id="search-suggest" class="nf-suggest" role="listbox"
+                 aria-label="{{ t.tr("search.suggestions") }}" hidden></div>
         </div>
 
         <div id="search-recent" class="nf-search-recent" hidden>

@@ -1714,3 +1714,35 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
 .nf-search-approx-note.hidden {
   display: none;
 }
+
+/* Search suggestions: a combobox anchored under the search box. */
+.nf-search-row {
+  position: relative;
+}
+.nf-suggest {
+  @apply absolute left-0 top-[calc(100%+6px)] z-40 p-1 border border-line rounded-box
+         bg-panel shadow;
+  width: min(100%, 720px);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.nf-suggest[hidden] {
+  display: none;
+}
+.nf-suggest-item {
+  @apply flex items-center gap-2 w-full px-2.5 py-2 rounded-ctl border-0 bg-transparent
+         text-left text-[12.5px] text-ink cursor-pointer;
+}
+.nf-suggest-item:hover,
+.nf-suggest-item[aria-selected="true"] {
+  @apply bg-raised;
+}
+.nf-suggest-name {
+  @apply min-w-0 truncate font-medium;
+}
+.nf-suggest-repo {
+  @apply ml-auto shrink-0 max-w-[180px] truncate text-[11px] text-ink-3;
+}
+.nf-suggest-path {
+  @apply block min-w-0 truncate text-[11px] text-ink-3;
+}

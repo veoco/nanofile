@@ -656,6 +656,11 @@ pub(crate) const ROUTES: &[RouteEntry] = &[
     ),
     (
         "GET",
+        "/api/search/suggest/",
+        RouteAccess::Capability(Capability::SearchRead),
+    ),
+    (
+        "GET",
         "/api/reindex-progress/",
         RouteAccess::Capability(Capability::SearchReindex),
     ),

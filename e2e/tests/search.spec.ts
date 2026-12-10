@@ -76,6 +76,32 @@ test("filters update the list without a full page reload", async ({ page }) => {
   await expect(page.locator("#search-results li")).toHaveCount(2);
 });
 
+test("typing shows filename suggestions and Enter selects one", async ({ page }) => {
+  await page.route("**/api/search/suggest/**", (route) =>
+    route.fulfill({
+      json: {
+        suggestions: [
+          {
+            text: "project-plan.md",
+            kind: "file",
+            repo_id: "repo-1",
+            repo_name: "Docs",
+            fullpath: "/project-plan.md",
+          },
+        ],
+      },
+    })
+  );
+  await page.goto("/search/");
+  await page.locator(".js-search-input").fill("proj");
+  const box = page.locator("#search-suggest");
+  await expect(box).toBeVisible();
+  await expect(box.locator(".nf-suggest-item")).toHaveCount(1);
+  await page.locator(".js-search-input").press("ArrowDown");
+  await page.locator(".js-search-input").press("Enter");
+  await expect(page).toHaveURL(/\/search\/\?q=project-plan/);
+});
+
 test("advanced filters and sort apply in place", async ({ page }) => {
   await page.goto("/search/?q=alpha");
   await expect(page.locator("#search-results li").first()).toBeVisible();

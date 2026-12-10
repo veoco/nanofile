@@ -370,6 +370,15 @@ pub struct IndexCandidate {
     pub approximate: bool,
 }
 
+/// One filename-prefix suggestion before the service adds its library name.
+#[derive(Debug, Clone)]
+pub struct FilenameSuggestion {
+    pub repo_id: String,
+    pub fullpath: String,
+    pub filename: String,
+    pub is_dir: bool,
+}
+
 /// Filters pushed down into the index query.
 ///
 /// `None` means "no filter"; `Some(empty)` on `suffixes` means "no file can
@@ -1594,6 +1603,38 @@ impl TextIndexer {
         }
     }
 
+    /// Filename suggestions for the search box's combobox.
+    ///
+    /// A phrase-prefix query over the character field matches the typed substring
+    /// without tokenising, so it works the same for Latin and CJK names and needs no
+    /// separate suggest index.
+    pub async fn suggest_filenames(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<FilenameSuggestion>, AppError> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() || keyword.chars().count() > 64 || repo_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let idx = self.clone();
+        let keyword = keyword.to_string();
+        let repo_ids = repo_ids.to_vec();
+        let join = tokio::task::spawn_blocking(move || {
+            idx.suggest_filenames_sync(&keyword, &repo_ids, limit)
+        });
+        match tokio::time::timeout(std::time::Duration::from_secs(5), join).await {
+            Ok(res) => {
+                res.map_err(|e| AppError::internal(format!("indexer suggest task failed: {e}")))?
+            }
+            Err(_) => {
+                tracing::warn!("indexer suggest timed out");
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
     ///
     /// The result is aligned with `hits`; a hit without indexed content gets an
@@ -2216,6 +2257,72 @@ impl TextIndexer {
                 fullpath,
                 score,
                 approximate: true,
+            });
+        }
+        Ok(out)
+    }
+
+    fn suggest_filenames_sync(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<FilenameSuggestion>, AppError> {
+        use tantivy::query::{BooleanQuery, Occur, PhrasePrefixQuery, TermSetQuery};
+
+        let field = self.fields.filename_chars;
+        let Ok(mut analyzer) = self.index.tokenizer_for_field(field) else {
+            return Ok(Vec::new());
+        };
+        let mut terms: Vec<(usize, tantivy::Term)> = Vec::new();
+        let mut stream = analyzer.token_stream(keyword);
+        while let Some(token) = stream.next() {
+            if token.text.is_empty() {
+                continue;
+            }
+            terms.push((
+                token.position,
+                tantivy::Term::from_field_text(field, &token.text),
+            ));
+        }
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut prefix_query = PhrasePrefixQuery::new_with_offset(terms);
+        prefix_query.set_max_expansions(64);
+        let repo_terms: Vec<tantivy::Term> = repo_ids
+            .iter()
+            .map(|repo_id| tantivy::Term::from_field_text(self.fields.repo_id, repo_id))
+            .collect();
+        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
+            (Occur::Must, Box::new(prefix_query)),
+            (Occur::Must, Box::new(TermSetQuery::new(repo_terms))),
+        ]));
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("suggest: reload failed: {e}");
+        }
+        let searcher = self.reader.searcher();
+        let top_docs = searcher
+            .search(&query, &TopDocs::with_limit(limit).order_by_score())
+            .map_err(|e| AppError::internal(format!("suggest search: {e}")))?;
+        let mut out = Vec::with_capacity(top_docs.len());
+        for (_score, address) in top_docs {
+            let Some(repo_id) = fast_text(&searcher, address, FIELD_REPO_ID) else {
+                continue;
+            };
+            let Some(fullpath) = fast_text(&searcher, address, FIELD_FULLPATH) else {
+                continue;
+            };
+            let filename = fullpath
+                .rsplit_once('/')
+                .map_or(fullpath.as_str(), |(_, name)| name)
+                .to_string();
+            let is_dir = fast_u64(&searcher, address, FIELD_IS_DIR).unwrap_or(0) != 0;
+            out.push(FilenameSuggestion {
+                repo_id,
+                fullpath,
+                filename,
+                is_dir,
             });
         }
         Ok(out)

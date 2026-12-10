@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use crate::domain::permission::RepoScope;
 use crate::repository::Repositories;
+use crate::service::permission::accessible_repo_ids;
 use base::error::AppError;
 use infra::common::EMPTY_SHA1;
 use infra::serialization::S_IFDIR;
@@ -131,6 +132,18 @@ pub struct SearchPage {
     pub capped: bool,
 }
 
+/// One filename suggestion for the search box.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SearchSuggestion {
+    /// Text to insert into the search box; the file or folder name.
+    pub text: String,
+    /// `file` or `folder`.
+    pub kind: &'static str,
+    pub repo_id: String,
+    pub repo_name: String,
+    pub fullpath: String,
+}
+
 pub struct SearchService {
     repos: Arc<Repositories>,
     indexer: Option<crate::indexer::TextIndexer>,
@@ -189,6 +202,81 @@ impl SearchService {
             has_more,
             capped,
         })
+    }
+
+    /// Filename suggestions for the search box's combobox.
+    ///
+    /// This is deliberately not a content search: it only reads the filename field,
+    /// so a keystroke does not trigger a full-text query. It is scoped exactly like
+    /// normal search (accessible libraries, bound-key scope, optional library).
+    pub async fn suggest(
+        &self,
+        q: &str,
+        user_id: i32,
+        repo_id: Option<&str>,
+        repo_scope: &RepoScope,
+        limit: usize,
+    ) -> Result<Vec<SearchSuggestion>, AppError> {
+        let q = q.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(indexer) = &self.indexer else {
+            return Ok(Vec::new());
+        };
+        let mut ids: Vec<String> = accessible_repo_ids(&self.repos, user_id, repo_scope)
+            .await?
+            .into_iter()
+            .collect();
+        if let Some(repo_id) = repo_id {
+            if !ids.iter().any(|id| id == repo_id) {
+                return Ok(Vec::new());
+            }
+            ids.retain(|id| id == repo_id);
+        }
+        ids.sort();
+        let limit = limit.clamp(1, 10);
+        let candidates = indexer.suggest_filenames(q, &ids, limit).await?;
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let unique_repo_ids: Vec<String> = {
+            let mut unique: Vec<String> = candidates
+                .iter()
+                .map(|candidate| candidate.repo_id.clone())
+                .collect();
+            unique.sort();
+            unique.dedup();
+            unique
+        };
+        let repos = self.repos.repo.find_by_ids(&unique_repo_ids).await?;
+        let repo_names: std::collections::HashMap<&str, &str> = repos
+            .iter()
+            .map(|repo| (repo.id.as_str(), repo.name.as_str()))
+            .collect();
+
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !seen.insert((candidate.repo_id.clone(), candidate.fullpath.clone())) {
+                continue;
+            }
+            let Some(repo_name) = repo_names.get(candidate.repo_id.as_str()) else {
+                continue;
+            };
+            out.push(SearchSuggestion {
+                text: candidate.filename,
+                kind: if candidate.is_dir { "folder" } else { "file" },
+                repo_id: candidate.repo_id,
+                repo_name: (*repo_name).to_string(),
+                fullpath: candidate.fullpath,
+            });
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Materialize content snippets for the hits a caller is about to return.

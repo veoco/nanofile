@@ -151,6 +151,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/v2.1/admin/users/{user_id}/"),
     ("GET",    "/api/keys/"),
     ("POST",   "/api/keys/"),
+    ("GET",    "/api/search/suggest/"),
     ("GET",    "/api/keys/catalog/"),
     ("GET",    "/api/keys/{key_id}/"),
     ("PUT",    "/api/keys/{key_id}/"),

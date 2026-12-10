@@ -264,3 +264,53 @@ pub async fn search(
         total_capped: page_result.capped,
     }))
 }
+
+#[derive(Deserialize)]
+pub struct SearchSuggestQuery {
+    pub q: Option<String>,
+    /// Restrict suggestions to one library; absent searches every accessible library.
+    pub repo_id: Option<String>,
+    pub limit: Option<i32>,
+}
+
+/// `GET /api/search/suggest/` — filename suggestions for the search box.
+///
+/// This is a Nanofile-only route: it reads only the filename field, never content,
+/// so it stays cheap enough for a debounced keystroke.
+pub async fn suggest(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SearchSuggestQuery>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let q = query.q.unwrap_or_default().trim().to_string();
+    if q.is_empty() {
+        return Ok(Json(serde_json::json!({ "suggestions": [] })));
+    }
+    let limit = query.limit.unwrap_or(8).clamp(1, 10);
+    let rl_key = format!("search:{}", auth.user_id);
+    if !state.auth_limiters.search.check_and_record(&rl_key) {
+        return Err(AppError::TooManyRequests);
+    }
+
+    let svc = state.search_service();
+    if let Some(repo_id) = query.repo_id.as_deref().filter(|id| !id.is_empty()) {
+        if !svc.repo_exists(repo_id).await? {
+            return Err(AppError::NotFound("Library not found.".into()));
+        }
+        auth.ensure_repo_allowed(repo_id, false)?;
+        state
+            .permission_service()
+            .check_repo_read(repo_id, auth.user_id)
+            .await?;
+    }
+    let suggestions = svc
+        .suggest(
+            &q,
+            auth.user_id,
+            query.repo_id.as_deref().filter(|id| !id.is_empty()),
+            &auth.repo_scope(),
+            limit as usize,
+        )
+        .await?;
+    Ok(Json(serde_json::json!({ "suggestions": suggestions })))
+}

@@ -348,6 +348,35 @@ former and Android the latter.
 **Seafile** — same route and shape, but Nanofile caps the result at the shared
 200-hit budget; upstream walks the whole tree.
 
+## Search suggestions {#get-api-search-suggest}
+
+`GET /api/search/suggest/?q=<text>&repo_id=<id>&limit=<n>`
+
+Filename suggestions for the Web UI search box. This is a Nanofile-only endpoint:
+it reads the filename field only, never content, and is safe to call from a
+debounced keystroke.
+
+**Response `200`**
+
+```json
+{
+  "suggestions": [
+    {
+      "text": "notes.txt",
+      "kind": "file",
+      "repo_id": "…",
+      "repo_name": "Docs",
+      "fullpath": "/notes.txt"
+    }
+  ]
+}
+```
+
+`kind` is `file` or `folder`. The optional `repo_id` narrows the suggestions to one
+library and is checked like a normal search (missing library `404`, no permission
+`403`). Requires `search.read` and is rate limited per user with the other search
+calls.
+
 ## Update a file's indexed text {#post-api2-index-file-text}
 
 `POST /api/index-file-text/`

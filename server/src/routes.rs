@@ -372,6 +372,7 @@ pub fn nanofile_routes() -> Router<Arc<AppState>> {
             "/api/index-file-text/",
             post(crate::handler::reindex::index_file_text),
         )
+        .route("/api/search/suggest/", get(crate::handler::search::suggest))
         // Per-library helpers: file extras and library visibility.
         .nest("/api/repos", crate::handler::file::nanofile_file_routes())
         .nest(

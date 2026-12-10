@@ -22,6 +22,9 @@ a11y.main_content = "Main content"
 a11y.mobile_nav = "Mobile navigation"
 
 search.placeholder = "Search files..."
+search.suggestions = "Search suggestions"
+search.suggest_loading = "Searching..."
+
 nav.admin = "Admin"
 
 # Accessibility labels

@@ -200,6 +200,122 @@ function setQueryBusy(active) {
   resultsRegion.classList.toggle("nf-search-region-busy", active);
 }
 
+/* ── Filename suggestions ────────────────────────────────────────────── */
+
+var suggestBox = document.getElementById("search-suggest");
+var suggestTimer = null;
+var suggestController = null;
+var suggestions = [];
+var suggestIndex = -1;
+
+function hideSuggestions() {
+  if (!suggestBox || !input) return;
+  suggestBox.hidden = true;
+  suggestBox.textContent = "";
+  suggestions = [];
+  suggestIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+}
+
+function selectSuggestion(index) {
+  if (!input || index < 0 || index >= suggestions.length) return;
+  var choice = suggestions[index];
+  hideSuggestions();
+  input.value = choice.text;
+  if (resultsList) submitSearch();
+  else if (form) form.requestSubmit();
+}
+
+function renderSuggestions(items) {
+  if (!suggestBox || !input) return;
+  suggestions = items;
+  suggestIndex = -1;
+  suggestBox.textContent = "";
+  if (!items.length) {
+    suggestBox.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    return;
+  }
+  items.forEach(function (item, index) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "nf-suggest-item";
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", "false");
+    button.id = "search-suggest-" + index;
+    var name = document.createElement("span");
+    name.className = "nf-suggest-name";
+    name.textContent = item.text;
+    button.appendChild(name);
+    if (item.kind === "folder") {
+      var kind = document.createElement("span");
+      kind.className = "nf-suggest-repo";
+      kind.textContent = __t("ft.folder");
+      button.appendChild(kind);
+    } else {
+      var repo = document.createElement("span");
+      repo.className = "nf-suggest-repo";
+      repo.textContent = item.repo_name || "";
+      button.appendChild(repo);
+    }
+    button.addEventListener("mousedown", function (event) {
+      // Keep the input focused: a blur before click would hide the list.
+      event.preventDefault();
+      selectSuggestion(index);
+    });
+    suggestBox.appendChild(button);
+  });
+  suggestBox.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+}
+
+async function loadSuggestions(query) {
+  if (!suggestBox) return;
+  if (suggestController) suggestController.abort();
+  suggestController = new AbortController();
+  var params = new URLSearchParams({ q: query, limit: "6" });
+  if (form) {
+    var repo = form.querySelector('[name="search_repo_id"]');
+    if (repo && repo.value) params.set("repo_id", repo.value);
+  }
+  try {
+    var response = await fetch("/api/search/suggest/?" + params.toString(), {
+      signal: suggestController.signal,
+      credentials: "same-origin",
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    var data = await response.json();
+    if (!input || input.value.trim() !== query) return;
+    renderSuggestions(data.suggestions || []);
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    hideSuggestions();
+  }
+}
+
+function scheduleSuggestions() {
+  if (!input || !suggestBox) return;
+  clearTimeout(suggestTimer);
+  var query = input.value.trim();
+  if (!query) {
+    hideSuggestions();
+    return;
+  }
+  suggestTimer = setTimeout(function () {
+    loadSuggestions(query);
+  }, 180);
+}
+
+if (input && suggestBox) {
+  input.addEventListener("input", scheduleSuggestions);
+  input.addEventListener("focus", function () {
+    if (input.value.trim()) scheduleSuggestions();
+  });
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest(".nf-search-row")) hideSuggestions();
+  });
+}
+
 /* ── Result rows ─────────────────────────────────────────────────────── */
 
 function rowPrototype() {
@@ -500,6 +616,7 @@ function submitSearch() {
 
 if (form) {
   form.addEventListener("submit", function (e) {
+    hideSuggestions();
     if (!resultsList) return; // Empty search page: let the native GET render it.
     e.preventDefault();
     submitSearch();
@@ -590,10 +707,43 @@ if (form) {
 
   if (input) {
     input.addEventListener("keydown", function (e) {
+      var open = suggestBox && !suggestBox.hidden && suggestions.length > 0;
+      if (open && e.key === "ArrowDown") {
+        e.preventDefault();
+        suggestIndex = (suggestIndex + 1) % suggestions.length;
+        var items = suggestBox.querySelectorAll(".nf-suggest-item");
+        for (var i = 0; i < items.length; i++) {
+          items[i].setAttribute("aria-selected", i === suggestIndex ? "true" : "false");
+        }
+        return;
+      }
+      if (open && e.key === "ArrowUp") {
+        e.preventDefault();
+        suggestIndex =
+          suggestIndex <= 0 ? suggestions.length - 1 : suggestIndex - 1;
+        var items = suggestBox.querySelectorAll(".nf-suggest-item");
+        for (var i = 0; i < items.length; i++) {
+          items[i].setAttribute("aria-selected", i === suggestIndex ? "true" : "false");
+        }
+        return;
+      }
+      if (open && e.key === "Enter" && suggestIndex >= 0) {
+        e.preventDefault();
+        selectSuggestion(suggestIndex);
+        return;
+      }
       if (e.key === "Escape") {
-        if (input.value) input.value = "";
-        else input.blur();
+        e.preventDefault();
+        if (open) {
+          hideSuggestions();
+        } else if (input.value) {
+          input.value = "";
+          hideSuggestions();
+        } else {
+          input.blur();
+        }
       } else if (e.key === "ArrowDown" && resultsList) {
+        hideSuggestions();
         var first = resultsList.querySelector("li.nf-hitrow a[data-f=\"name\"]");
         if (first) {
           e.preventDefault();

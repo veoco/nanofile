@@ -1269,6 +1269,73 @@ async fn test_cjk_typo_fallback_finds_content() {
     assert_eq!(hits[0]["match_type"], "approximate");
 }
 
+/// Filename suggestions come from the index, are scoped to accessible libraries,
+/// and never expose another library's names.
+#[tokio::test]
+async fn test_search_suggest_returns_indexed_filenames() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+    for name in ["project-plan.md", "project-photo.png"] {
+        assert_eq!(
+            f.client
+                .upload_file(token, &f.repo_id, "/", name, b"content")
+                .await
+                .status(),
+            200,
+            "upload {name}"
+        );
+    }
+    let indexer = f.server.state.text_indexer().expect("indexer").clone();
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            for name in ["/project-plan.md", "/project-photo.png"] {
+                if indexer
+                    .get_indexed_content(&f.repo_id, name)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .await,
+        "filenames must be committed before suggestions appear"
+    );
+
+    let resp = f
+        .client
+        .get("/api/search/suggest/?q=project", Some(token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let suggestions = body["suggestions"].as_array().unwrap();
+    let names: Vec<&str> = suggestions
+        .iter()
+        .filter_map(|item| item["text"].as_str())
+        .collect();
+    assert!(names.contains(&"project-plan.md"), "{names:?}");
+    assert!(names.contains(&"project-photo.png"), "{names:?}");
+    assert!(
+        suggestions
+            .iter()
+            .all(|item| item["repo_id"] == f.repo_id.as_str()),
+        "suggestions must stay inside the requested library"
+    );
+
+    // The library id is validated like a search scope.
+    let resp = f
+        .client
+        .get(
+            "/api/search/suggest/?q=project&repo_id=00000000-0000-0000-0000-000000000000",
+            Some(token),
+        )
+        .await;
+    assert_eq!(resp.status(), 404);
+}
+
 /// A two-character Chinese query with an OCR confusion still finds the document
 /// through the confusion-table phrase expansion.
 #[tokio::test]
