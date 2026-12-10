@@ -161,20 +161,20 @@
         <div class="nf-filter-section">
             <div class="nf-filter-label">{{ t.tr("search.scope") }}</div>
             <div class="nf-fpills">
-                <label class="nf-fpill">
-                    <input type="radio" name="search_repo" value="" form="search-form" {% if search_scope.is_empty() %}checked{% endif %}>
+                <label class="nf-fpill" title="{{ t.tr("search.scope_all") }}">
+                    <input type="radio" name="search_repo" value="" form="search-form" aria-label="{{ t.tr("search.scope_all") }}" {% if search_scope.is_empty() %}checked{% endif %}>
                     <span class="nf-fpill-text">{{ t.tr("search.scope_short_all") }}</span>
                 </label>
-                <label class="nf-fpill">
-                    <input type="radio" name="search_repo" value="mine" form="search-form" {% if search_scope == "mine" %}checked{% endif %}>
+                <label class="nf-fpill" title="{{ t.tr("search.scope_mine") }}">
+                    <input type="radio" name="search_repo" value="mine" form="search-form" aria-label="{{ t.tr("search.scope_mine") }}" {% if search_scope == "mine" %}checked{% endif %}>
                     <span class="nf-fpill-text">{{ t.tr("search.scope_short_mine") }}</span>
                 </label>
-                <label class="nf-fpill">
-                    <input type="radio" name="search_repo" value="shared" form="search-form" {% if search_scope == "shared" %}checked{% endif %}>
+                <label class="nf-fpill" title="{{ t.tr("search.scope_shared") }}">
+                    <input type="radio" name="search_repo" value="shared" form="search-form" aria-label="{{ t.tr("search.scope_shared") }}" {% if search_scope == "shared" %}checked{% endif %}>
                     <span class="nf-fpill-text">{{ t.tr("search.scope_short_shared") }}</span>
                 </label>
-                <label class="nf-fpill">
-                    <input type="radio" name="search_repo" value="public" form="search-form" {% if search_scope == "public" %}checked{% endif %}>
+                <label class="nf-fpill" title="{{ t.tr("search.scope_public") }}">
+                    <input type="radio" name="search_repo" value="public" form="search-form" aria-label="{{ t.tr("search.scope_public") }}" {% if search_scope == "public" %}checked{% endif %}>
                     <span class="nf-fpill-text">{{ t.tr("search.scope_short_public") }}</span>
                 </label>
             </div>

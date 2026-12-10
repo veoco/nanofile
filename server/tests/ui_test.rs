@@ -1482,9 +1482,13 @@ async fn test_search_filters_are_rendered_and_applied() {
         "scope select missing"
     );
     assert!(body.contains("name=\"obj_type\""), "type select missing");
+    let mine = body
+        .find("value=\"mine\"")
+        .expect("the scope control should render its mine value");
+    let mine_tag = &body[mine..(mine + 300).min(body.len())];
     assert!(
-        body.contains("value=\"mine\" form=\"search-form\" checked"),
-        "the selected scope must be preserved"
+        mine_tag.contains("checked"),
+        "the selected scope must be preserved: {mine_tag}"
     );
     assert!(body.contains("filter-file.txt"));
     assert!(body.contains("filter-note.txt"));

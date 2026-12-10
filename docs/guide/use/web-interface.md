@@ -129,13 +129,14 @@ sidebar library filter stay available, alongside the page's own command row. The
 library scope (all, my libraries, shared with me, public), the libraries themselves
 with hit counts, object type (files, folders), file type (text, documents, images,
 video, audio, PDF), modification time, size, custom extensions, and **filename
-only**. Below 1280px the rail becomes a **Filters** sheet; its **Apply filters**
-button commits the selection. Active filters can be removed together with **Clear
-filters**; every filter state is stored in the URL, so a link is shareable and the
-back/forward buttons restore it. Changing a filter updates the list in place; it
-does not reload the page. The file-type category and the custom-extension field
-clear each other, because the extension list takes precedence over the category
-on the server.
+only**. "Shared with me" excludes libraries you own; a library you shared with
+others is still yours, not shared with you. Below 1280px the rail becomes a
+**Filters** sheet; its **Apply filters** button commits the selection. Active
+filters can be removed together with **Clear filters**; every filter state is
+stored in the URL, so a link is shareable and the back/forward buttons restore
+it. Changing a filter updates the list in place; it does not reload the page.
+The file-type category and the custom-extension field clear each other, because
+the extension list takes precedence over the category on the server.
 
 The page uses the same full-width frame as the rest of the app: the result stream
 takes the available width and the filter rail stays pinned to the right edge, with

@@ -4,12 +4,16 @@
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use crate::common::TestFixture;
+use crate::common::{self, TestFixture};
 
 async fn search(f: &TestFixture, params: &str) -> (StatusCode, Value) {
+    search_as(f, &f.api_token, params).await
+}
+
+async fn search_as(f: &TestFixture, token: &str, params: &str) -> (StatusCode, Value) {
     let resp = f
         .client
-        .get(&format!("/api2/search/?{params}"), Some(&f.api_token))
+        .get(&format!("/api2/search/?{params}"), Some(token))
         .await;
     let status = resp.status();
     let body = resp.json().await.unwrap_or(Value::Null);
@@ -261,6 +265,49 @@ async fn test_search_time_and_size_filters() {
     assert_eq!(status, 400);
     let (status, _) = search(&f, "q=alpha.txt&size_to=-1").await;
     assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn test_search_shared_scope_excludes_owned_libraries() {
+    let f = fixture_with_files().await;
+
+    // The owner also has a repo_members row from provisioning; "shared with me"
+    // must not include the libraries they own.
+    let (status, body) = search(&f, "q=alpha&search_repo=shared").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["results"].as_array().unwrap().is_empty(),
+        "the owner's own libraries are not shared with them: {body}"
+    );
+    assert!(
+        body["facets"]["libraries"].as_array().unwrap().is_empty(),
+        "the library facet must be empty for shared-with-me: {body}"
+    );
+
+    // The same scope still finds a library actually granted to another user.
+    let member_id =
+        common::create_test_user(&f.server.db, "search-member@example.com", "password2").await;
+    common::add_repo_member(&f.server.db, &f.repo_id, member_id, "r").await;
+    let login = f
+        .client
+        .login("search-member@example.com", "password2")
+        .await;
+    assert_eq!(login.status(), 200);
+    let token = login.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (status, body) = search_as(&f, &token, "q=alpha&search_repo=shared").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["results"].as_array().unwrap().len(), 2);
+
+    let (status, body) = search_as(&f, &token, "q=alpha&search_repo=mine").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body["results"].as_array().unwrap().is_empty(),
+        "a member owns none of the fixture libraries: {body}"
+    );
 }
 
 #[tokio::test]

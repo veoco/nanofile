@@ -1574,11 +1574,22 @@ async fn test_uppercase_search_scope_is_accepted() {
         "file should become searchable"
     );
 
-    for scope in ["all", "ALL", "All", "MINE", "Shared"] {
+    for scope in ["all", "ALL", "All", "MINE"] {
         let results = search_results_with_repo(&f, token, "zzqquu", Some(scope)).await;
         assert!(
             !results.is_empty(),
             "scope {scope:?} must search the caller's accessible repos"
+        );
+    }
+
+    // A casing test for the remaining keyword. `Shared` is accepted (an
+    // unknown value would be treated as a repo id and answer 404), but an
+    // owner has no libraries shared *with* them.
+    for scope in ["Shared", "SHARED"] {
+        let results = search_results_with_repo(&f, token, "zzqquu", Some(scope)).await;
+        assert!(
+            results.is_empty(),
+            "owner's own library must not appear under scope {scope:?}"
         );
     }
 

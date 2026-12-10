@@ -869,9 +869,16 @@ impl SearchService {
             .map(|member| (member.repo_id.clone(), member.permission.clone()))
             .collect();
         let public_ids: HashSet<String> = public.iter().map(|repo| repo.id.clone()).collect();
+        // Provisioning gives the owner a `repo_members` row too, so membership
+        // alone is not "shared with me": subtract the libraries the caller owns.
+        let shared_ids: HashSet<String> = member_permissions
+            .keys()
+            .filter(|repo_id| !owned_ids.contains(*repo_id))
+            .cloned()
+            .collect();
         let all_ids: HashSet<String> = owned_ids
             .iter()
-            .chain(member_permissions.keys())
+            .chain(shared_ids.iter())
             .chain(public_ids.iter())
             .cloned()
             .collect();
@@ -889,10 +896,7 @@ impl SearchService {
         if let Some(keyword) = keyword {
             ids = match keyword.as_str() {
                 "mine" => ids.intersection(&owned_ids).cloned().collect(),
-                "shared" => ids
-                    .intersection(&member_permissions.keys().cloned().collect())
-                    .cloned()
-                    .collect(),
+                "shared" => ids.intersection(&shared_ids).cloned().collect(),
                 "public" => ids.intersection(&public_ids).cloned().collect(),
                 // No group shares exist yet; the scope is accepted and empty.
                 "group" => HashSet::new(),
