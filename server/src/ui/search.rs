@@ -37,6 +37,20 @@ pub struct SearchTemplate {
     pub search_repo: String,
     /// Type filter value: empty for all, or `file`/`dir`.
     pub search_obj_type: String,
+    /// File-type category: empty for all, or text/image/video/audio/document/pdf.
+    pub search_ftypes: String,
+    /// Time preset: empty for any, or day/week/month/year.
+    pub search_time_range: String,
+    /// Size preset: empty for any, or small/medium/large.
+    pub search_size_range: String,
+    /// Extra extensions typed into the advanced panel.
+    pub search_input_fexts: String,
+    /// Repo-absolute directory the page is scoped to, when entered from a folder.
+    pub search_path: String,
+    /// Library id the page is scoped to, when entered from a library/folder.
+    pub search_repo_id: String,
+    /// Display name of `search_repo_id`, empty when there is no library scope.
+    pub search_repo_name: String,
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
@@ -102,6 +116,27 @@ pub struct SearchQuery {
     pub search_repo: Option<String>,
     /// Object type: empty/all, file or dir.
     pub obj_type: Option<String>,
+    /// File-type category; see [`crate::service::fs::search_filters`].
+    pub search_ftypes: Option<String>,
+    /// Named time preset (day/week/month/year).
+    pub time_range: Option<String>,
+    /// Named size preset (small/medium/large).
+    pub size_range: Option<String>,
+    /// Comma/space separated custom extensions.
+    pub input_fexts: Option<String>,
+    /// Repo-absolute directory filter, used together with `search_repo_id`.
+    pub search_path: Option<String>,
+    /// A single library id the search is scoped to (context entry point).
+    pub search_repo_id: Option<String>,
+}
+
+fn normalize_choice(raw: Option<&str>, allowed: &[&str]) -> String {
+    let value = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    allowed
+        .iter()
+        .find(|allowed| **allowed == value)
+        .map(|allowed| (*allowed).to_string())
+        .unwrap_or_default()
 }
 
 /// GET /search?q=xxx — search page (Web UI).
@@ -126,18 +161,84 @@ pub async fn search_page(
         value @ ("mine" | "shared" | "public" | "group") => value.to_string(),
         _ => String::new(),
     };
-    let search_obj_type = match query.obj_type.as_deref().map(str::trim).unwrap_or_default() {
-        "file" => "file".to_string(),
-        "dir" | "folder" => "dir".to_string(),
-        _ => String::new(),
+    let search_obj_type = normalize_choice(query.obj_type.as_deref(), &["file", "dir", "folder"]);
+    let search_obj_type = if search_obj_type == "folder" {
+        "dir".to_string()
+    } else {
+        search_obj_type
     };
     let obj_type = match search_obj_type.as_str() {
         "file" => Some(crate::indexer::FilterObjType::File),
         "dir" => Some(crate::indexer::FilterObjType::Dir),
         _ => None,
     };
+    let search_ftypes = normalize_choice(
+        query.search_ftypes.as_deref(),
+        &["text", "image", "video", "audio", "document", "pdf"],
+    );
+    let search_time_range = normalize_choice(
+        query.time_range.as_deref(),
+        &["day", "week", "month", "year"],
+    );
+    let search_size_range =
+        normalize_choice(query.size_range.as_deref(), &["small", "medium", "large"]);
+    let search_input_fexts = query
+        .input_fexts
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let search_repo_id = query
+        .search_repo_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default()
+        .to_string();
+    let search_path = query
+        .search_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| base::sanitize::canonicalize_path(value).ok())
+        .map(|value| value.trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty() && value != "/")
+        .unwrap_or_default();
+    let suffixes = crate::service::fs::search_filters::parse_suffixes(
+        Some(search_ftypes.as_str()),
+        None,
+        Some(search_input_fexts.as_str()),
+    )
+    .unwrap_or(None);
+    let time_from = crate::service::fs::search_filters::time_range_to_from(
+        Some(search_time_range.as_str()),
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap_or(None);
+    let (size_from, size_to) =
+        crate::service::fs::search_filters::size_range_to_bounds(Some(search_size_range.as_str()))
+            .unwrap_or((None, None));
+    let search_repo = if search_repo_id.is_empty() {
+        search_repo
+    } else {
+        search_repo_id.clone()
+    };
     let per_page: i32 = 20;
     let current_page: i32 = 1;
+    let svc = state.search_service();
+    let search_repo_name = if search_repo_id.is_empty()
+        || state
+            .permission_service()
+            .check_repo_read(&search_repo_id, user.user_id)
+            .await
+            .is_err()
+    {
+        // No name for a library the caller cannot read: the id came from the URL
+        // and must not turn into a name-disclosure oracle.
+        String::new()
+    } else {
+        svc.repo_name(&search_repo_id).await?.unwrap_or_default()
+    };
 
     // The page and `/api2/search/` share one pipeline: the page renders the first
     // page of the same request the JSON endpoint serves, and its infinite scroll
@@ -146,8 +247,7 @@ pub async fn search_page(
     let (results, total, has_more, total_capped) = if q.trim().is_empty() {
         (Vec::new(), 0, false, false)
     } else {
-        let page = state
-            .search_service()
+        let page = svc
             .search(
                 &SearchRequest {
                     q: &q,
@@ -156,13 +256,13 @@ pub async fn search_page(
                     filename_only: search_filename_only,
                     // A browser session is not narrowed by a bound API key.
                     repo_scope: &RepoScope::all(),
-                    path_prefix: None,
+                    path_prefix: (!search_path.is_empty()).then_some(search_path.as_str()),
                     obj_type,
-                    suffixes: None,
-                    time_from: None,
+                    suffixes: suffixes.as_deref(),
+                    time_from,
                     time_to: None,
-                    size_from: None,
-                    size_to: None,
+                    size_from,
+                    size_to,
                     with_permission: false,
                 },
                 per_page,
@@ -190,6 +290,13 @@ pub async fn search_page(
         search_filename_only,
         search_repo,
         search_obj_type,
+        search_ftypes,
+        search_time_range,
+        search_size_range,
+        search_input_fexts,
+        search_path,
+        search_repo_id,
+        search_repo_name,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,

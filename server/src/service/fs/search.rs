@@ -197,6 +197,16 @@ impl SearchService {
         Ok(self.repos.repo.find_by_id(repo_id).await?.is_some())
     }
 
+    /// Display name of a library, if it exists.
+    pub async fn repo_name(&self, repo_id: &str) -> Result<Option<String>, AppError> {
+        Ok(self
+            .repos
+            .repo
+            .find_by_id(repo_id)
+            .await?
+            .map(|repo| repo.name))
+    }
+
     /// Whether `path` is an existing directory in the library's HEAD.
     pub async fn dir_exists(&self, repo_id: &str, path: &str) -> Result<bool, AppError> {
         let head = crate::fs::core::repo_head(&self.repos, repo_id).await?;

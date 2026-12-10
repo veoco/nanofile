@@ -9,6 +9,7 @@ pub mod metadata;
 pub mod quota;
 pub mod scratch;
 pub mod search;
+pub mod search_filters;
 pub mod starred;
 pub mod thumbnail;
 pub mod trash;

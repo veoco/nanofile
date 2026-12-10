@@ -1574,3 +1574,79 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
 .nf-search-empty .hidden {
   display: none;
 }
+
+/* Advanced filters: a disclosure under the chip row. The panel is absolutely
+   positioned so opening it does not reflow the result list. */
+.nf-filter-more {
+  position: relative;
+}
+.nf-filter-more-btn {
+  @apply inline-flex items-center gap-1.5 h-7 px-2 border border-line rounded-ctl
+         bg-panel text-[12px] text-ink-2 cursor-pointer select-none list-none;
+}
+.nf-filter-more-btn::-webkit-details-marker {
+  display: none;
+}
+.nf-filter-more[open] .nf-filter-more-btn {
+  @apply border-line-strong text-ink;
+}
+.nf-filter-more-count {
+  @apply inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full
+         bg-accent text-accent-ink text-[10px] font-medium;
+}
+.nf-filter-more-count.hidden {
+  display: none;
+}
+.nf-filter-panel {
+  @apply absolute right-0 top-[calc(100%+6px)] z-30 grid grid-cols-2 gap-3 p-3
+         border border-line rounded-box bg-panel shadow;
+  width: min(92vw, 420px);
+}
+.nf-filter-field {
+  @apply flex flex-col gap-1 text-[11px] text-ink-3;
+}
+.nf-filter-field select,
+.nf-filter-field input {
+  @apply h-7 px-2 rounded-ctl border border-line-ctrl bg-canvas text-ink text-[12px]
+         outline-none focus:border-accent;
+}
+.nf-filter-field-wide {
+  grid-column: 1 / -1;
+}
+.nf-search-context {
+  @apply flex flex-wrap items-center gap-1.5 mt-2;
+}
+.nf-chip-x {
+  @apply inline-flex items-center justify-center w-4 h-4 p-0 ml-1 rounded-full border-0
+         bg-transparent text-current cursor-pointer opacity-70;
+}
+.nf-chip-x:hover {
+  @apply opacity-100 bg-black/10;
+}
+.nf-srow-skeleton {
+  pointer-events: none;
+}
+.nf-skeleton-bar {
+  @apply h-3 rounded-[3px] bg-line;
+}
+.nf-srow-skeleton .nf-srow-ic {
+  @apply bg-line;
+}
+.nf-search-region-busy {
+  opacity: 0.55;
+}
+@media (max-width: 640px) {
+  .nf-filter-panel {
+    @apply static grid-cols-1 mt-2 w-full;
+  }
+  .nf-search-filters {
+    @apply flex-wrap overflow-visible;
+  }
+}
+
+.nf-search-more[hidden] {
+  display: none;
+}
+.nf-sresults.hidden {
+  display: none;
+}

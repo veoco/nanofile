@@ -51,49 +51,97 @@
                     <option value="dir" {% if search_obj_type == "dir" %}selected{% endif %}>{{ t.tr("search.type_dir") }}</option>
                 </select>
             </label>
+            <label class="nf-select-chip">
+                <span class="nf-select-chip-l">{{ t.tr("search.file_type") }}</span>
+                <select name="search_ftypes" aria-label="{{ t.tr("search.file_type") }}">
+                    <option value="" {% if search_ftypes.is_empty() %}selected{% endif %}>{{ t.tr("search.file_type_all") }}</option>
+                    <option value="text" {% if search_ftypes == "text" %}selected{% endif %}>{{ t.tr("search.file_type_text") }}</option>
+                    <option value="document" {% if search_ftypes == "document" %}selected{% endif %}>{{ t.tr("search.file_type_document") }}</option>
+                    <option value="image" {% if search_ftypes == "image" %}selected{% endif %}>{{ t.tr("search.file_type_image") }}</option>
+                    <option value="video" {% if search_ftypes == "video" %}selected{% endif %}>{{ t.tr("search.file_type_video") }}</option>
+                    <option value="audio" {% if search_ftypes == "audio" %}selected{% endif %}>{{ t.tr("search.file_type_audio") }}</option>
+                    <option value="pdf" {% if search_ftypes == "pdf" %}selected{% endif %}>{{ t.tr("search.file_type_pdf") }}</option>
+                </select>
+            </label>
             <label class="nf-toggle-chip">
                 <input type="checkbox" name="search_filename_only" value="true"
                        {% if search_filename_only %}checked{% endif %}
                        class="js-search-toggle">
                 <span>{{ t.tr("search.filename_only") }}</span>
             </label>
+            <details class="nf-filter-more js-search-more-filters">
+                <summary class="nf-filter-more-btn">{{ t.tr("search.more_filters") }}<span class="nf-filter-more-count js-search-more-count hidden"></span></summary>
+                <div class="nf-filter-panel">
+                    <label class="nf-filter-field">
+                        <span>{{ t.tr("search.time_range") }}</span>
+                        <select name="time_range">
+                            <option value="" {% if search_time_range.is_empty() %}selected{% endif %}>{{ t.tr("search.time_any") }}</option>
+                            <option value="day" {% if search_time_range == "day" %}selected{% endif %}>{{ t.tr("search.time_day") }}</option>
+                            <option value="week" {% if search_time_range == "week" %}selected{% endif %}>{{ t.tr("search.time_week") }}</option>
+                            <option value="month" {% if search_time_range == "month" %}selected{% endif %}>{{ t.tr("search.time_month") }}</option>
+                            <option value="year" {% if search_time_range == "year" %}selected{% endif %}>{{ t.tr("search.time_year") }}</option>
+                        </select>
+                    </label>
+                    <label class="nf-filter-field">
+                        <span>{{ t.tr("search.size_range") }}</span>
+                        <select name="size_range">
+                            <option value="" {% if search_size_range.is_empty() %}selected{% endif %}>{{ t.tr("search.size_any") }}</option>
+                            <option value="small" {% if search_size_range == "small" %}selected{% endif %}>{{ t.tr("search.size_small") }}</option>
+                            <option value="medium" {% if search_size_range == "medium" %}selected{% endif %}>{{ t.tr("search.size_medium") }}</option>
+                            <option value="large" {% if search_size_range == "large" %}selected{% endif %}>{{ t.tr("search.size_large") }}</option>
+                        </select>
+                    </label>
+                    <label class="nf-filter-field nf-filter-field-wide">
+                        <span>{{ t.tr("search.extensions") }}</span>
+                        <input type="text" name="input_fexts" value="{{ search_input_fexts }}"
+                               placeholder="{{ t.tr("search.extensions_placeholder") }}"
+                               autocomplete="off" spellcheck="false">
+                    </label>
+                </div>
+            </details>
             <button type="button" class="nf-search-reset js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
         </div>
+
+        {% if !search_repo_id.is_empty() || !search_path.is_empty() %}
+        <div class="nf-search-context">
+            {% if !search_repo_name.is_empty() %}
+            <span class="nf-fchip is-on">
+                {{ t.tr("search.in_library") }} {{ search_repo_name }}
+                <button type="button" class="nf-chip-x js-search-clear-context"
+                        aria-label="{{ t.tr("search.remove_filter") }}">{{ icons::icon_close("w-3 h-3") }}</button>
+            </span>
+            {% endif %}
+            {% if !search_path.is_empty() %}
+            <span class="nf-fchip">
+                {{ t.tr("search.in_path") }} <span class="nf-chiplabel">{{ search_path }}</span>
+                <button type="button" class="nf-chip-x js-search-clear-context"
+                        aria-label="{{ t.tr("search.remove_filter") }}">{{ icons::icon_close("w-3 h-3") }}</button>
+            </span>
+            {% endif %}
+        </div>
+        {% endif %}
+        <input type="hidden" name="search_repo_id" value="{{ search_repo_id }}">
+        <input type="hidden" name="search_path" value="{{ search_path }}">
     </form>
 </section>
 
 {% if !query.is_empty() %}
 <div class="nf-search-summary">
     <p class="nf-search-count js-search-count" aria-live="polite">{{ t.trf("search.results_for", [("query", &query), ("total", &total.to_string())]) }}</p>
-    {% if total_capped %}
-    <p class="nf-search-capped js-search-capped">{{ t.tr("search.capped") }}</p>
-    {% endif %}
-    <span class="nf-search-order">{{ t.tr("search.sorted_relevance") }}</span>
+    <p class="nf-search-capped js-search-capped{% if !total_capped %} hidden{% endif %}">{{ t.tr("search.capped") }}</p>
 </div>
 
-<div id="search-results-region" class="js-search-region">
-    {% if results.is_empty() %}
-    <div class="nf-list nf-search-empty">
-        <div class="nf-empty">
-            {{ icons::icon_search("mx-auto h-10 w-10 text-ink-3") }}
-            <h3>{{ t.trf("search.no_results_for", [("query", &query)]) }}</h3>
-            <p>{{ t.tr("search.empty_hint") }}</p>
-            <ul class="nf-search-tips">
-                <li>{{ t.tr("search.empty_tip_filters") }}</li>
-                <li>{{ t.tr("search.empty_tip_filename") }}</li>
-                <li>{{ t.tr("search.empty_tip_index") }}</li>
-            </ul>
-            <div class="nf-search-empty-actions">
-                <button type="button" class="btn btn-solid js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
-            </div>
-        </div>
-    </div>
-    {% else %}
-    {# Each row carries `data-f` slots: `core/search.js` clones the first
-       server-rendered row as the prototype for the pages it appends, so this
-       markup is the single definition of a result row. #}
+<div id="search-query-error" class="nf-banner is-err hidden" role="alert">
+    <span>{{ t.tr("search.query_error") }}</span>
+    <button type="button" id="search-query-retry" class="nf-banner-action">{{ t.tr("fb.retry") }}</button>
+</div>
+
+<div id="search-results-region" class="js-search-region" aria-live="polite">
+    {# Each row carries `data-f` slots: `core/search.js` clones a row as the
+       prototype for the pages and filter results it appends, so this markup is
+       the single definition of a result row. #}
     <ul id="search-results"
-        class="nf-list nf-sresults"
+        class="nf-list nf-sresults{% if results.is_empty() %} hidden{% endif %}"
         data-query="{{ query }}"
         data-search-filename-only="{% if search_filename_only %}true{% else %}false{% endif %}"
         data-per-page="{{ per_page }}"
@@ -144,7 +192,22 @@
         </li>
         {% endfor %}
     </ul>
-    {% endif %}
+
+    <div id="search-empty" class="nf-list nf-search-empty{% if !results.is_empty() %} hidden{% endif %}">
+        <div class="nf-empty">
+            {{ icons::icon_search("mx-auto h-10 w-10 text-ink-3") }}
+            <h3 data-f="empty-title">{{ t.trf("search.no_results_for", [("query", &query)]) }}</h3>
+            <p>{{ t.tr("search.empty_hint") }}</p>
+            <ul class="nf-search-tips">
+                <li>{{ t.tr("search.empty_tip_filters") }}</li>
+                <li>{{ t.tr("search.empty_tip_filename") }}</li>
+                <li>{{ t.tr("search.empty_tip_index") }}</li>
+            </ul>
+            <div class="nf-search-empty-actions">
+                <button type="button" class="btn btn-solid js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div id="scroll-sentinel" class="nf-search-more">
@@ -159,4 +222,39 @@
     <button type="button" id="search-load-more" class="btn hidden">{{ t.tr("fb.load_more") }}</button>
 </div>
 {% endif %}
+
+{# The client clones this inert row when a filter change or the next page
+   replaces the list; `data-f` slots are shared with the server-rendered rows. #}
+<template id="search-row-template">
+    <li class="nf-srow">
+        <span class="nf-srow-ic">
+            <span data-t="ic-dir" class="hidden">{{ icons::icon_folder("w-[17px] h-[17px]") }}</span>
+            <span data-t="ic-file">{{ icons::icon_file("w-[17px] h-[17px]") }}</span>
+        </span>
+        <div class="nf-srow-main">
+            <div class="nf-srow-name">
+                <a data-t="name"></a>
+                <span class="nf-srow-kind hidden" data-t="kind">{{ t.tr("ft.folder") }}</span>
+            </div>
+            <div class="nf-srow-path">
+                <a data-t="repo"></a>
+                <span class="nf-srow-sep">›</span>
+                <span data-t="path"></span>
+            </div>
+            <p class="nf-srow-hi hidden" data-t="hi"></p>
+        </div>
+        <div class="nf-srow-meta">
+            <span data-t="size"></span>
+            <span data-t="date"></span>
+        </div>
+        <div class="nf-srow-act">
+            <a class="nf-srow-actbtn" data-t="open-folder" title="{{ t.tr("search.open_folder") }}"
+               aria-label="{{ t.tr("search.open_folder") }}">{{ icons::icon_folder_outline("w-3.5 h-3.5") }}</a>
+            <button type="button" class="nf-more js-search-more nf-srow-actbtn"
+                    aria-haspopup="menu" aria-expanded="false" aria-label="{{ t.tr("search.more_actions") }}">
+                {{ icons::icon_dots("w-3.5 h-3.5") }}
+            </button>
+        </div>
+    </li>
+</template>
 {% endblock %}

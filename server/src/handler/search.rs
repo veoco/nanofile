@@ -8,6 +8,9 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::middleware::auth::AuthUser;
 use crate::service::fs::search::{MAX_SEARCH_PAGE, MAX_SEARCH_PER_PAGE, SearchRequest};
+use crate::service::fs::search_filters::{
+    parse_obj_type, parse_optional_i64, parse_optional_u64, parse_suffixes,
+};
 use base::error::AppError;
 
 #[derive(Deserialize)]
@@ -251,113 +254,4 @@ pub async fn search(
         total: page_result.total,
         has_more: page_result.has_more,
     }))
-}
-
-/// Parse the `obj_type` filter; empty means both.
-fn parse_obj_type(raw: Option<&str>) -> Result<Option<crate::indexer::FilterObjType>, AppError> {
-    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(None);
-    };
-    match raw.to_ascii_lowercase().as_str() {
-        "file" => Ok(Some(crate::indexer::FilterObjType::File)),
-        "dir" | "folder" => Ok(Some(crate::indexer::FilterObjType::Dir)),
-        _ => Err(AppError::BadRequest("obj_type invalid.".into())),
-    }
-}
-
-fn parse_optional_i64(raw: Option<&str>, name: &str) -> Result<Option<i64>, AppError> {
-    match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        None => Ok(None),
-        Some(value) => value
-            .parse()
-            .map(Some)
-            .map_err(|_| AppError::BadRequest(format!("{name} invalid."))),
-    }
-}
-
-fn parse_optional_u64(raw: Option<&str>, name: &str) -> Result<Option<u64>, AppError> {
-    match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        None => Ok(None),
-        Some(value) => value
-            .parse()
-            .map(Some)
-            .map_err(|_| AppError::BadRequest(format!("{name} invalid."))),
-    }
-}
-
-/// Resolve the seahub-type/extension filters into a lower-case suffix list.
-///
-/// `None` means no filter; `Some(empty)` means the caller asked for a custom list
-/// that contains no usable extension, which must match no file.
-fn parse_suffixes(
-    search_ftypes: Option<&str>,
-    ftype: Option<&str>,
-    input_fexts: Option<&str>,
-) -> Result<Option<Vec<String>>, AppError> {
-    let mut custom = parse_extensions(input_fexts.unwrap_or_default());
-    custom.extend(parse_extensions(ftype.unwrap_or_default()));
-    if !custom.is_empty() {
-        custom.sort();
-        custom.dedup();
-        return Ok(Some(custom));
-    }
-    let category = search_ftypes
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    let suffixes = match category.as_str() {
-        "" | "all" => None,
-        "custom" => Some(Vec::new()),
-        "text" => Some(
-            [
-                "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "html", "htm", "yaml",
-                "yml", "toml", "ini", "conf", "sh", "py", "rs", "js", "ts", "css", "c", "h", "cpp",
-                "java", "go", "rb", "php", "sql",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
-        ),
-        "image" => Some(
-            [
-                "bmp", "gif", "ico", "jpg", "jpeg", "png", "webp", "tiff", "tif", "heic", "heif",
-                "avif",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
-        ),
-        "video" => Some(
-            ["mp4", "mov", "avi", "mkv", "webm", "wmv", "flv", "3gp"]
-                .iter()
-                .map(|suffix| suffix.to_string())
-                .collect(),
-        ),
-        "audio" => Some(
-            ["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus"]
-                .iter()
-                .map(|suffix| suffix.to_string())
-                .collect(),
-        ),
-        "document" => Some(
-            [
-                "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
-        ),
-        "pdf" => Some(vec!["pdf".to_string()]),
-        _ => return Err(AppError::BadRequest("search_ftypes invalid.".into())),
-    };
-    Ok(suffixes)
-}
-
-fn parse_extensions(raw: &str) -> Vec<String> {
-    raw.split([',', ' '])
-        .filter_map(|part| {
-            let part = part.trim().trim_start_matches('.').to_ascii_lowercase();
-            (!part.is_empty()).then_some(part)
-        })
-        .collect()
 }

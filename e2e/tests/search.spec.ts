@@ -38,7 +38,8 @@ test("search renders filename matches", async ({ page }) => {
 
 test("search with no matches shows the empty state", async ({ page }) => {
   await page.goto("/search/?q=zzz-no-such-file");
-  await expect(page.locator("#search-results")).toHaveCount(0);
+  await expect(page.locator("#search-results li")).toHaveCount(0);
+  await expect(page.locator("#search-empty")).toBeVisible();
   await expect(page.getByText(/no results/i)).toBeVisible();
 });
 
@@ -50,6 +51,33 @@ test("filename-only toggle updates the query", async ({ page }) => {
   await expect(page.locator("#search-results li").first()).toBeVisible();
 });
 
+test("filters update the list without a full page reload", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-filter-repo");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "filteronly.txt", "filteronly text");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "filteronly.png", "filteronly image");
+
+  await page.goto("/search/?q=filteronly");
+  await expect(page.locator("#search-results li")).toHaveCount(2);
+
+  // A file-type change is fetched, not submitted: the URL updates and the list
+  // is replaced in place.
+  const filtered = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("search_ftypes=image"),
+  );
+  await page.selectOption('select[name="search_ftypes"]', "image");
+  await filtered;
+  await expect(page).toHaveURL(/search_ftypes=image/);
+  await expect(page.locator("#search-results li")).toHaveCount(1);
+  await expect(page.locator("#search-results li a").first()).toHaveText("filteronly.png");
+
+  // Back restores the previous filter state without a document navigation.
+  await page.goBack();
+  await expect(page.locator("#search-results li")).toHaveCount(2);
+});
+
+// A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
+// page number before the request, so one 500 skipped a whole page of results.
 // A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
 // page number before the request, so one 500 skipped a whole page of results.
 test("a failed page load does not skip results", async ({ page }) => {

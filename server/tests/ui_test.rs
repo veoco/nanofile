@@ -1321,6 +1321,100 @@ async fn test_search_filters_are_rendered_and_applied() {
 }
 
 #[tokio::test]
+async fn test_search_advanced_filters_and_path_context() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    for (path, name) in [("/", "alpha.txt"), ("/", "alpha.png")] {
+        assert_eq!(
+            fixture
+                .client
+                .upload_file(&fixture.api_token, &fixture.repo_id, path, name, b"x")
+                .await
+                .status(),
+            200
+        );
+    }
+    assert_eq!(
+        fixture
+            .client
+            .create_dir(&fixture.api_token, &fixture.repo_id, "/docs")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        fixture
+            .client
+            .upload_file(
+                &fixture.api_token,
+                &fixture.repo_id,
+                "/docs",
+                "alpha-note.txt",
+                b"x"
+            )
+            .await
+            .status(),
+        200
+    );
+
+    // A file-type category is applied before the page renders.
+    let body = client
+        .get(format!(
+            "{}/search/?q=alpha&search_ftypes=image",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("alpha.png"), "the image should match");
+    assert!(
+        !body.contains("alpha.txt"),
+        "a text file must not survive search_ftypes=image"
+    );
+
+    // The folder context scopes the result set and is rendered as a removable
+    // chip with a hidden field so the next filter change keeps it.
+    let body = client
+        .get(format!(
+            "{}/search/?q=alpha&search_repo_id={}&search_path=/docs",
+            fixture.server.base_url, fixture.repo_id
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("alpha-note.txt"),
+        "the path-scoped hit is missing"
+    );
+    assert!(
+        !body.contains(">alpha.txt<"),
+        "a file outside the path must not appear in the results"
+    );
+    assert!(
+        body.contains("name=\"search_path\""),
+        "the page context must be preserved as a form field"
+    );
+
+    // A stale/invalid filter value defaults instead of failing the page.
+    let resp = client
+        .get(format!(
+            "{}/search/?q=alpha&search_ftypes=bogus&time_range=forever",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "a stale filter must not break the page");
+}
+
+#[tokio::test]
 async fn test_search_dir_and_file() {
     let fixture = TestFixture::new().await;
     let client = login_client(&fixture).await;
