@@ -1228,6 +1228,47 @@ async fn test_invalid_query_syntax_returns_empty_not_500() {
     }
 }
 
+/// A Chinese query with one wrong (OCR-like) character still finds the document
+/// through the bigram-overlap fallback, and says so.
+#[tokio::test]
+async fn test_cjk_typo_fallback_finds_content() {
+    let f = common::TestFixture::new_with_index().await;
+    let token = &f.api_token;
+    assert_eq!(
+        f.client
+            .upload_file(
+                token,
+                &f.repo_id,
+                "/",
+                "machine-learning.txt",
+                "机器学习是人工智能的一个分支".as_bytes(),
+            )
+            .await
+            .status(),
+        200
+    );
+    let indexer = f.server.state.text_indexer().expect("indexer").clone();
+    assert!(
+        wait_for(INDEX_WAIT, || async {
+            indexer
+                .get_indexed_content(&f.repo_id, "/machine-learning.txt")
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+        })
+        .await,
+        "the content must be committed before the fallback can see it"
+    );
+
+    let hits = search_results(&f, token, "机械学习").await;
+    assert!(
+        !hits.is_empty(),
+        "one wrong Chinese character should still find the document"
+    );
+    assert_eq!(hits[0]["match_type"], "approximate");
+}
+
 /// A single typo in an English content word still finds the document through
 /// the one-edit fallback, once the exact pass came back empty.
 #[tokio::test]

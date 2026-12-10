@@ -145,6 +145,10 @@
     <button type="button" id="search-query-retry" class="nf-banner-action">{{ t.tr("fb.retry") }}</button>
 </div>
 
+<p id="search-approximate-note" class="nf-search-approx-note{% if !has_approximate %} hidden{% endif %}">
+    {{ t.tr("search.approximate_note") }}
+</p>
+
 <div id="search-results-region" class="js-search-region" aria-live="polite">
     {# Each row carries `data-f` slots: `core/search.js` clones a row as the
        prototype for the pages and filter results it appends, so this markup is
@@ -171,7 +175,8 @@
                     <a href="{{ item.dir_url }}" data-f="name">{% if !item.name_highlight.is_empty() %}{{ item.name_highlight|safe }}{% else %}{{ item.name|display_name }}{% endif %}</a>
                     <span class="nf-hitrow-kind{% if !item.is_dir %} hidden{% endif %}" data-f="kind">{{ t.tr("ft.folder") }}</span>
                     <span class="nf-hitrow-match{% if item.match_type.is_empty() %} hidden{% endif %}" data-f="match" data-match="{{ item.match_type }}">
-                        {%- if item.match_type == "content" -%}{{ t.tr("search.match_content") }}
+                        {%- if item.match_type == "approximate" -%}{{ t.tr("search.match_approximate") }}
+                        {%- elif item.match_type == "content" -%}{{ t.tr("search.match_content") }}
                         {%- elif item.match_type == "tag" -%}{{ t.tr("search.match_tag") }}
                         {%- else -%}{{ t.tr("search.match_filename") }}{%- endif -%}
                     </span>

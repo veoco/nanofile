@@ -1707,3 +1707,10 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   outline-offset: 2px;
   border-radius: 2px;
 }
+.nf-search-approx-note {
+  @apply mt-1 mb-2 px-3 py-2 rounded-ctl border border-line bg-raised
+         text-[11.5px] text-ink-2;
+}
+.nf-search-approx-note.hidden {
+  display: none;
+}

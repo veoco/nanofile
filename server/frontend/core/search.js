@@ -257,6 +257,7 @@ function createResultItem(item) {
       filename: __t("search.match_filename"),
       content: __t("search.match_content"),
       tag: __t("search.match_tag"),
+      approximate: __t("search.match_approximate"),
     };
     match.textContent = kinds[item.match_type] || "";
     match.dataset.match = item.match_type || "";
@@ -374,6 +375,13 @@ function renderResults(data, params, append) {
 
   var hasRows = resultsList.querySelectorAll("li.nf-hitrow").length > 0;
   resultsList.classList.toggle("hidden", !hasRows);
+  var approximateNote = document.getElementById("search-approximate-note");
+  if (approximateNote) {
+    approximateNote.classList.toggle(
+      "hidden",
+      !resultsList.querySelector('.nf-hitrow-match[data-match="approximate"]')
+    );
+  }
   if (emptyState) {
     emptyState.classList.toggle("hidden", hasRows);
     var title = emptyState.querySelector('[data-f="empty-title"]');

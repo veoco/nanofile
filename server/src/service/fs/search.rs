@@ -67,6 +67,10 @@ pub struct FileSearchResult {
     /// ordering only, never serialized.
     #[serde(skip)]
     pub source: u8,
+    /// Resolved through an approximate fallback (OCR typo, CJK bigram overlap).
+    /// Internal ordering only; the serialized `match_type` carries the same fact.
+    #[serde(skip)]
+    pub approximate: bool,
 }
 
 /// What to search for, and whose access it is searched under.
@@ -165,7 +169,9 @@ impl SearchService {
         if !req.filename_only {
             self.materialize_highlights(req.q, &mut results).await;
             for hit in &mut results {
-                if hit.source != 0 {
+                if hit.approximate {
+                    hit.match_type = "approximate".to_string();
+                } else if hit.source != 0 {
                     hit.match_type = if hit.is_dir || hit.content_highlight.is_empty() {
                         "filename".to_string()
                     } else {
@@ -398,6 +404,32 @@ impl SearchService {
         }
         let index_ms = index_started.elapsed().as_millis();
 
+        // Exact matching found nothing. CJK OCR errors are usually a character
+        // substitution, which breaks both adjacent bigrams but leaves the rest:
+        // recall through the bigram overlap before the ASCII typo fallback.
+        if all_results.is_empty()
+            && has_accessible_repos
+            && let Some(indexer) = &self.indexer
+        {
+            match indexer
+                .search_approximate(
+                    q,
+                    &repo_ids,
+                    MAX_SEARCH_RESULTS,
+                    req.filename_only,
+                    &filters,
+                )
+                .await
+            {
+                Ok(candidates) if !candidates.is_empty() => {
+                    self.add_index_candidates(candidates, &mut seen, &mut all_results, 1, &filters)
+                        .await;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("approximate search failed: {e}"),
+            }
+        }
+
         // Exact and prefix matching found nothing: try one edit on a single
         // ASCII word (a typo), before the tree walk. Filename-only queries still
         // get fuzzy filename terms; content is only searched in full mode.
@@ -510,7 +542,9 @@ impl SearchService {
         });
         for hit in &mut all_results {
             hit.name_highlight = crate::indexer::build_name_highlight(&hit.name, q);
-            hit.match_type = if hit.source == 0 {
+            hit.match_type = if hit.approximate {
+                "approximate".to_string()
+            } else if hit.source == 0 {
                 "tag".to_string()
             } else if hit.is_dir || hit.content_highlight.is_empty() {
                 "filename".to_string()
@@ -611,6 +645,7 @@ impl SearchService {
                 if let Some(mut hit) = meta {
                     hit.score = unique_hits[*index].score;
                     hit.source = source;
+                    hit.approximate = unique_hits[*index].approximate;
                     if hit_matches_filters(&hit, filters) {
                         all_results.push(hit);
                     }
@@ -878,6 +913,7 @@ impl SearchService {
                 match_type: String::new(),
                 score: 0.0,
                 source: 1,
+                approximate: false,
                 repo_type: String::new(),
                 thumbnail_url: String::new(),
                 repo_owner_email: String::new(),
@@ -890,15 +926,20 @@ impl SearchService {
     }
 }
 
-/// A single ASCII word long enough that one edit is a typo, not another word.
+/// One or more ASCII words, long enough that one edit is a typo rather than a
+/// different word.
 fn fuzzy_keyword(query: &str) -> Option<String> {
     let query = query.trim();
-    if !(4..=32).contains(&query.len()) {
+    if !(4..=64).contains(&query.len()) {
         return None;
     }
-    query
-        .chars()
-        .all(|c| c.is_ascii_alphabetic())
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    words
+        .iter()
+        .all(|word| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic()))
         .then(|| query.to_ascii_lowercase())
 }
 
@@ -1050,6 +1091,7 @@ async fn search_fs_tree(
                             match_type: String::new(),
                             score: 0.0,
                             source: 2,
+                            approximate: false,
                             repo_type: String::new(),
                             thumbnail_url: String::new(),
                             repo_owner_email: String::new(),

@@ -53,6 +53,8 @@ pub struct SearchTemplate {
     pub search_repo_name: String,
     /// Result order: empty for relevance, or `modified`.
     pub search_sort: String,
+    /// At least one returned hit is approximate (OCR-tolerant fallback).
+    pub has_approximate: bool,
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
@@ -298,6 +300,7 @@ pub async fn search_page(
         (page.results, page.total, page.has_more, page.capped)
     };
     let results: Vec<SearchResultItem> = results.into_iter().map(SearchResultItem::from).collect();
+    let has_approximate = results.iter().any(|hit| hit.match_type == "approximate");
 
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
     let tpl = SearchTemplate {
@@ -324,6 +327,7 @@ pub async fn search_page(
         search_repo_id,
         search_repo_name,
         search_sort,
+        has_approximate,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,

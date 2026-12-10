@@ -365,6 +365,8 @@ pub struct IndexCandidate {
     pub repo_id: String,
     pub fullpath: String,
     pub score: f32,
+    /// Produced by an approximate fallback rather than the exact query.
+    pub approximate: bool,
 }
 
 /// Filters pushed down into the index query.
@@ -1523,6 +1525,41 @@ impl TextIndexer {
         .map_err(|e| AppError::internal(format!("indexer fuzzy task failed: {e}")))?
     }
 
+    /// Approximate candidate lookup for a CJK query: OR the query's bigrams and
+    /// require enough of them to survive. One wrong OCR character breaks two
+    /// adjacent bigrams, so this still recalls the document without a dictionary.
+    pub async fn search_approximate(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+        filters: &QueryFilters,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        if repo_ids.is_empty() || self.approximate_cjk_query(keyword, filename_only).is_none() {
+            return Ok(Vec::new());
+        }
+        let idx = self.clone();
+        let keyword_len = keyword.len();
+        let keyword = keyword.to_string();
+        let repo_ids = repo_ids.to_vec();
+        let filters = filters.clone();
+        let join = tokio::task::spawn_blocking(move || {
+            idx.search_approximate_sync(&keyword, &repo_ids, limit, filename_only, &filters)
+        });
+        match tokio::time::timeout(std::time::Duration::from_secs(10), join).await {
+            Ok(res) => res
+                .map_err(|e| AppError::internal(format!("indexer approximate task failed: {e}")))?,
+            Err(_) => {
+                tracing::warn!(
+                    query_len = keyword_len,
+                    "indexer approximate search timed out"
+                );
+                Ok(Vec::new())
+            }
+        }
+    }
+
     /// Materialize the content snippet for the given `(repo_id, fullpath)` pairs.
     ///
     /// The result is aligned with `hits`; a hit without indexed content gets an
@@ -1829,6 +1866,7 @@ impl TextIndexer {
                 repo_id,
                 fullpath,
                 score,
+                approximate: false,
             });
             if candidates.len() >= limit {
                 break;
@@ -1863,13 +1901,24 @@ impl TextIndexer {
             tracing::warn!("fuzzy search: reload failed: {e}");
         }
         let searcher = self.reader.searcher();
-        let content_fuzzy: Box<dyn tantivy::query::Query> = Box::new(FuzzyTermQuery::new(
-            tantivy::Term::from_field_text(self.fields.content, keyword),
-            1,
-            true,
-        ));
+        let words: Vec<&str> = keyword.split_whitespace().collect();
+        let content_words: Vec<(Occur, Box<dyn tantivy::query::Query>)> = words
+            .iter()
+            .map(|word| {
+                (
+                    Occur::Must,
+                    Box::new(FuzzyTermQuery::new(
+                        tantivy::Term::from_field_text(self.fields.content, word),
+                        1,
+                        true,
+                    )) as Box<dyn tantivy::query::Query>,
+                )
+            })
+            .collect();
+        let content_clause: Box<dyn tantivy::query::Query> =
+            Box::new(BooleanQuery::new(content_words));
         let content_clause: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(vec![
-            (Occur::Must, content_fuzzy),
+            (Occur::Must, content_clause),
             (
                 Occur::Must,
                 Box::new(TermQuery::new(
@@ -1878,11 +1927,21 @@ impl TextIndexer {
                 )),
             ),
         ]));
-        let filename_fuzzy: Box<dyn tantivy::query::Query> = Box::new(FuzzyTermQuery::new(
-            tantivy::Term::from_field_text(self.fields.filename, keyword),
-            1,
-            true,
-        ));
+        let filename_words: Vec<(Occur, Box<dyn tantivy::query::Query>)> = words
+            .iter()
+            .map(|word| {
+                (
+                    Occur::Must,
+                    Box::new(FuzzyTermQuery::new(
+                        tantivy::Term::from_field_text(self.fields.filename, word),
+                        1,
+                        true,
+                    )) as Box<dyn tantivy::query::Query>,
+                )
+            })
+            .collect();
+        let filename_fuzzy: Box<dyn tantivy::query::Query> =
+            Box::new(BooleanQuery::new(filename_words));
         let text_query: Box<dyn tantivy::query::Query> = if filename_only {
             filename_fuzzy
         } else {
@@ -1921,6 +1980,138 @@ impl TextIndexer {
                 repo_id,
                 fullpath,
                 score,
+                approximate: true,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Build the bigram-overlap predicate for an approximate CJK query.
+    ///
+    /// Only a query that is essentially CJK participates: mixing an ASCII word into
+    /// a bigram-OR query would either be ignored or require a different matcher, so
+    /// that case stays with the exact and fuzzy paths.
+    fn approximate_cjk_query(
+        &self,
+        keyword: &str,
+        filename_only: bool,
+    ) -> Option<Box<dyn tantivy::query::Query>> {
+        use tantivy::query::{BooleanQuery, Occur, TermQuery};
+        use tantivy::schema::IndexRecordOption;
+
+        let cjk_chars = keyword
+            .chars()
+            .filter(|c| tokenizer::is_cjk_run_char(*c))
+            .count();
+        if cjk_chars < 4 || keyword.chars().any(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let field = if filename_only {
+            self.fields.filename
+        } else {
+            self.fields.content
+        };
+        let mut analyzer = self.index.tokenizer_for_field(field).ok()?;
+        let mut terms: Vec<String> = Vec::new();
+        let mut stream = analyzer.token_stream(keyword);
+        while let Some(token) = stream.next() {
+            let token_chars: Vec<char> = token.text.chars().collect();
+            if token_chars.len() < 2 || !token_chars.iter().all(|c| tokenizer::is_cjk_run_char(*c))
+            {
+                continue;
+            }
+            if !terms.iter().any(|existing| existing == &token.text) {
+                terms.push(token.text.clone());
+            }
+        }
+        if terms.len() < 2 {
+            return None;
+        }
+        let clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = terms
+            .iter()
+            .map(|term| {
+                (
+                    Occur::Should,
+                    Box::new(TermQuery::new(
+                        tantivy::Term::from_field_text(field, term),
+                        IndexRecordOption::WithFreqs,
+                    )) as Box<dyn tantivy::query::Query>,
+                )
+            })
+            .collect();
+        let mut bigrams = BooleanQuery::new(clauses);
+        // One wrong character breaks at most two bigrams; keep the rest.
+        bigrams.set_minimum_number_should_match(terms.len().saturating_sub(2).max(1));
+        let text_query: Box<dyn tantivy::query::Query> = Box::new(bigrams);
+        if filename_only {
+            Some(text_query)
+        } else {
+            Some(Box::new(BooleanQuery::new(vec![
+                (Occur::Must, text_query),
+                (
+                    Occur::Must,
+                    Box::new(TermQuery::new(
+                        tantivy::Term::from_field_text(
+                            self.fields.status,
+                            DocStatus::Indexed.as_str(),
+                        ),
+                        IndexRecordOption::Basic,
+                    )),
+                ),
+            ])))
+        }
+    }
+
+    fn search_approximate_sync(
+        &self,
+        keyword: &str,
+        repo_ids: &[String],
+        limit: usize,
+        filename_only: bool,
+        filters: &QueryFilters,
+    ) -> Result<Vec<IndexCandidate>, AppError> {
+        use tantivy::query::{BooleanQuery, Occur, TermSetQuery};
+
+        let Some(text_query) = self.approximate_cjk_query(keyword, filename_only) else {
+            return Ok(Vec::new());
+        };
+        if let Err(e) = self.reader.reload() {
+            tracing::warn!("approximate search: reload failed: {e}");
+        }
+        let searcher = self.reader.searcher();
+        let repo_terms: Vec<tantivy::Term> = repo_ids
+            .iter()
+            .map(|repo_id| tantivy::Term::from_field_text(self.fields.repo_id, repo_id))
+            .collect();
+        let mut clauses: Vec<(Occur, Box<dyn tantivy::query::Query>)> = vec![
+            (Occur::Must, text_query),
+            (Occur::Must, Box::new(TermSetQuery::new(repo_terms))),
+        ];
+        clauses.extend(self.filter_queries(filters)?);
+        let query: Box<dyn tantivy::query::Query> = Box::new(BooleanQuery::new(clauses));
+        let top_docs = searcher
+            .search(&query, &TopDocs::with_limit(limit).order_by_score())
+            .map_err(|e| AppError::internal(format!("approximate search: {e}")))?;
+        let mut out = Vec::with_capacity(top_docs.len());
+        for (score, address) in top_docs {
+            let doc = searcher
+                .doc::<TantivyDocument>(address)
+                .map_err(|e| AppError::internal(format!("approximate retrieve doc: {e}")))?;
+            let repo_id = doc
+                .get_first(self.fields.repo_id)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let fullpath = doc
+                .get_first(self.fields.fullpath)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(IndexCandidate {
+                repo_id,
+                fullpath,
+                score,
+                approximate: true,
             });
         }
         Ok(out)
@@ -2403,17 +2594,21 @@ fn fast_i64(
         .first(address.doc_id)
 }
 
-/// A single ASCII word long enough for one edit to be a typo rather than a
-/// different word.
+/// One or more ASCII words, at least one long enough for one edit to be a typo
+/// rather than a different word.
 fn fuzzy_keyword(keyword: &str) -> Option<String> {
     let keyword = keyword.trim();
-    if !(4..=32).contains(&keyword.len()) {
+    if !(4..=64).contains(&keyword.len()) {
         return None;
     }
-    keyword
-        .chars()
-        .all(|c| c.is_ascii_alphabetic())
-        .then(|| keyword.to_ascii_lowercase())
+    let words: Vec<&str> = keyword.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    let valid = words
+        .iter()
+        .all(|word| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic()));
+    valid.then(|| keyword.to_ascii_lowercase())
 }
 
 /// The one Han/Kana character a query asks for, if that is all it is.
@@ -3398,6 +3593,49 @@ mod document_state_tests {
             "项目<mark>计划</mark>.docx"
         );
         assert_eq!(super::build_name_highlight("README.md", "missing"), "");
+    }
+
+    #[tokio::test]
+    async fn approximate_cjk_search_tolerates_one_wrong_character() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_file("repo-1", "/ml.txt", "ml.txt", "机器学习的应用")?;
+        indexer.index_file("repo-1", "/other.txt", "other.txt", "今天天气很好")?;
+        indexer.commit()?;
+
+        let repos = vec!["repo-1".to_string()];
+        let filters = QueryFilters::default();
+        let hits = indexer
+            .search_approximate("机械学习", &repos, 10, false, &filters)
+            .await?;
+        assert_eq!(hits.len(), 1, "one wrong character must still match");
+        assert_eq!(hits[0].fullpath, "/ml.txt");
+        assert!(hits[0].approximate);
+
+        let hits = indexer
+            .search_approximate("经济形势", &repos, 10, false, &filters)
+            .await?;
+        assert!(hits.is_empty(), "unrelated bigrams must not match");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fuzzy_search_tolerates_typos_in_multiple_words() -> Result<(), AppError> {
+        let (_dir, indexer) = temp_index();
+        indexer.index_file(
+            "repo-1",
+            "/guide.txt",
+            "guide.txt",
+            "installation guide for the server",
+        )?;
+        indexer.commit()?;
+
+        let repos = vec!["repo-1".to_string()];
+        let hits = indexer
+            .search_fuzzy("instalation guilde", &repos, 10, false)
+            .await?;
+        assert_eq!(hits.len(), 1, "each word may carry its own typo");
+        assert_eq!(hits[0].fullpath, "/guide.txt");
+        Ok(())
     }
 
     #[tokio::test]
