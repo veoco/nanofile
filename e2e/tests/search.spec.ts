@@ -74,7 +74,11 @@ test("empty state focuses the query box", async ({ page }) => {
 });
 
 test("empty state offers clear-filters when a filter caused the miss", async ({ page }) => {
-  await page.goto("/search/?q=alpha&search_ftypes=image");
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-reset-empty-repo");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "resetemptyonly.txt", "resetemptyonly");
+
+  await page.goto("/search/?q=resetemptyonly&search_ftypes=image");
   await expect(page.locator("#search-empty")).toBeVisible();
   await expect(page.locator('[data-f="empty-hint-filtered"]')).toBeVisible();
   await expect(page.locator('[data-f="empty-hint-plain"]')).toBeHidden();
@@ -93,7 +97,7 @@ test("empty state offers clear-filters when a filter caused the miss", async ({ 
   await reset;
   await expect(page.locator("#search-results li")).toHaveCount(1);
   await expect(page.locator("#search-empty")).toBeHidden();
-  await expect(page).toHaveURL(/\/search\/\?q=alpha$/);
+  await expect(page).toHaveURL(/\/search\/\?q=resetemptyonly$/);
 });
 
 test("filename-only toggle updates the query", async ({ page }) => {
