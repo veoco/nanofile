@@ -43,6 +43,11 @@ pub struct FileSearchResult {
     /// HTML snippet with `<mark>` highlighting around the content match; empty for a filename-only
     /// match.
     pub content_highlight: String,
+    /// The file name with the matching terms wrapped in `<mark>`, HTML-escaped; empty
+    /// when no term matches (render the plain name instead).
+    pub name_highlight: String,
+    /// What produced the match: `filename`, `content` or `tag`.
+    pub match_type: String,
     /// Category of the result's library: `mine`, `shared` or `public`.
     pub repo_type: String,
     /// Thumbnail endpoint URL for a still image; empty for other files and folders.
@@ -72,6 +77,8 @@ pub struct FileSearchResult {
 pub struct SearchRequest<'a> {
     pub q: &'a str,
     pub user_id: i32,
+    /// Result order across the whole hit set, before pagination.
+    pub sort: SearchSort,
     /// A single library id, a seahub scope keyword (`all`/`mine`/`shared`/`group`/`public`), or
     /// `None` for every accessible library.
     pub search_repo: Option<&'a str>,
@@ -101,6 +108,14 @@ struct ScopeContext {
     ids: Vec<String>,
     repo_types: std::collections::HashMap<String, &'static str>,
     permissions: std::collections::HashMap<String, String>,
+}
+
+/// Result order applied to the whole hit set, before pagination.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SearchSort {
+    #[default]
+    Relevance,
+    Modified,
 }
 
 /// One page of results, plus the totals the endpoints report.
@@ -149,6 +164,15 @@ impl SearchService {
         };
         if !req.filename_only {
             self.materialize_highlights(req.q, &mut results).await;
+            for hit in &mut results {
+                if hit.source != 0 {
+                    hit.match_type = if hit.is_dir || hit.content_highlight.is_empty() {
+                        "filename".to_string()
+                    } else {
+                        "content".to_string()
+                    };
+                }
+            }
         }
         let has_more = page_end < hits.len();
         let capped = hits.len() >= MAX_SEARCH_RESULTS;
@@ -484,6 +508,24 @@ impl SearchService {
                 .then_with(|| b.is_dir.cmp(&a.is_dir))
                 .then_with(|| a.name.cmp(&b.name))
         });
+        for hit in &mut all_results {
+            hit.name_highlight = crate::indexer::build_name_highlight(&hit.name, q);
+            hit.match_type = if hit.source == 0 {
+                "tag".to_string()
+            } else if hit.is_dir || hit.content_highlight.is_empty() {
+                "filename".to_string()
+            } else {
+                "content".to_string()
+            };
+        }
+        if req.sort == SearchSort::Modified {
+            all_results.sort_by(|a, b| {
+                b.mtime
+                    .cmp(&a.mtime)
+                    .then_with(|| a.is_dir.cmp(&b.is_dir))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
         self.enrich_results(&mut all_results, &scope, req.with_permission)
             .await;
         let elapsed_ms = started.elapsed().as_millis();
@@ -832,6 +874,8 @@ impl SearchService {
                 is_dir,
                 dir_url,
                 content_highlight: highlights.get(i).cloned().unwrap_or_default(),
+                name_highlight: String::new(),
+                match_type: String::new(),
                 score: 0.0,
                 source: 1,
                 repo_type: String::new(),
@@ -1002,6 +1046,8 @@ async fn search_fs_tree(
                             is_dir,
                             dir_url,
                             content_highlight: String::new(),
+                            name_highlight: String::new(),
+                            match_type: String::new(),
                             score: 0.0,
                             source: 2,
                             repo_type: String::new(),

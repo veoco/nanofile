@@ -51,6 +51,8 @@ pub struct SearchTemplate {
     pub search_repo_id: String,
     /// Display name of `search_repo_id`, empty when there is no library scope.
     pub search_repo_name: String,
+    /// Result order: empty for relevance, or `modified`.
+    pub search_sort: String,
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
@@ -73,6 +75,14 @@ pub struct SearchResultItem {
     pub dir_url: String,
     /// HTML snippet with `<mark>` highlighting; empty for a filename-only match.
     pub content_highlight: String,
+    /// File name with the matching terms in `<mark>`, or empty when none matched.
+    pub name_highlight: String,
+    /// `filename`, `content` or `tag`.
+    pub match_type: String,
+    /// Image thumbnail URL, empty when the result has none.
+    pub thumbnail_url: String,
+    /// URL for the directory containing the file (the folder itself for a directory).
+    pub parent_url: String,
     /// Direct download URL for a file result; empty for a folder.
     #[serde(skip)]
     pub download_url: String,
@@ -80,6 +90,12 @@ pub struct SearchResultItem {
 
 impl From<FileSearchResult> for SearchResultItem {
     fn from(hit: FileSearchResult) -> Self {
+        let target_path = if hit.is_dir {
+            hit.fullpath.as_str()
+        } else {
+            infra::common::util::parent_path_from(&hit.fullpath)
+        };
+        let parent_url = format!("/libraries/{}/files{}", hit.repo_id, target_path);
         let download_url = if hit.is_dir {
             String::new()
         } else {
@@ -102,6 +118,10 @@ impl From<FileSearchResult> for SearchResultItem {
             is_dir: hit.is_dir,
             dir_url: hit.dir_url,
             content_highlight: hit.content_highlight,
+            name_highlight: hit.name_highlight,
+            match_type: hit.match_type,
+            thumbnail_url: hit.thumbnail_url,
+            parent_url,
             download_url,
         }
     }
@@ -128,6 +148,8 @@ pub struct SearchQuery {
     pub search_path: Option<String>,
     /// A single library id the search is scoped to (context entry point).
     pub search_repo_id: Option<String>,
+    /// Result order: relevance or modified.
+    pub sort: Option<String>,
 }
 
 fn normalize_choice(raw: Option<&str>, allowed: &[&str]) -> String {
@@ -218,6 +240,9 @@ pub async fn search_page(
     let (size_from, size_to) =
         crate::service::fs::search_filters::size_range_to_bounds(Some(search_size_range.as_str()))
             .unwrap_or((None, None));
+    let search_sort = normalize_choice(query.sort.as_deref(), &["relevance", "modified"]);
+    let sort = crate::service::fs::search_filters::parse_sort(Some(search_sort.as_str()))
+        .unwrap_or_default();
     let search_repo = if search_repo_id.is_empty() {
         search_repo
     } else {
@@ -252,6 +277,7 @@ pub async fn search_page(
                 &SearchRequest {
                     q: &q,
                     user_id: user.user_id,
+                    sort,
                     search_repo: (!search_repo.is_empty()).then_some(search_repo.as_str()),
                     filename_only: search_filename_only,
                     // A browser session is not narrowed by a bound API key.
@@ -297,6 +323,7 @@ pub async fn search_page(
         search_path,
         search_repo_id,
         search_repo_name,
+        search_sort,
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,

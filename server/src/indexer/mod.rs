@@ -2521,6 +2521,49 @@ fn build_content_highlight(content: &str, query: &str) -> String {
     format!("{prefix}{out}{suffix}")
 }
 
+/// Highlight every case-insensitive occurrence of `query` in a file name.
+///
+/// Filenames are rendered as HTML with `|safe` for this field, so every segment is
+/// escaped here and only the `<mark>` wrapper is injected. Returns an empty string
+/// when nothing matches (the caller renders the plain, template-escaped name).
+pub fn build_name_highlight(name: &str, query: &str) -> String {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|term| term.to_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect();
+    if terms.is_empty() || name.is_empty() {
+        return String::new();
+    }
+    let lower = name.to_lowercase();
+    let mut ranges = find_match_ranges(name, &lower, &terms);
+    if ranges.is_empty() {
+        return String::new();
+    }
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+            continue;
+        }
+        merged.push((start, end));
+    }
+    let mut out = String::with_capacity(name.len() + merged.len() * 13);
+    let mut cursor = 0;
+    for (start, end) in merged {
+        out.push_str(&html_escape(&name[cursor..start]));
+        out.push_str("<mark>");
+        out.push_str(&html_escape(&name[start..end]));
+        out.push_str("</mark>");
+        cursor = end;
+    }
+    out.push_str(&html_escape(&name[cursor..]));
+    out
+}
+
 /// Snap `i` down to the nearest UTF-8 char boundary.
 fn snap_char_boundary(s: &str, mut i: usize) -> usize {
     while i > 0 && !s.is_char_boundary(i) {
@@ -3342,6 +3385,20 @@ mod highlight_regression_tests {
 #[cfg(test)]
 mod document_state_tests {
     use super::*;
+
+    #[test]
+    fn name_highlight_wraps_matches_and_escapes_the_rest() {
+        let highlighted = super::build_name_highlight("Report<Final>.txt", "report");
+        assert_eq!(
+            highlighted, "<mark>Report</mark>&lt;Final&gt;.txt",
+            "only the match is wrapped; the rest is escaped"
+        );
+        assert_eq!(
+            super::build_name_highlight("项目计划.docx", "计划"),
+            "项目<mark>计划</mark>.docx"
+        );
+        assert_eq!(super::build_name_highlight("README.md", "missing"), "");
+    }
 
     #[tokio::test]
     async fn fuzzy_search_tolerates_one_typo() -> Result<(), AppError> {

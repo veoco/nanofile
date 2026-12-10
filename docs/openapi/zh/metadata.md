@@ -248,6 +248,7 @@
 | `time_from`、`time_to` | 修改时间范围，Unix 秒，包含边界。 |
 | `size_from`、`size_to` | 大小范围，字节，包含边界。 |
 | `with_permission` | 在每个结果里附带调用者的 `permission`（`rw`/`r`）。 |
+| `sort` | `relevance`（默认）或 `modified`（最近修改优先）；在分页前对整个命中集排序。 |
 
 **响应 `200`**
 
@@ -266,6 +267,8 @@
       "is_dir": false,
       "dir_url": "/libraries/<repo_id>/files/",
       "content_highlight": "",
+      "name_highlight": "<mark>notes</mark>.txt",
+      "match_type": "filename",
       "repo_type": "mine",
       "thumbnail_url": "",
       "repo_owner_email": "owner@example.com",
@@ -274,13 +277,16 @@
     }
   ],
   "total": 1,
-  "has_more": false
+  "has_more": false,
+  "total_capped": false
 }
 ```
 
 同时输出 `last_modified` 与 `mtime`，因为桌面端读前者、iOS 读后者。需要 `search.read`，并按用户每分钟限流（`auth.search_max_per_minute`）。
 
 `repo_type` 为 `mine`、`shared` 或 `public`；`thumbnail_url` 对静态图片给出缩略图接口地址，其他情况为空；owner 字段用于展示资料库的共享者。`with_permission=true` 时每个结果还带 `permission`。
+
+`name_highlight` 是命中词用 `<mark>` 包起来的文件名，没有命中词时为空；`match_type` 为 `filename`、`content` 或 `tag`。达到共用的 200 条预算时 `total_capped` 为真，此时 `total` 只是下界。
 
 **Seafile** —— 路由与外层结构相同，上面的过滤参数都会生效。群组共享尚未实现，因此 `search_repo=group` 返回空结果；没有目录级权限，结果里的权限就是资料库权限。结果总数仍受共用的 200 条预算限制。
 

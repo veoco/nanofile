@@ -117,6 +117,16 @@ pub fn parse_extensions(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// Result ordering: relevance (default) or newest first.
+pub fn parse_sort(raw: Option<&str>) -> Result<crate::service::fs::search::SearchSort, AppError> {
+    let raw = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    match raw.as_str() {
+        "" | "relevance" => Ok(crate::service::fs::search::SearchSort::Relevance),
+        "modified" => Ok(crate::service::fs::search::SearchSort::Modified),
+        _ => Err(AppError::BadRequest("sort invalid.".into())),
+    }
+}
+
 /// Translate a named time preset into a lower bound (Unix seconds).
 pub fn time_range_to_from(raw: Option<&str>, now: i64) -> Result<Option<i64>, AppError> {
     let raw = raw.unwrap_or_default().trim().to_ascii_lowercase();

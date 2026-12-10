@@ -273,6 +273,7 @@ The legacy, library-spanning search the desktop client uses.
 | `time_from`, `time_to` | Modification time bounds, Unix seconds, inclusive. |
 | `size_from`, `size_to` | Size bounds in bytes, inclusive. |
 | `with_permission` | Add the caller's `permission` (`rw`/`r`) to each result. |
+| `sort` | `relevance` (default) or `modified` (newest first); applied across the whole hit set before pagination. |
 
 **Response `200`**
 
@@ -291,6 +292,8 @@ The legacy, library-spanning search the desktop client uses.
       "is_dir": false,
       "dir_url": "/libraries/<repo_id>/files/",
       "content_highlight": "",
+      "name_highlight": "<mark>notes</mark>.txt",
+      "match_type": "filename",
       "repo_type": "mine",
       "thumbnail_url": "",
       "repo_owner_email": "owner@example.com",
@@ -299,7 +302,8 @@ The legacy, library-spanning search the desktop client uses.
     }
   ],
   "total": 1,
-  "has_more": false
+  "has_more": false,
+  "total_capped": false
 }
 ```
 
@@ -311,6 +315,11 @@ minute (`auth.search_max_per_minute`).
 endpoint for a still image and empty otherwise; the owner fields let a client
 show who shared the library. With `with_permission=true` each result also
 carries `permission`.
+
+`name_highlight` is the file name with the matching terms in `<mark>`, or empty
+when no term matched; `match_type` is `filename`, `content` or `tag`.
+`total_capped` is true when the shared 200-hit budget was reached, so `total` is
+then a lower bound.
 
 **Seafile** — same route and envelope, and the filters above are applied. Group
 shares do not exist, so `search_repo=group` is an empty result; folder-level

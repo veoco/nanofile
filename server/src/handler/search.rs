@@ -9,7 +9,7 @@ use crate::AppState;
 use crate::middleware::auth::AuthUser;
 use crate::service::fs::search::{MAX_SEARCH_PAGE, MAX_SEARCH_PER_PAGE, SearchRequest};
 use crate::service::fs::search_filters::{
-    parse_obj_type, parse_optional_i64, parse_optional_u64, parse_suffixes,
+    parse_obj_type, parse_optional_i64, parse_optional_u64, parse_sort, parse_suffixes,
 };
 use base::error::AppError;
 
@@ -37,6 +37,8 @@ pub struct SearchQuery {
     pub size_from: Option<String>,
     pub size_to: Option<String>,
     pub with_permission: Option<bool>,
+    /// `relevance` (default) or `modified`.
+    pub sort: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -44,6 +46,8 @@ pub struct SearchResponse {
     pub results: Vec<serde_json::Value>,
     pub total: i32,
     pub has_more: bool,
+    /// The shared 200-hit budget was reached; `total` is a lower bound.
+    pub total_capped: bool,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +93,7 @@ pub async fn search_file(
         .collect_hits(&SearchRequest {
             q: &q,
             user_id: auth.user_id,
+            sort: crate::service::fs::search::SearchSort::Relevance,
             search_repo: Some(&query.repo_id),
             filename_only: true,
             repo_scope: &auth.repo_scope(),
@@ -147,6 +152,7 @@ pub async fn search(
             results: Vec::new(),
             total: 0,
             has_more: false,
+            total_capped: false,
         }));
     }
 
@@ -160,6 +166,7 @@ pub async fn search(
         query.ftype.as_deref(),
         query.input_fexts.as_deref(),
     )?;
+    let sort = parse_sort(query.sort.as_deref())?;
 
     let rl_key = format!("search:{}", auth.user_id);
     if !state.auth_limiters.search.check_and_record(&rl_key) {
@@ -226,6 +233,7 @@ pub async fn search(
             &SearchRequest {
                 q: &q,
                 user_id: auth.user_id,
+                sort,
                 search_repo,
                 filename_only: search_filename_only,
                 repo_scope: &scope,
@@ -253,5 +261,6 @@ pub async fn search(
             .collect(),
         total: page_result.total,
         has_more: page_result.has_more,
+        total_capped: page_result.capped,
     }))
 }

@@ -1223,6 +1223,18 @@ async fn test_search_shows_results() {
         "search results should show repo name"
     );
     assert!(body.contains("1 found"), "search results should show count");
+    assert!(
+        body.contains("<mark>hello</mark>.txt"),
+        "the matching filename part should be highlighted"
+    );
+    assert!(
+        body.contains("data-match=\"filename\""),
+        "the result should say why it matched"
+    );
+    assert!(
+        body.contains("name=\"sort\""),
+        "the result order control should be rendered"
+    );
 }
 
 #[tokio::test]

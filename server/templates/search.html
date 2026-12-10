@@ -4,6 +4,7 @@
 {% block title %}{{ t.tr("nav.search") }} | Nanofile{% endblock %}
 
 {% block content %}
+<div class="nf-search-page">
 <h1 class="nf-visually-hidden">{{ t.tr("nav.search") }}</h1>
 
 <section class="nf-search-hero" aria-label="{{ t.tr("search.filters_label") }}">
@@ -99,7 +100,8 @@
                     </label>
                 </div>
             </details>
-            <button type="button" class="nf-search-reset js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
+            <button type="button" id="search-reset-filters"
+                    class="nf-search-reset js-search-reset-filters{% if search_repo.is_empty() && search_obj_type.is_empty() && search_ftypes.is_empty() && search_time_range.is_empty() && search_size_range.is_empty() && search_input_fexts.is_empty() && !search_filename_only && search_path.is_empty() %} hidden{% endif %}">{{ t.tr("search.clear_filters") }}</button>
         </div>
 
         {% if !search_repo_id.is_empty() || !search_path.is_empty() %}
@@ -129,6 +131,13 @@
 <div class="nf-search-summary">
     <p class="nf-search-count js-search-count" aria-live="polite">{{ t.trf("search.results_for", [("query", &query), ("total", &total.to_string())]) }}</p>
     <p class="nf-search-capped js-search-capped{% if !total_capped %} hidden{% endif %}">{{ t.tr("search.capped") }}</p>
+    <label class="nf-search-sort">
+        <span>{{ t.tr("search.sort") }}</span>
+        <select id="search-sort" name="sort" form="search-form" aria-label="{{ t.tr("search.sort") }}">
+            <option value="relevance" {% if search_sort.is_empty() || search_sort == "relevance" %}selected{% endif %}>{{ t.tr("search.sort_relevance") }}</option>
+            <option value="modified" {% if search_sort == "modified" %}selected{% endif %}>{{ t.tr("search.sort_modified") }}</option>
+        </select>
+    </label>
 </div>
 
 <div id="search-query-error" class="nf-banner is-err hidden" role="alert">
@@ -148,41 +157,50 @@
         data-page="{{ current_page }}"
         data-has-more="{% if has_more %}true{% else %}false{% endif %}">
         {% for item in results %}
-        <li class="nf-srow" data-repo-id="{{ item.repo_id }}" data-path="{{ item.fullpath }}">
-            <span class="nf-srow-ic">
-                <span data-f="ic-dir" class="{% if !item.is_dir %}hidden{% endif %}">{{ icons::icon_folder("w-[17px] h-[17px]") }}</span>
-                <span data-f="ic-file" class="{% if item.is_dir %}hidden{% endif %}">{{ icons::icon_file("w-[17px] h-[17px]") }}</span>
+        <li class="nf-hitrow" data-repo-id="{{ item.repo_id }}" data-path="{{ item.fullpath }}" data-is-dir="{{ item.is_dir }}">
+            <span class="nf-hitrow-ic">
+                <img data-f="thumb" class="nf-hitrow-thumb{% if item.thumbnail_url.is_empty() %} hidden{% endif %}"
+                     {% if !item.thumbnail_url.is_empty() %}src="{{ item.thumbnail_url }}"{% endif %}
+                     alt="" loading="lazy" decoding="async">
+                <span data-f="ic-dir" class="{% if !item.is_dir || !item.thumbnail_url.is_empty() %}hidden{% endif %}">{{ icons::icon_folder("w-[17px] h-[17px]") }}</span>
+                <span data-f="ic-file" class="{% if item.is_dir || !item.thumbnail_url.is_empty() %}hidden{% endif %}">{{ icons::icon_file("w-[17px] h-[17px]") }}</span>
             </span>
 
-            <div class="nf-srow-main">
-                <div class="nf-srow-name">
-                    <a href="{{ item.dir_url }}" data-f="name">{{ item.name|display_name }}</a>
-                    <span class="nf-srow-kind{% if !item.is_dir %} hidden{% endif %}" data-f="kind">{{ t.tr("ft.folder") }}</span>
+            <div class="nf-hitrow-main">
+                <div class="nf-hitrow-name">
+                    <a href="{{ item.dir_url }}" data-f="name">{% if !item.name_highlight.is_empty() %}{{ item.name_highlight|safe }}{% else %}{{ item.name|display_name }}{% endif %}</a>
+                    <span class="nf-hitrow-kind{% if !item.is_dir %} hidden{% endif %}" data-f="kind">{{ t.tr("ft.folder") }}</span>
+                    <span class="nf-hitrow-match{% if item.match_type.is_empty() %} hidden{% endif %}" data-f="match" data-match="{{ item.match_type }}">
+                        {%- if item.match_type == "content" -%}{{ t.tr("search.match_content") }}
+                        {%- elif item.match_type == "tag" -%}{{ t.tr("search.match_tag") }}
+                        {%- else -%}{{ t.tr("search.match_filename") }}{%- endif -%}
+                    </span>
                 </div>
-                <div class="nf-srow-path">
+                <div class="nf-hitrow-path">
                     <a href="/libraries/{{ item.repo_id }}/files/" data-f="repo">{{ item.repo_name }}</a>
-                    <span class="nf-srow-sep">›</span>
-                    <span data-f="path">{{ item.fullpath }}</span>
+                    <span class="nf-hitrow-sep">›</span>
+                    <a href="{{ item.parent_url }}" data-f="path">{{ item.fullpath }}</a>
                 </div>
                 {# `|safe` is deliberate: `content_highlight` is built by
    `indexer::build_content_highlight`, which HTML-escapes the file content and
    only injects the `<mark>` wrapper. If that ever changes to any other
    producer, this sink becomes an XSS vector — keep it escaped. #}
-                <p class="nf-srow-hi{% if item.content_highlight.is_empty() %} hidden{% endif %}" data-f="hi">{{ item.content_highlight|safe }}</p>
+                <p class="nf-hitrow-hi{% if item.content_highlight.is_empty() %} hidden{% endif %}" data-f="hi">{{ item.content_highlight|safe }}</p>
+                <button type="button" class="nf-hitrow-expand{% if item.content_highlight.is_empty() %} hidden{% endif %}" data-f="hi-expand">{{ t.tr("search.show_more") }}</button>
             </div>
 
-            <div class="nf-srow-meta">
+            <div class="nf-hitrow-meta">
                 <span data-f="size">{% if !item.is_dir %}{{ item.size_display }}{% endif %}</span>
                 <span data-f="date" data-ts="{{ item.last_modified }}"></span>
             </div>
 
-            <div class="nf-srow-act">
-                <a href="{{ item.dir_url }}" class="nf-srow-actbtn" title="{{ t.tr("search.open_folder") }}"
+            <div class="nf-hitrow-act">
+                <a href="{{ item.dir_url }}" class="nf-hitrow-actbtn" title="{{ t.tr("search.open_folder") }}"
                    aria-label="{{ t.tr("search.open_folder") }}">
                     {{ icons::icon_folder_outline("w-3.5 h-3.5") }}
                 </a>
                 <button type="button"
-                        class="nf-more js-search-more nf-srow-actbtn"
+                        class="nf-more js-search-more nf-hitrow-actbtn"
                         aria-haspopup="menu" aria-expanded="false" aria-label="{{ t.tr("search.more_actions") }}"
                         data-path="{{ item.fullpath }}" data-dir-url="{{ item.dir_url }}"
                         data-download-url="{{ item.download_url }}">
@@ -226,35 +244,39 @@
 {# The client clones this inert row when a filter change or the next page
    replaces the list; `data-f` slots are shared with the server-rendered rows. #}
 <template id="search-row-template">
-    <li class="nf-srow">
-        <span class="nf-srow-ic">
+    <li class="nf-hitrow">
+        <span class="nf-hitrow-ic">
+            <img data-t="thumb" class="nf-hitrow-thumb hidden" alt="" loading="lazy" decoding="async">
             <span data-t="ic-dir" class="hidden">{{ icons::icon_folder("w-[17px] h-[17px]") }}</span>
             <span data-t="ic-file">{{ icons::icon_file("w-[17px] h-[17px]") }}</span>
         </span>
-        <div class="nf-srow-main">
-            <div class="nf-srow-name">
+        <div class="nf-hitrow-main">
+            <div class="nf-hitrow-name">
                 <a data-t="name"></a>
-                <span class="nf-srow-kind hidden" data-t="kind">{{ t.tr("ft.folder") }}</span>
+                <span class="nf-hitrow-kind hidden" data-t="kind">{{ t.tr("ft.folder") }}</span>
+                <span class="nf-hitrow-match hidden" data-t="match"></span>
             </div>
-            <div class="nf-srow-path">
+            <div class="nf-hitrow-path">
                 <a data-t="repo"></a>
-                <span class="nf-srow-sep">›</span>
-                <span data-t="path"></span>
+                <span class="nf-hitrow-sep">›</span>
+                <a data-t="path"></a>
             </div>
-            <p class="nf-srow-hi hidden" data-t="hi"></p>
+            <p class="nf-hitrow-hi hidden" data-t="hi"></p>
+            <button type="button" class="nf-hitrow-expand hidden" data-t="hi-expand">{{ t.tr("search.show_more") }}</button>
         </div>
-        <div class="nf-srow-meta">
+        <div class="nf-hitrow-meta">
             <span data-t="size"></span>
             <span data-t="date"></span>
         </div>
-        <div class="nf-srow-act">
-            <a class="nf-srow-actbtn" data-t="open-folder" title="{{ t.tr("search.open_folder") }}"
+        <div class="nf-hitrow-act">
+            <a class="nf-hitrow-actbtn" data-t="open-folder" title="{{ t.tr("search.open_folder") }}"
                aria-label="{{ t.tr("search.open_folder") }}">{{ icons::icon_folder_outline("w-3.5 h-3.5") }}</a>
-            <button type="button" class="nf-more js-search-more nf-srow-actbtn"
+            <button type="button" class="nf-more js-search-more nf-hitrow-actbtn"
                     aria-haspopup="menu" aria-expanded="false" aria-label="{{ t.tr("search.more_actions") }}">
                 {{ icons::icon_dots("w-3.5 h-3.5") }}
             </button>
         </div>
     </li>
 </template>
+</div>
 {% endblock %}

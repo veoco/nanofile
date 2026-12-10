@@ -121,6 +121,10 @@ function paramsFromForm() {
     if (text === "" || text === "all") return;
     params.append(key, text);
   });
+  var sortSelect = document.getElementById("search-sort");
+  if (sortSelect && sortSelect.value && sortSelect.value !== "relevance") {
+    params.set("sort", sortSelect.value);
+  }
   return params;
 }
 
@@ -148,7 +152,29 @@ function defaultControlValue(field) {
   return "";
 }
 
+function syncResetVisibility() {
+  var reset = document.getElementById("search-reset-filters");
+  if (!reset || !form) return;
+  var active =
+    !!form.querySelector('[name="search_filename_only"]:checked') ||
+    !!form.querySelector('[name="input_fexts"]') &&
+      String(form.querySelector('[name="input_fexts"]').value).trim() !== "";
+  ["search_repo", "obj_type", "search_ftypes", "time_range", "size_range"].forEach(
+    function (name) {
+      var field = form.querySelector('[name="' + name + '"]');
+      if (field && String(field.value) !== "" && String(field.value) !== "all") {
+        active = true;
+      }
+    }
+  );
+  var repo = form.querySelector('[name="search_repo_id"]');
+  var path = form.querySelector('[name="search_path"]');
+  if ((repo && repo.value) || (path && path.value)) active = true;
+  reset.classList.toggle("hidden", !active);
+}
+
 function syncMoreFiltersCount() {
+  syncResetVisibility();
   if (!moreFiltersCount || !form) return;
   var count = 0;
   ["time_range", "size_range", "input_fexts"].forEach(function (name) {
@@ -178,10 +204,10 @@ function setQueryBusy(active) {
 
 function rowPrototype() {
   if (rowTemplate && rowTemplate.content) {
-    var fromTemplate = rowTemplate.content.querySelector("li.nf-srow");
+    var fromTemplate = rowTemplate.content.querySelector("li.nf-hitrow");
     if (fromTemplate) return fromTemplate.cloneNode(true);
   }
-  return resultsList ? resultsList.querySelector("li.nf-srow") : null;
+  return resultsList ? resultsList.querySelector("li.nf-hitrow") : null;
 }
 
 function slot(li, name) {
@@ -213,15 +239,40 @@ function createResultItem(item) {
   if (!prototype) return null;
   var li = prototype.cloneNode(true);
   li.classList.remove("hidden");
-  slot(li, "ic-dir").classList.toggle("hidden", !item.is_dir);
-  slot(li, "ic-file").classList.toggle("hidden", !!item.is_dir);
+  var hasThumb = !!item.thumbnail_url;
+  slot(li, "ic-dir").classList.toggle("hidden", !item.is_dir || hasThumb);
+  slot(li, "ic-file").classList.toggle("hidden", !!item.is_dir || hasThumb);
   slot(li, "kind").classList.toggle("hidden", !item.is_dir);
 
   var link = slot(li, "name");
   link.href =
     item.dir_url ||
     "/libraries/" + encodeURIComponent(item.repo_id) + "/files/";
-  link.textContent = item.name;
+  if (item.name_highlight) link.innerHTML = item.name_highlight;
+  else link.textContent = item.name;
+
+  var match = slot(li, "match");
+  if (match) {
+    var kinds = {
+      filename: __t("search.match_filename"),
+      content: __t("search.match_content"),
+      tag: __t("search.match_tag"),
+    };
+    match.textContent = kinds[item.match_type] || "";
+    match.dataset.match = item.match_type || "";
+    match.classList.toggle("hidden", !item.match_type || !kinds[item.match_type]);
+  }
+
+  var thumb = slot(li, "thumb");
+  if (thumb) {
+    if (hasThumb) {
+      thumb.src = item.thumbnail_url;
+      thumb.classList.remove("hidden");
+    } else {
+      thumb.removeAttribute("src");
+      thumb.classList.add("hidden");
+    }
+  }
 
   var repo = slot(li, "repo");
   repo.textContent = item.repo_name || "";
@@ -230,14 +281,30 @@ function createResultItem(item) {
   var path = slot(li, "path");
   path.textContent = item.fullpath || "";
   path.title = item.fullpath || "";
+  var targetPath = item.is_dir
+    ? item.fullpath || ""
+    : (item.fullpath || "").replace(/\/[^/]*$/, "") || "/";
+  path.href =
+    "/libraries/" + encodeURIComponent(item.repo_id) + "/files" + targetPath;
 
   var hi = slot(li, "hi");
+  var expand = slot(li, "hi-expand");
   if (item.content_highlight) {
     hi.innerHTML = item.content_highlight;
     hi.classList.remove("hidden");
+    if (expand) expand.classList.remove("hidden");
   } else {
     hi.textContent = "";
     hi.classList.add("hidden");
+    if (expand) expand.classList.add("hidden");
+  }
+  if (expand) {
+    expand.onclick = function () {
+      hi.classList.toggle("is-expanded");
+      expand.textContent = hi.classList.contains("is-expanded")
+        ? __t("search.show_less")
+        : __t("search.show_more");
+    };
   }
 
   slot(li, "size").textContent = item.is_dir
@@ -259,26 +326,27 @@ function createResultItem(item) {
 
   li.dataset.repoId = item.repo_id;
   li.dataset.path = item.fullpath || "";
+  li.dataset.isDir = item.is_dir ? "true" : "false";
   return li;
 }
 
 function clearRows() {
   if (!resultsList) return;
-  var rows = resultsList.querySelectorAll("li.nf-srow");
+  var rows = resultsList.querySelectorAll("li.nf-hitrow");
   for (var i = 0; i < rows.length; i++) rows[i].remove();
 }
 
 function showSkeleton() {
   if (!resultsList) return;
-  if (resultsList.querySelectorAll("li.nf-srow").length > 0) return;
+  if (resultsList.querySelectorAll("li.nf-hitrow").length > 0) return;
   resultsList.classList.remove("hidden");
   if (emptyState) emptyState.classList.add("hidden");
   for (var i = 0; i < 4; i++) {
     var li = document.createElement("li");
-    li.className = "nf-srow nf-srow-skeleton";
+    li.className = "nf-hitrow nf-hitrow-skeleton";
     li.innerHTML =
-      '<span class="nf-srow-ic"></span>' +
-      '<div class="nf-srow-main">' +
+      '<span class="nf-hitrow-ic"></span>' +
+      '<div class="nf-hitrow-main">' +
       '<div class="nf-skeleton-bar" style="width:38%"></div>' +
       '<div class="nf-skeleton-bar" style="width:22%;margin-top:6px"></div>' +
       '<div class="nf-skeleton-bar" style="width:64%;margin-top:8px"></div>' +
@@ -289,7 +357,7 @@ function showSkeleton() {
 
 function clearSkeleton() {
   if (!resultsList) return;
-  var rows = resultsList.querySelectorAll("li.nf-srow-skeleton");
+  var rows = resultsList.querySelectorAll("li.nf-hitrow-skeleton");
   for (var i = 0; i < rows.length; i++) rows[i].remove();
 }
 
@@ -304,7 +372,7 @@ function renderResults(data, params, append) {
     if (row) resultsList.appendChild(row);
   }
 
-  var hasRows = resultsList.querySelectorAll("li.nf-srow").length > 0;
+  var hasRows = resultsList.querySelectorAll("li.nf-hitrow").length > 0;
   resultsList.classList.toggle("hidden", !hasRows);
   if (emptyState) {
     emptyState.classList.toggle("hidden", hasRows);
@@ -322,7 +390,11 @@ function renderResults(data, params, append) {
     });
   }
   if (cappedLabel) {
-    cappedLabel.classList.toggle("hidden", total < RESULT_BUDGET);
+    var capped =
+      typeof data.total_capped === "boolean"
+        ? data.total_capped
+        : total >= RESULT_BUDGET;
+    cappedLabel.classList.toggle("hidden", !capped);
   }
 
   state.page = append ? state.page : 1;
@@ -451,6 +523,7 @@ if (form) {
       for (var k = 0; k < chips.length; k++) chips[k].remove();
       var context = form.querySelector(".nf-search-context");
       if (context) context.remove();
+      syncResetVisibility();
       if (resultsList) submitSearch();
       else form.requestSubmit();
     });
@@ -471,6 +544,14 @@ if (form) {
       var context = form.querySelector(".nf-search-context");
       if (context) context.remove();
       syncMoreFiltersCount();
+      if (resultsList) submitSearch();
+      else form.requestSubmit();
+    });
+  }
+
+  var sortSelect = document.getElementById("search-sort");
+  if (sortSelect) {
+    sortSelect.addEventListener("change", function () {
       if (resultsList) submitSearch();
       else form.requestSubmit();
     });
@@ -542,9 +623,8 @@ if (moreButton) {
 }
 
 if (resultsList) {
-  if (!state.hasMore) {
-    updatePagingVisibility();
-  } else {
+  updatePagingVisibility();
+  if (state.hasMore) {
     var observer = new IntersectionObserver(
       function (entries) {
         for (var i = 0; i < entries.length; i++) {
@@ -574,6 +654,8 @@ window.addEventListener("popstate", function () {
   }
   var params = new URLSearchParams(window.location.search);
   formFromParams(params);
+  var sortSelect = document.getElementById("search-sort");
+  if (sortSelect) sortSelect.value = params.get("sort") || "relevance";
   if (input) input.value = params.get("q") || "";
   state.query = input ? input.value.trim() : "";
   if (!state.query) {
@@ -608,6 +690,24 @@ registerRowMenu(function (button) {
   });
   return menu;
 });
+
+// A thumbnail URL is advertised for every image extension, but the object may
+// not be decodable (a misnamed file, a worker failure). Fall back to the plain
+// file icon instead of leaving the browser's broken-image glyph in the row.
+document.addEventListener(
+  "error",
+  function (e) {
+    var img = e.target.closest(".nf-hitrow-thumb");
+    if (!img) return;
+    img.classList.add("hidden");
+    var row = img.closest(".nf-hitrow");
+    if (!row) return;
+    var slotName = row.dataset.isDir === "true" ? "ic-dir" : "ic-file";
+    var icon = row.querySelector('[data-f="' + slotName + '"], [data-t="' + slotName + '"]');
+    if (icon) icon.classList.remove("hidden");
+  },
+  true
+);
 
 document.addEventListener("click", async function (e) {
   var target = e.target.closest("[data-copy-path]");

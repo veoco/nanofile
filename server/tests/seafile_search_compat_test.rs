@@ -73,6 +73,41 @@ async fn test_search_enrichment_and_permission() {
 }
 
 #[tokio::test]
+async fn test_search_result_shape_and_sort() {
+    let f = fixture_with_files().await;
+
+    let (status, body) = search(&f, "q=alpha.txt").await;
+    assert_eq!(status, 200, "{body}");
+    let hit = &body["results"][0];
+    assert_eq!(hit["match_type"], "filename");
+    assert!(
+        hit["name_highlight"]
+            .as_str()
+            .unwrap()
+            .contains("<mark>alpha.txt</mark>"),
+        "the name match should be highlighted: {hit}"
+    );
+    assert_eq!(body["total_capped"], false);
+
+    // Newest-first ordering is applied across the full hit set.
+    let (status, body) = search(&f, "q=alpha&sort=modified&per_page=10").await;
+    assert_eq!(status, 200, "{body}");
+    let mtimes: Vec<i64> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|hit| hit["mtime"].as_i64())
+        .collect();
+    assert!(
+        mtimes.windows(2).all(|pair| pair[0] >= pair[1]),
+        "modified sort is out of order: {mtimes:?}"
+    );
+
+    let (status, _) = search(&f, "q=alpha&sort=bogus").await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
 async fn test_search_obj_type_and_path_filters() {
     let f = fixture_with_files().await;
 
