@@ -1314,3 +1314,263 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
      same crooked corner the desktop rule avoids. */
   .nf-sec { padding: 12px; }
 }
+
+/* ─── Search page ───────────────────────────────────────────────────────────
+   The search box is the page's primary control; filters read as chips under it
+   and the result list is its own row shape (not the file-manager `.nf-prow`),
+   because a hit has a match reason and row actions the file list does not. */
+.nf-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.nf-search-hero {
+  @apply max-w-[900px] mt-1;
+}
+.nf-search-row {
+  @apply flex items-center gap-2;
+}
+.nf-search-lg {
+  @apply flex-1 min-w-0 max-w-[720px] h-10 px-3 bg-panel border border-line-ctrl rounded-ctl;
+}
+.nf-search-lg:focus-within {
+  @apply border-line-strong;
+}
+.nf-search-lg input {
+  @apply text-[14px];
+}
+.nf-search-clear {
+  @apply grid place-items-center w-6 h-6 shrink-0 rounded-full border-0 bg-transparent
+         text-ink-3 cursor-pointer;
+}
+.nf-search-clear:hover {
+  @apply bg-raised text-ink;
+}
+.nf-search-submit {
+  @apply h-10 px-4;
+}
+.nf-search-recent {
+  @apply flex flex-wrap items-center gap-2 mt-2 text-[12px] text-ink-3;
+}
+.nf-search-recent[hidden] {
+  display: none;
+}
+.nf-search-recent-list {
+  @apply flex flex-wrap items-center gap-1.5 min-w-0;
+}
+.nf-search-recent-item {
+  @apply inline-flex items-center h-6 px-2 rounded-full border border-line bg-panel
+         text-[11.5px] text-ink-2 cursor-pointer max-w-[260px] truncate;
+}
+.nf-search-recent-item:hover {
+  @apply bg-raised text-ink border-line-strong;
+}
+.nf-search-recent-clear {
+  @apply border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer underline
+         underline-offset-2;
+}
+.nf-search-recent-clear:hover {
+  @apply text-ink;
+}
+.nf-search-filters {
+  @apply flex flex-wrap items-center gap-2 mt-3;
+}
+.nf-select-chip {
+  @apply inline-flex items-center gap-1.5 h-7 px-2 border border-line rounded-ctl
+         bg-panel text-[12px] text-ink-3;
+}
+.nf-select-chip-l {
+  @apply text-[11px] uppercase tracking-[0.06em] text-ink-3 shrink-0;
+}
+.nf-select-chip select {
+  @apply border-0 bg-transparent text-ink text-[12px] cursor-pointer outline-none max-w-[150px];
+}
+.nf-toggle-chip {
+  @apply inline-flex items-center gap-1.5 h-7 px-2 border border-line rounded-ctl
+         bg-panel text-[12px] text-ink-2 cursor-pointer select-none;
+}
+.nf-toggle-chip input {
+  @apply w-3.5 h-3.5 accent-ink;
+}
+.nf-toggle-chip:hover {
+  @apply border-line-strong text-ink;
+}
+.nf-search-reset {
+  @apply ml-auto border-0 bg-transparent text-[12px] text-ink-3 cursor-pointer
+         underline underline-offset-2;
+}
+.nf-search-reset:hover {
+  @apply text-ink;
+}
+.nf-search-summary {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-1 mt-5 mb-2 text-[12px] text-ink-3;
+}
+.nf-search-count {
+  @apply text-ink-2 text-[12.5px] tabular-nums;
+}
+.nf-search-capped {
+  @apply text-warn-text;
+}
+.nf-search-order {
+  @apply ml-auto text-[11.5px] text-ink-3;
+}
+.nf-sresults {
+  @apply mt-0;
+}
+.nf-srow {
+  @apply flex items-start gap-3 px-3.5 py-2.5 border-b border-line bg-panel relative;
+}
+.nf-srow:last-child {
+  border-bottom: 0;
+}
+.nf-srow:hover,
+.nf-srow:focus-within {
+  @apply bg-raised;
+}
+.nf-srow-ic {
+  @apply grid place-items-center w-8 h-8 shrink-0 mt-px rounded-ctl bg-raised text-ink-3;
+}
+.nf-srow-main {
+  @apply flex-1 min-w-0;
+}
+.nf-srow-name {
+  @apply flex items-center gap-2 min-w-0 text-[14px] font-semibold tracking-[-0.005em] text-ink;
+}
+.nf-srow-name a {
+  @apply min-w-0 truncate no-underline text-ink;
+}
+.nf-srow-name a:hover {
+  @apply underline;
+}
+.nf-srow-kind {
+  @apply shrink-0 h-[18px] inline-flex items-center px-1.5 rounded-[4px] border border-line
+         text-[10px] font-medium text-ink-3;
+}
+.nf-srow-path {
+  @apply flex items-center gap-1.5 mt-0.5 min-w-0 text-[11.5px] text-ink-3;
+}
+.nf-srow-path a {
+  @apply shrink-0 no-underline text-ink-3;
+}
+.nf-srow-path a:hover {
+  @apply text-ink underline;
+}
+.nf-srow-path [data-f="path"] {
+  @apply min-w-0 truncate;
+}
+.nf-srow-sep {
+  @apply shrink-0 text-line-strong;
+}
+.nf-srow-hi {
+  @apply mt-1.5 text-[12px] leading-relaxed text-ink-2 overflow-hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.nf-srow-hi.hidden {
+  display: none;
+}
+.nf-srow-hi mark {
+  @apply px-0.5 rounded-[3px] font-medium text-ink;
+  background: rgb(32 32 32 / 0.18);
+}
+@supports (color: color-mix(in lab, red, red)) {
+  .nf-srow-hi mark {
+    background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  }
+}
+.nf-srow-meta {
+  @apply flex flex-col items-end gap-0.5 shrink-0 pt-0.5 w-[76px] text-[11.5px]
+         text-ink-3 tabular-nums;
+}
+.nf-srow-act {
+  @apply flex items-center gap-0.5 shrink-0 opacity-0 transition-opacity duration-150;
+}
+.nf-srow:hover .nf-srow-act,
+.nf-srow:focus-within .nf-srow-act {
+  opacity: 1;
+}
+.nf-srow-actbtn {
+  @apply grid place-items-center w-6 h-6 p-0 rounded-ctl border-0 bg-transparent
+         text-ink-3 cursor-pointer no-underline;
+}
+.nf-srow-actbtn:hover {
+  @apply bg-line text-ink;
+}
+.nf-srow-actbtn:focus-visible {
+  @apply outline-2 outline-offset-1 outline-accent;
+}
+.nf-search-more {
+  @apply flex flex-col items-center gap-2 py-3 min-h-8;
+}
+.nf-search-loading {
+  @apply flex items-center justify-center gap-2 text-[12px] text-ink-3;
+}
+.nf-spinner {
+  @apply inline-block w-3.5 h-3.5 rounded-full border-2 border-line;
+  border-top-color: var(--color-ink-3);
+  animation: spin 0.7s linear infinite;
+}
+.nf-banner-action {
+  @apply ml-auto shrink-0 border-0 bg-transparent text-[12px] font-medium text-ink
+         cursor-pointer underline underline-offset-2;
+}
+.nf-search-tips {
+  @apply mt-3 max-w-[34rem] mx-auto text-left list-disc list-inside text-[11.5px]
+         leading-relaxed text-ink-3;
+}
+.nf-search-empty-actions {
+  @apply flex items-center justify-center gap-2 mt-4;
+}
+.nf-search-empty .nf-empty {
+  @apply py-12;
+}
+@media (max-width: 640px) {
+  .nf-search-row {
+    @apply items-stretch;
+  }
+  .nf-search-lg {
+    @apply max-w-none;
+  }
+  .nf-search-submit {
+    @apply px-3;
+  }
+  .nf-search-filters {
+    @apply flex-nowrap overflow-x-auto pb-0.5;
+    scrollbar-width: none;
+  }
+  .nf-search-filters::-webkit-scrollbar {
+    display: none;
+  }
+  .nf-search-reset {
+    @apply ml-0 shrink-0;
+  }
+  .nf-search-order {
+    display: none;
+  }
+  .nf-srow {
+    @apply gap-2.5 px-3;
+  }
+  .nf-srow-meta {
+    display: none;
+  }
+  .nf-srow-act {
+    opacity: 1;
+  }
+}
+
+/* Component classes above set their own display, which outranks Tailwind's
+   `.hidden` utility layer. Inside the search page's own regions the class still
+   has to mean "not shown", so raise it locally rather than making every `.hidden`
+   in the app `!important` (which would defeat `sm:inline`-style overrides). */
+#search-results .hidden,
+#scroll-sentinel .hidden,
+.nf-search-empty .hidden {
+  display: none;
+}

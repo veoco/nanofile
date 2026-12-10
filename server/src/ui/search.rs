@@ -28,6 +28,8 @@ pub struct SearchTemplate {
     pub results: Vec<SearchResultItem>,
     pub total: i32,
     pub has_more: bool,
+    /// The result set hit the shared 200-hit budget.
+    pub total_capped: bool,
     pub per_page: i32,
     pub current_page: i32,
     pub search_filename_only: bool,
@@ -57,10 +59,22 @@ pub struct SearchResultItem {
     pub dir_url: String,
     /// HTML snippet with `<mark>` highlighting; empty for a filename-only match.
     pub content_highlight: String,
+    /// Direct download URL for a file result; empty for a folder.
+    #[serde(skip)]
+    pub download_url: String,
 }
 
 impl From<FileSearchResult> for SearchResultItem {
     fn from(hit: FileSearchResult) -> Self {
+        let download_url = if hit.is_dir {
+            String::new()
+        } else {
+            format!(
+                "/repos/{}/files/{}?dl=1",
+                hit.repo_id,
+                crate::service::urls::encode_repo_path(&hit.fullpath)
+            )
+        };
         Self {
             repo_id: hit.repo_id,
             repo_name: hit.repo_name,
@@ -74,6 +88,7 @@ impl From<FileSearchResult> for SearchResultItem {
             is_dir: hit.is_dir,
             dir_url: hit.dir_url,
             content_highlight: hit.content_highlight,
+            download_url,
         }
     }
 }
@@ -128,8 +143,8 @@ pub async fn search_page(
     // page of the same request the JSON endpoint serves, and its infinite scroll
     // appends the following pages. Snippets are materialized by the service only
     // for the page it returns.
-    let (results, total, has_more) = if q.trim().is_empty() {
-        (Vec::new(), 0, false)
+    let (results, total, has_more, total_capped) = if q.trim().is_empty() {
+        (Vec::new(), 0, false, false)
     } else {
         let page = state
             .search_service()
@@ -154,7 +169,7 @@ pub async fn search_page(
                 current_page,
             )
             .await?;
-        (page.results, page.total, page.has_more)
+        (page.results, page.total, page.has_more, page.capped)
     };
     let results: Vec<SearchResultItem> = results.into_iter().map(SearchResultItem::from).collect();
 
@@ -169,6 +184,7 @@ pub async fn search_page(
         results,
         total,
         has_more,
+        total_capped,
         per_page,
         current_page,
         search_filename_only,

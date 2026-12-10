@@ -108,6 +108,8 @@ pub struct SearchPage {
     pub results: Vec<FileSearchResult>,
     pub total: i32,
     pub has_more: bool,
+    /// The shared result budget was reached, so `total` is a lower bound.
+    pub capped: bool,
 }
 
 pub struct SearchService {
@@ -149,11 +151,13 @@ impl SearchService {
             self.materialize_highlights(req.q, &mut results).await;
         }
         let has_more = page_end < hits.len();
+        let capped = hits.len() >= MAX_SEARCH_RESULTS;
 
         Ok(SearchPage {
             results,
             total,
             has_more,
+            capped,
         })
     }
 
