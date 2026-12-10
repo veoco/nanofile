@@ -1273,7 +1273,7 @@ async fn test_search_multiple_results_in_ui() {
 }
 
 #[tokio::test]
-async fn test_search_groups_libraries_and_hides_global_search_chrome() {
+async fn test_search_results_are_flat_and_keep_the_standard_shell() {
     let fixture = TestFixture::new().await;
     let client = login_client(&fixture).await;
 
@@ -1284,7 +1284,7 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
                 &fixture.api_token,
                 &fixture.repo_id,
                 "/",
-                "grouped-alpha-one.txt",
+                "flat-alpha-one.txt",
                 b"one"
             )
             .await
@@ -1293,7 +1293,7 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
     );
     let create = fixture
         .client
-        .create_repo(&fixture.api_token, "grouped-second")
+        .create_repo(&fixture.api_token, "flat-second")
         .await;
     assert_eq!(create.status(), 200);
     let second: serde_json::Value = create.json().await.unwrap();
@@ -1305,7 +1305,7 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
                 &fixture.api_token,
                 second_id,
                 "/",
-                "grouped-alpha-two.txt",
+                "flat-alpha-two.txt",
                 b"two"
             )
             .await
@@ -1314,10 +1314,7 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
     );
 
     let body = client
-        .get(format!(
-            "{}/search/?q=grouped-alpha",
-            fixture.server.base_url
-        ))
+        .get(format!("{}/search/?q=flat-alpha", fixture.server.base_url))
         .send()
         .await
         .unwrap()
@@ -1326,31 +1323,94 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
         .unwrap();
 
     assert!(
-        body.contains("data-grouped=\"true\""),
-        "hits from two libraries must render as groups"
+        !body.contains("nf-sgroup-head") && !body.contains("data-grouped"),
+        "results must stay one flat list across libraries"
     );
     assert!(
-        body.contains(&format!("data-repo-id=\"{}\"", fixture.repo_id)),
-        "the first library group is missing"
-    );
-    assert!(
-        body.contains(&format!("data-repo-id=\"{second_id}\"")),
-        "the second library group is missing"
-    );
-    assert!(
-        body.contains("data-facet-repo=\"")
-            && body.contains(&format!("data-facet-repo=\"{second_id}\"")),
-        "the library filter counts should be rendered"
+        body.contains(&format!("data-facet-repo=\"{second_id}\"")),
+        "the library filter count should be rendered"
     );
     assert!(
         body.contains("data-facet-type=\"text\""),
         "the file-type facet count should be rendered"
     );
+    assert!(
+        body.contains("js-quick-search"),
+        "the shell's global search must stay on the search page"
+    );
+    assert!(
+        body.contains("js-repo-filter"),
+        "the sidebar library filter must stay on the search page"
+    );
+}
 
-    // Newest-first is one global order, so the library grouping must flatten.
-    let flat = client
+#[tokio::test]
+async fn test_search_page_navigation_is_rendered_from_the_url() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    for i in 0..21 {
+        let name = format!("pagedui-{:02}.txt", i + 1);
+        assert_eq!(
+            fixture
+                .client
+                .upload_file(&fixture.api_token, &fixture.repo_id, "/", &name, b"x")
+                .await
+                .status(),
+            200
+        );
+    }
+
+    let page1 = client
+        .get(format!("{}/search/?q=pagedui", fixture.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        page1.matches("<li class=\"nf-srh\" data-repo-id=").count(),
+        20,
+        "the first page should render 20 hits"
+    );
+    assert!(page1.contains("data-page=\"1\""));
+    assert!(page1.contains("id=\"search-pager\""));
+    assert!(
+        page1.contains("page=2"),
+        "the first page should link to the second page"
+    );
+    assert!(
+        page1.contains("1–20 of 21"),
+        "the pager should report the visible range"
+    );
+
+    let page2 = client
         .get(format!(
-            "{}/search/?q=grouped-alpha&sort=modified",
+            "{}/search/?q=pagedui&page=2",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        page2.matches("<li class=\"nf-srh\" data-repo-id=").count(),
+        1,
+        "the second page should render the remaining hit"
+    );
+    assert!(page2.contains("data-page=\"2\""));
+    assert!(page2.contains("pagedui-21.txt"));
+    assert!(
+        page2.contains("aria-current=\"page\">2</a>"),
+        "the second page button should be current"
+    );
+
+    let filtered = client
+        .get(format!(
+            "{}/search/?q=pagedui&search_ftypes=text",
             fixture.server.base_url
         ))
         .send()
@@ -1360,23 +1420,8 @@ async fn test_search_groups_libraries_and_hides_global_search_chrome() {
         .await
         .unwrap();
     assert!(
-        flat.contains("data-grouped=\"false\""),
-        "newest-first must not keep library groups"
-    );
-    assert!(
-        !flat.contains("data-grouped=\"true\""),
-        "newest-first must render one flat result list"
-    );
-
-    // The search page owns its command row: the shell's global search and the
-    // left panel's library filter would be duplicate controls there.
-    assert!(
-        !body.contains("js-quick-search"),
-        "the global search box must be hidden on the search page"
-    );
-    assert!(
-        !body.contains("js-repo-filter"),
-        "the sidebar library filter must be hidden on the search page"
+        filtered.contains("search_ftypes=text&#38;page=2"),
+        "page links must carry the active filters"
     );
 }
 

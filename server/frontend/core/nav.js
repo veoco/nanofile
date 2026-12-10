@@ -133,9 +133,6 @@ function searchContextParams() {
 }
 
 var searchInput = document.querySelector(".js-quick-search");
-// The search page hides the global box; `/` should still focus the page's own
-// command row there.
-var pageSearchInput = document.querySelector(".js-search-input");
 if (searchInput) {
   searchInput.addEventListener("keydown", function (e) {
     if (e.key === "Enter") {
@@ -160,8 +157,7 @@ document.addEventListener("keydown", function (e) {
 
   if (e.key === "/" && !isInput) {
     e.preventDefault();
-    var target = searchInput || pageSearchInput;
-    if (target) { target.focus(); target.select(); }
+    if (searchInput) { searchInput.focus(); searchInput.select(); }
     return;
   }
 

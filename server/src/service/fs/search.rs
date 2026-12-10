@@ -85,7 +85,7 @@ pub struct SearchBreadcrumb {
     pub url: String,
 }
 
-/// One library in the grouped result set, ordered by that group's best hit.
+/// One library bucket for the search filter rail.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LibraryFacet {
     pub repo_id: String,
@@ -100,7 +100,7 @@ pub struct FileTypeFacet {
     pub count: i32,
 }
 
-/// Counts the UI needs to group results and populate the filter rail.
+/// Counts the UI needs to populate the filter rail.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct SearchFacets {
     pub libraries: Vec<LibraryFacet>,
@@ -108,9 +108,8 @@ pub struct SearchFacets {
 }
 
 impl SearchFacets {
-    /// Count the full hit set before pagination. Library order is relevance
-    /// order (the first time a library appears wins); file types use the fixed
-    /// order of the rail.
+    /// Count the full hit set before pagination. Library order follows the hit
+    /// order; file types use the fixed order of the rail.
     fn from_hits(hits: &[FileSearchResult]) -> Self {
         use std::collections::HashMap;
         let mut libraries: Vec<LibraryFacet> = Vec::new();

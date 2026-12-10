@@ -92,39 +92,16 @@
         </p>
 
         <div id="search-results-region" class="js-search-region" aria-live="polite">
-            <div id="search-results"
-                 class="nf-search-results{% if !has_results %} hidden{% endif %}"
-                 data-query="{{ query }}"
-                 data-total="{{ total }}"
-                 data-per-page="{{ per_page }}"
-                 data-page="{{ current_page }}"
-                 data-has-more="{% if has_more %}true{% else %}false{% endif %}"
-                 data-grouped="{% if grouped %}true{% else %}false{% endif %}">
-                {% if grouped %}
-                {% for group in groups %}
-                <section class="nf-sgroup" data-repo-id="{{ group.repo_id }}">
-                    <div class="nf-sgroup-head">
-                        {{ icons::icon_folder("w-4 h-4 nf-sgroup-ic") }}
-                        <span class="nf-sgroup-name">{{ group.repo_name }}</span>
-                        <span class="nf-sgroup-count" data-facet-group="{{ group.repo_id }}">{{ group.count }} {% if group.count == 1 %}{{ t.tr("search.result_singular") }}{% else %}{{ t.tr("search.results_unit") }}{% endif %}</span>
-                    </div>
-                    <ul class="nf-sgroup-list">
-                        {% for item in group.results %}
-                        {% include "includes/search_result_row.html" %}
-                        {% endfor %}
-                    </ul>
-                </section>
+            <ul id="search-results"
+                class="nf-search-results{% if !has_results %} hidden{% endif %}"
+                data-query="{{ query }}"
+                data-total="{{ total }}"
+                data-per-page="{{ per_page }}"
+                data-page="{{ current_page }}">
+                {% for item in results %}
+                {% include "includes/search_result_row.html" %}
                 {% endfor %}
-                {% else %}
-                <section class="nf-sgroup" data-flat="true">
-                    <ul class="nf-sgroup-list">
-                        {% for item in results %}
-                        {% include "includes/search_result_row.html" %}
-                        {% endfor %}
-                    </ul>
-                </section>
-                {% endif %}
-            </div>
+            </ul>
 
             <div id="search-empty" class="nf-list nf-search-empty{% if has_results %} hidden{% endif %}">
                 <div class="nf-empty">
@@ -143,17 +120,25 @@
             </div>
         </div>
 
-        <div id="scroll-sentinel" class="nf-search-more">
-            <div id="loading-spinner" class="nf-search-loading hidden" role="status">
-                <span class="nf-spinner" aria-hidden="true"></span>
-                {{ t.tr("search.loading_more") }}
+        <nav id="search-pager" class="nf-search-pager{% if total_pages <= 1 %} hidden{% endif %}" aria-label="{{ t.tr("search.pagination") }}">
+            <span class="nf-search-pager-info">{{ t.trf("search.page_info", [("from", &page_from.to_string()), ("to", &page_to.to_string()), ("total", &total.to_string())]) }}</span>
+            <div class="nf-search-pager-pages">
+                {% if prev_url.is_empty() %}
+                <span class="nf-search-pager-page disabled" aria-disabled="true">{{ t.tr("search.prev_page") }}</span>
+                {% else %}
+                <a class="nf-search-pager-page" href="{{ prev_url }}" rel="prev">{{ t.tr("search.prev_page") }}</a>
+                {% endif %}
+                {% for link in page_links %}
+                <a class="nf-search-pager-page{% if link.current %} on{% endif %}" href="{{ link.url }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.number }}</a>
+                {% endfor %}
+                {% if next_url.is_empty() %}
+                <span class="nf-search-pager-page disabled" aria-disabled="true">{{ t.tr("search.next_page") }}</span>
+                {% else %}
+                <a class="nf-search-pager-page" href="{{ next_url }}" rel="next">{{ t.tr("search.next_page") }}</a>
+                {% endif %}
             </div>
-            <div id="search-load-error" class="nf-banner is-err hidden" role="alert">
-                <span>{{ t.tr("search.load_failed") }}</span>
-                <button type="button" id="search-retry" class="nf-banner-action">{{ t.tr("fb.retry") }}</button>
-            </div>
-            <button type="button" id="search-load-more" class="btn hidden">{{ t.tr("search.load_more") }}</button>
-        </div>
+        </nav>
+
     </section>
 
     <aside id="search-filters" class="nf-filter-panel" aria-label="{{ t.tr("search.filters_label") }}">

@@ -1,5 +1,5 @@
 // search — search page behavior: recent searches, the filter rail/sheet,
-// grouped result rendering, infinite scroll with retry, and the row action menu.
+// flat result rendering, numbered page navigation, and the row action menu.
 import { formatFileSize } from "./format.js";
 import { addMenuItem, registerRowMenu } from "./row-menu.js";
 import { copyText } from "./clipboard.js";
@@ -112,11 +112,7 @@ var sortSelect = document.getElementById("search-sort");
 var countLabel = document.querySelector(".js-search-count");
 var cappedLabel = document.querySelector(".js-search-capped");
 var approximateNote = document.getElementById("search-approximate-note");
-var sentinel = document.getElementById("scroll-sentinel");
-var spinner = document.getElementById("loading-spinner");
-var loadError = document.getElementById("search-load-error");
-var retryLoad = document.getElementById("search-retry");
-var moreButton = document.getElementById("search-load-more");
+var pager = document.getElementById("search-pager");
 var rowTemplate = document.getElementById("search-row-template");
 var filterPanel = document.getElementById("search-filters");
 var filterToggle = document.querySelector(".js-filter-toggle");
@@ -124,15 +120,18 @@ var filterBackdrop = document.getElementById("search-filter-backdrop");
 var filterClose = document.querySelector(".js-search-filter-close");
 var applyFilters = document.querySelector(".js-search-apply-filters");
 var filterSnapshot = null;
+var scrollRoot = document.querySelector("main");
+var SCROLL_KEY_PREFIX = "nf.search.scroll:";
+var scrollTimer = null;
+var scrollTracking = false;
+var scrollMemory = null;
+var scrollFrozen = false;
 
 var state = {
-  page: resultsRoot ? parseInt(resultsRoot.dataset.page, 10) || 1 : 1,
   perPage: resultsRoot
     ? parseInt(resultsRoot.dataset.perPage, 10) || DEFAULT_PER_PAGE
     : DEFAULT_PER_PAGE,
   query: input ? input.value.trim() : "",
-  hasMore: resultsRoot ? resultsRoot.dataset.hasMore === "true" : false,
-  grouped: resultsRoot ? resultsRoot.dataset.grouped === "true" : false,
   loading: false,
   request: null,
   params: new URLSearchParams(),
@@ -146,6 +145,9 @@ function paramsFromForm() {
   if (!form) return params;
   var data = new FormData(form);
   data.forEach(function (value, key) {
+    // The sort select belongs to the form for submission, but it is added
+    // explicitly below so the default relevance value stays out of the URL.
+    if (key === "sort") return;
     var text = String(value).trim();
     // Empty values are the server defaults; leaving them out keeps URLs short.
     if (text === "" || text === "all") return;
@@ -231,9 +233,86 @@ function setQueryBusy(active) {
 }
 
 function pushSearchUrl(params) {
-  var query = params.toString();
+  var next = new URLSearchParams(params);
+  next.delete("page");
+  var query = next.toString();
   var url = query ? "/search/?" + query : "/search/";
   history.pushState({ search: true }, "", url);
+}
+
+/* Scroll positions are keyed by the full URL (page included), so returning
+   from a file preview can rebuild the same list and scroll back to the row the
+   reader left. */
+function scrollKey() {
+  return SCROLL_KEY_PREFIX + window.location.pathname + window.location.search;
+}
+
+function rememberScrollPosition() {
+  if (!scrollRoot || !scrollTracking) return;
+  scrollMemory = scrollRoot.scrollTop;
+  try {
+    window.sessionStorage.setItem(scrollKey(), String(scrollMemory));
+  } catch (e) {
+    // Private mode: the page position is a convenience, not a requirement.
+  }
+}
+
+function scheduleScrollStore() {
+  if (!scrollTracking || scrollFrozen || scrollTimer) return;
+  scrollTimer = window.setTimeout(function () {
+    scrollTimer = null;
+    rememberScrollPosition();
+  }, 120);
+}
+
+function restoreScrollPosition() {
+  if (!scrollRoot) return;
+  var saved = scrollMemory;
+  if (saved === null) {
+    try {
+      var raw = window.sessionStorage.getItem(scrollKey());
+      if (raw !== null) saved = parseInt(raw, 10) || 0;
+    } catch (e) {
+      // Storage unavailable: fall back to the browser's own restoration.
+    }
+  }
+  if (saved === null) return;
+  scrollRoot.scrollTop = saved;
+  scrollMemory = scrollRoot.scrollTop;
+  try {
+    window.sessionStorage.setItem(scrollKey(), String(scrollMemory));
+  } catch (e) {
+    // Private mode: storage is optional.
+  }
+}
+
+var backScrollTarget = null;
+
+function captureBackScrollTarget() {
+  try {
+    var raw = window.sessionStorage.getItem(scrollKey());
+    if (raw !== null) backScrollTarget = parseInt(raw, 10) || 0;
+  } catch (e) {
+    // Storage unavailable: rely on the browser.
+  }
+}
+
+function applyBackScroll() {
+  if (backScrollTarget === null || !scrollRoot) return;
+  // Wait for the result rows and stylesheet to give the pane its real height;
+  // setting scrollTop before that clamps the value to zero.
+  if (scrollRoot.scrollHeight <= scrollRoot.clientHeight) return;
+  scrollRoot.scrollTop = backScrollTarget;
+  if (Math.abs(scrollRoot.scrollTop - backScrollTarget) > 1) return;
+  scrollMemory = scrollRoot.scrollTop;
+  try {
+    window.sessionStorage.setItem(scrollKey(), String(scrollMemory));
+  } catch (e) {
+    // Private mode: storage is optional.
+  }
+  scrollTracking = true;
+  scrollFrozen = false;
+  backScrollTarget = null;
 }
 
 /* ── Filename suggestions ────────────────────────────────────────────── */
@@ -465,88 +544,8 @@ function createResultItem(item) {
   return li;
 }
 
-function groupSection(repoId, repoName) {
-  var section = document.createElement("section");
-  section.className = "nf-sgroup";
-  section.dataset.repoId = repoId;
-  if (repoName) {
-    var head = document.createElement("div");
-    head.className = "nf-sgroup-head";
-    head.innerHTML =
-      '<svg class="nf-sgroup-ic" viewBox="0 0 24 24" fill="currentColor"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5l2 2h9a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-11Z"/></svg>' +
-      '<span class="nf-sgroup-name"></span>' +
-      '<span class="nf-sgroup-count" data-facet-group=""></span>';
-    head.querySelector(".nf-sgroup-name").textContent = repoName;
-    head.querySelector("[data-facet-group]").dataset.facetGroup = repoId;
-    section.appendChild(head);
-  }
-  var list = document.createElement("ul");
-  list.className = "nf-sgroup-list";
-  section.appendChild(list);
-  return section;
-}
-
-function flatSection() {
-  var section = document.createElement("section");
-  section.className = "nf-sgroup";
-  section.dataset.flat = "true";
-  var list = document.createElement("ul");
-  list.className = "nf-sgroup-list";
-  section.appendChild(list);
-  return section;
-}
-
 function resultUnit(count) {
   return count === 1 ? __t("search.result_singular") : __t("search.results_unit");
-}
-
-function sectionFor(repoId, facets) {
-  var section = resultsRoot.querySelector(
-    '.nf-sgroup[data-repo-id="' + repoId.replace(/"/g, '\\"') + '"]'
-  );
-  if (section) return section;
-  var repoName = "";
-  if (facets && facets.libraries) {
-    for (var i = 0; i < facets.libraries.length; i++) {
-      if (facets.libraries[i].repo_id === repoId) {
-        repoName = facets.libraries[i].name;
-        break;
-      }
-    }
-  }
-  section = groupSection(repoId, repoName);
-  resultsRoot.appendChild(section);
-  return section;
-}
-
-function reorderGroups(facets) {
-  if (!facets || !facets.libraries) return;
-  var order = {};
-  facets.libraries.forEach(function (library, index) {
-    order[library.repo_id] = index;
-  });
-  var sections = Array.prototype.slice.call(
-    resultsRoot.querySelectorAll(".nf-sgroup[data-repo-id]")
-  );
-  sections
-    .sort(function (a, b) {
-      var ai = order[a.dataset.repoId];
-      var bi = order[b.dataset.repoId];
-      return (ai === undefined ? 9999 : ai) - (bi === undefined ? 9999 : bi);
-    })
-    .forEach(function (section) {
-      resultsRoot.appendChild(section);
-    });
-}
-
-function updateGroupCounts(facets) {
-  if (!facets || !facets.libraries) return;
-  facets.libraries.forEach(function (library) {
-    var count = resultsRoot.querySelector(
-      '[data-facet-group="' + library.repo_id.replace(/"/g, '\\"') + '"]'
-    );
-    if (count) count.textContent = library.count + " " + resultUnit(library.count);
-  });
 }
 
 function updateFacetCounts(facets, total) {
@@ -565,6 +564,75 @@ function updateFacetCounts(facets, total) {
   });
 }
 
+function hasRows() {
+  return !!(resultsRoot && resultsRoot.querySelector("li.nf-srh"));
+}
+
+function pageHref(params, page) {
+  var next = new URLSearchParams(params);
+  next.delete("page");
+  if (page > 1) next.set("page", String(page));
+  var query = next.toString();
+  return query ? "/search/?" + query : "/search/";
+}
+
+function makePagerPage(label, href, current, disabled) {
+  var node;
+  if (disabled) {
+    node = document.createElement("span");
+    node.className = "nf-search-pager-page disabled";
+    node.setAttribute("aria-disabled", "true");
+  } else {
+    node = document.createElement("a");
+    node.className = "nf-search-pager-page";
+    node.href = href;
+    if (current) {
+      node.classList.add("on");
+      node.setAttribute("aria-current", "page");
+    }
+  }
+  node.textContent = label;
+  return node;
+}
+
+function renderPager(total, params) {
+  var totalPages = total > 0 ? Math.ceil(total / state.perPage) : 0;
+  if (!pager) return;
+  if (totalPages <= 1) {
+    pager.classList.add("hidden");
+    return;
+  }
+  pager.classList.remove("hidden");
+  pager.textContent = "";
+  var info = document.createElement("span");
+  info.className = "nf-search-pager-info";
+  info.textContent = __t("search.page_info", {
+    from: "1",
+    to: String(Math.min(state.perPage, total)),
+    total: String(total),
+  });
+  pager.appendChild(info);
+  var pages = document.createElement("div");
+  pages.className = "nf-search-pager-pages";
+  pages.appendChild(
+    makePagerPage(__t("search.prev_page"), pageHref(params, 0), false, true)
+  );
+  for (var page = 1; page <= totalPages; page++) {
+    pages.appendChild(
+      makePagerPage(String(page), pageHref(params, page), page === 1, false)
+    );
+  }
+  pages.appendChild(
+    makePagerPage(
+      __t("search.next_page"),
+      pageHref(params, 2),
+      false,
+      totalPages < 2
+    )
+  );
+  pager.appendChild(pages);
+}
+
 function updateSummary(data) {
   state.facets = data.facets || null;
   if (countLabel) {
@@ -573,88 +641,26 @@ function updateSummary(data) {
   }
   if (cappedLabel) cappedLabel.classList.toggle("hidden", !data.total_capped);
   if (approximateNote) {
-    var approximate = (data.results || []).some(function (item) {
+    state.approximate = (data.results || []).some(function (item) {
       return item.match_type === "approximate";
     });
-    if (!data.__append) state.approximate = approximate;
-    else if (approximate) state.approximate = true;
     approximateNote.classList.toggle("hidden", !state.approximate);
   }
   updateFacetCounts(data.facets, data.total);
+  renderPager(data.total, state.params);
 }
 
-function hasRows() {
-  return !!(resultsRoot && resultsRoot.querySelector("li.nf-srh"));
-}
-
-function renderResults(data, append) {
+function renderResults(data) {
   if (!resultsRoot) return;
   var rows = data.results || [];
-  var modified = sortSelect && sortSelect.value === "modified";
-  var grouped =
-    !modified && data.facets && data.facets.libraries && data.facets.libraries.length > 1;
-
-  if (!append) {
-    resultsRoot.textContent = "";
-    state.grouped = grouped;
-    if (grouped) {
-      var byRepo = {};
-      (data.facets.libraries || []).forEach(function (library) {
-        byRepo[library.repo_id] = [];
-      });
-      rows.forEach(function (item) {
-        if (!byRepo[item.repo_id]) byRepo[item.repo_id] = [];
-        byRepo[item.repo_id].push(item);
-      });
-      (data.facets.libraries || []).forEach(function (library) {
-        if (!byRepo[library.repo_id].length) return;
-        var section = groupSection(library.repo_id, library.name);
-        var list = section.querySelector(".nf-sgroup-list");
-        byRepo[library.repo_id].forEach(function (item) {
-          var row = createResultItem(item);
-          if (row) list.appendChild(row);
-        });
-        resultsRoot.appendChild(section);
-      });
-    } else {
-      var flat = flatSection();
-      var flatList = flat.querySelector(".nf-sgroup-list");
-      rows.forEach(function (item) {
-        var row = createResultItem(item);
-        if (row) flatList.appendChild(row);
-      });
-      resultsRoot.appendChild(flat);
-    }
-  } else if (state.grouped) {
-    rows.forEach(function (item) {
-      var section = sectionFor(item.repo_id, data.facets);
-      var list = section.querySelector(".nf-sgroup-list");
-      var row = createResultItem(item);
-      if (row) list.appendChild(row);
-    });
-    reorderGroups(data.facets);
-  } else {
-    var flatSectionNode = resultsRoot.querySelector('.nf-sgroup[data-flat="true"]');
-    if (!flatSectionNode) {
-      flatSectionNode = flatSection();
-      resultsRoot.appendChild(flatSectionNode);
-    }
-    var targetList = flatSectionNode.querySelector(".nf-sgroup-list");
-    rows.forEach(function (item) {
-      var row = createResultItem(item);
-      if (row) targetList.appendChild(row);
-    });
-  }
-
-  updateGroupCounts(data.facets);
-  data.__append = !!append;
+  resultsRoot.textContent = "";
+  rows.forEach(function (item) {
+    var row = createResultItem(item);
+    if (row) resultsRoot.appendChild(row);
+  });
   updateSummary(data);
   resultsRoot.dataset.total = String(data.total);
-  resultsRoot.dataset.hasMore = data.has_more ? "true" : "false";
-  resultsRoot.dataset.grouped = state.grouped ? "true" : "false";
-  state.hasMore = !!data.has_more;
-  state.page = append ? state.page + 1 : 1;
-  resultsRoot.dataset.page = String(state.page);
+  resultsRoot.dataset.page = "1";
   if (emptyState) {
     emptyState.classList.toggle("hidden", hasRows());
     var title = emptyState.querySelector("[data-f='empty-title']");
@@ -663,58 +669,39 @@ function renderResults(data, append) {
     }
   }
   resultsRoot.classList.toggle("hidden", !hasRows());
-  updatePagingVisibility();
 }
 
-async function fetchPage(params, page) {
-  var request = new URLSearchParams(params);
-  request.set("page", String(page));
-  request.set("per_page", String(state.perPage));
-  var response = await fetch("/api2/search/?" + request.toString(), {
-    credentials: "same-origin",
-    headers: { accept: "application/json" },
-  });
-  if (!response.ok) throw new Error("HTTP " + response.status);
-  return response.json();
-}
-
-async function runSearch(params, page, append) {
+async function runSearch(params) {
   if (!resultsRoot) return;
   if (state.request) state.request.abort();
   var request = new AbortController();
   state.request = request;
-  if (!append) state.generation += 1;
+  state.generation += 1;
   var generation = state.generation;
   state.loading = true;
   setQueryError(false);
   setQueryBusy(true);
-  if (!append) {
-    state.params = new URLSearchParams(params);
-    state.query = input ? input.value.trim() : state.query;
-    if (loadError) loadError.classList.add("hidden");
-    if (spinner) spinner.classList.add("hidden");
-  }
+  state.params = new URLSearchParams(params);
+  state.params.delete("page");
+  state.query = input ? input.value.trim() : state.query;
+  var api = new URLSearchParams(state.params);
+  api.set("page", "1");
+  api.set("per_page", String(state.perPage));
   try {
-    var response = await fetch(
-      "/api2/search/?" +
-        (function () {
-          var request = new URLSearchParams(params);
-          request.set("page", String(page));
-          request.set("per_page", String(state.perPage));
-          return request.toString();
-        })(),
-      { credentials: "same-origin", signal: request.signal, headers: { accept: "application/json" } }
-    );
+    var response = await fetch("/api2/search/?" + api.toString(), {
+      credentials: "same-origin",
+      signal: request.signal,
+      headers: { accept: "application/json" },
+    });
     if (!response.ok) throw new Error("HTTP " + response.status);
     var data = await response.json();
     if (generation !== state.generation) return;
     if (!input || input.value.trim() !== state.query) return;
-    renderResults(data, append && page > 1);
-    if (append) rememberSearch(state.query);
+    renderResults(data);
   } catch (e) {
     if (e && e.name === "AbortError") return;
     console.error("Search failed:", e);
-    if (!append && generation === state.generation) setQueryError(true);
+    if (generation === state.generation) setQueryError(true);
   } finally {
     if (generation === state.generation) {
       state.loading = false;
@@ -732,38 +719,9 @@ function submitSearch() {
   }
   rememberSearch(params.get("q"));
   hideSuggestions();
+  if (scrollRoot) scrollRoot.scrollTop = 0;
   pushSearchUrl(params);
-  runSearch(params, 1, false);
-}
-
-async function loadMore() {
-  if (!resultsRoot || state.loading || !state.hasMore) return;
-  if (loadError) loadError.classList.add("hidden");
-  if (spinner) spinner.classList.remove("hidden");
-  state.loading = true;
-  var generation = state.generation;
-  updatePagingVisibility();
-  try {
-    var data = await fetchPage(state.params, state.page + 1);
-    if (generation !== state.generation) return;
-    renderResults(data, true);
-  } catch (e) {
-    if (generation !== state.generation) return;
-    console.error("Failed to load more results:", e);
-    if (loadError) loadError.classList.remove("hidden");
-  } finally {
-    if (generation === state.generation) {
-      state.loading = false;
-      if (spinner) spinner.classList.add("hidden");
-      updatePagingVisibility();
-    }
-  }
-}
-
-function updatePagingVisibility() {
-  if (!moreButton || !sentinel) return;
-  moreButton.classList.toggle("hidden", !state.hasMore);
-  sentinel.hidden = !state.hasMore && !state.loading;
+  runSearch(params);
 }
 
 /* ── Filter panel ────────────────────────────────────────────────────── */
@@ -1043,30 +1001,76 @@ document.querySelectorAll(".js-search-recent-clear").forEach(function (button) {
 });
 
 if (resultsRoot) {
-  updatePagingVisibility();
   state.params = paramsFromForm();
+  state.params.delete("page");
   state.query = input ? input.value.trim() : "";
-  if (state.hasMore && sentinel) {
-    var observer = new IntersectionObserver(
-      function (entries) {
-        for (var i = 0; i < entries.length; i++) {
-          if (entries[i].isIntersecting) loadMore();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    observer.observe(sentinel);
-  }
+  state.approximate =
+    !!approximateNote && !approximateNote.classList.contains("hidden");
 }
 
 if (queryRetry) {
   queryRetry.addEventListener("click", function () {
-    runSearch(state.params, 1, false);
+    runSearch(state.params);
   });
 }
-if (retryLoad) retryLoad.addEventListener("click", loadMore);
-if (moreButton) {
-  moreButton.addEventListener("click", loadMore);
+
+if (resultsRoot && scrollRoot) {
+  // The document is rendered for a specific ?page=N, so Back rebuilds the same
+  // page. Keep the inner scroll offset as a deterministic fallback for browsers
+  // that do not restore a scroll container across a full reload.
+  history.scrollRestoration = "manual";
+  scrollRoot.addEventListener("scroll", scheduleScrollStore, { passive: true });
+  // The browser resets the scroll container before `pagehide`, so persisting
+  // there would save zero. A capture-phase link click still sees the real
+  // offset; scroll events keep the value fresh for keyboard navigation too.
+  document.addEventListener(
+    "click",
+    function (event) {
+      if (event.target && event.target.closest && event.target.closest("a[href]")) {
+        rememberScrollPosition();
+        // The browser may reset the pane before unloading and fire a scroll
+        // event; freeze the saved value until the navigation completes.
+        scrollFrozen = true;
+        window.setTimeout(function () {
+          scrollFrozen = false;
+        }, 1000);
+      }
+    },
+    true
+  );
+  window.addEventListener("pageshow", function (event) {
+    if (!event.persisted || scrollMemory === null) return;
+    restoreScrollPosition();
+    scrollTracking = true;
+    scrollFrozen = false;
+  });
+  var navEntry =
+    window.performance &&
+    window.performance.getEntriesByType &&
+    window.performance.getEntriesByType("navigation")[0];
+  if (navEntry && navEntry.type === "back_forward") {
+    captureBackScrollTarget();
+    if (backScrollTarget === null) {
+      scrollTracking = true;
+    } else {
+      // Restore before enabling tracking so the initial top-of-page scroll event
+      // cannot overwrite the saved offset with 0. Retry until the pane has its
+      // final height; a single animation frame is not enough after a reload.
+      window.requestAnimationFrame(applyBackScroll);
+      window.addEventListener("load", applyBackScroll);
+      window.addEventListener("pageshow", applyBackScroll);
+      window.setTimeout(applyBackScroll, 100);
+      window.setTimeout(applyBackScroll, 400);
+      window.setTimeout(function () {
+        if (backScrollTarget !== null) {
+          scrollTracking = true;
+          backScrollTarget = null;
+        }
+      }, 1200);
+    }
+  } else {
+    scrollTracking = true;
+  }
 }
 
 window.addEventListener("popstate", function () {
@@ -1075,6 +1079,12 @@ window.addEventListener("popstate", function () {
     return;
   }
   var params = new URLSearchParams(window.location.search);
+  var page = parseInt(params.get("page") || "1", 10) || 1;
+  if (page > 1) {
+    // A full document owns that page; let the server render it.
+    window.location.reload();
+    return;
+  }
   formFromParams(params);
   if (input) input.value = params.get("q") || "";
   state.query = input ? input.value.trim() : "";
@@ -1084,7 +1094,9 @@ window.addEventListener("popstate", function () {
   }
   syncResetVisibility();
   setQueryError(false);
-  runSearch(params, 1, false);
+  runSearch(params).then(function () {
+    window.requestAnimationFrame(restoreScrollPosition);
+  });
 });
 
 /* ── Result actions ───────────────────────────────────────────────────── */

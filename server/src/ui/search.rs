@@ -10,7 +10,7 @@ use crate::AppState;
 use crate::domain::permission::RepoScope;
 use crate::i18n::I18n;
 use crate::service::fs::search::{
-    FileSearchResult, SearchBreadcrumb, SearchFacets, SearchPage, SearchRequest, SearchSort,
+    FileSearchResult, MAX_SEARCH_PAGE, SearchBreadcrumb, SearchFacets, SearchPage, SearchRequest,
 };
 use crate::ui::files::format_size;
 use base::error::AppError;
@@ -27,14 +27,20 @@ pub struct SearchTemplate {
     pub query: String,
     pub active_page: &'static str,
     pub results: Vec<SearchResultItem>,
-    /// At least one result row is rendered on the first page.
+    /// At least one result row is rendered on the current page.
     pub has_results: bool,
     pub total: i32,
-    pub has_more: bool,
     /// The result set hit the shared 200-hit budget.
     pub total_capped: bool,
     pub per_page: i32,
     pub current_page: i32,
+    pub total_pages: i32,
+    pub page_from: i32,
+    pub page_to: i32,
+    /// Previous/next page URLs; empty when the control is disabled.
+    pub prev_url: String,
+    pub next_url: String,
+    pub page_links: Vec<PageLink>,
     pub search_filename_only: bool,
     /// Scope filter value: empty for all, or `mine`/`shared`/`public`.
     pub search_scope: String,
@@ -58,10 +64,6 @@ pub struct SearchTemplate {
     pub search_sort: String,
     /// At least one returned hit is approximate (OCR-tolerant fallback).
     pub has_approximate: bool,
-    /// Results grouped by library for the relevance-sorted, multi-library view.
-    pub groups: Vec<SearchGroup>,
-    /// Whether the page is rendered as library groups instead of one flat list.
-    pub grouped: bool,
     /// Accessible libraries with the current query's hit count.
     pub library_filters: Vec<LibraryFilter>,
     /// File-type buckets with the current query's hit count.
@@ -73,13 +75,12 @@ pub struct SearchTemplate {
     pub current_repo_id: Option<String>,
 }
 
-/// One library section in the grouped result list.
+/// One numbered page in the result pager.
 #[derive(Debug, Clone)]
-pub struct SearchGroup {
-    pub repo_id: String,
-    pub repo_name: String,
-    pub count: i32,
-    pub results: Vec<SearchResultItem>,
+pub struct PageLink {
+    pub number: i32,
+    pub url: String,
+    pub current: bool,
 }
 
 /// One library choice in the right-side filter rail.
@@ -197,6 +198,8 @@ pub struct SearchQuery {
     pub search_repo_id: Option<String>,
     /// Result order: relevance or modified.
     pub sort: Option<String>,
+    /// One-based result page; absent means the first page.
+    pub page: Option<i32>,
 }
 
 fn normalize_choice(raw: Option<&str>, allowed: &[&str]) -> String {
@@ -208,11 +211,42 @@ fn normalize_choice(raw: Option<&str>, allowed: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+/// Characters left unencoded in a query-string value (the same conservative
+/// set used for path segments). Page links are ordinary anchors, so they must
+/// be shareable and must not depend on JavaScript.
+const QUERY_VALUE_SAFE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn encode_query_value(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, QUERY_VALUE_SAFE).to_string()
+}
+
+/// Build a real, shareable URL for one result page. `page=1` is omitted so the
+/// first page has one canonical URL.
+fn page_href(base: &[(String, String)], page: i32) -> String {
+    let mut parts: Vec<String> = base
+        .iter()
+        .map(|(key, value)| format!("{}={}", encode_query_value(key), encode_query_value(value)))
+        .collect();
+    if page > 1 {
+        parts.push(format!("page={page}"));
+    }
+    if parts.is_empty() {
+        "/search/".to_string()
+    } else {
+        format!("/search/?{}", parts.join("&"))
+    }
+}
+
 /// GET /search?q=xxx — search page (Web UI).
 ///
-/// The page renders the first page itself and appends further pages from `/api2/search/`, so it
-/// shares the one [`crate::service::fs::search::SearchService`] pipeline with that endpoint instead
-/// of walking the tree a second way.
+/// The page renders the requested `?page=N` itself, so pager links are real URLs and Back can
+/// rebuild the same list; it shares the one
+/// [`crate::service::fs::search::SearchService`] pipeline with the JSON endpoint instead of walking
+/// the tree a second way.
 pub async fn search_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
@@ -304,8 +338,34 @@ pub async fn search_page(
     } else {
         String::new()
     };
+    // The pager is made of real links; every filter that is currently applied
+    // must survive a page click.
+    let mut base_params: Vec<(String, String)> = Vec::new();
+    if !q.trim().is_empty() {
+        base_params.push(("q".to_string(), q.clone()));
+    }
+    if search_filename_only {
+        base_params.push(("search_filename_only".to_string(), "true".to_string()));
+    }
+    for (key, value) in [
+        ("search_repo", &search_scope),
+        ("search_repo_id", &search_repo_id),
+        ("search_path", &search_path),
+        ("obj_type", &search_obj_type),
+        ("search_ftypes", &search_ftypes),
+        ("time_range", &search_time_range),
+        ("size_range", &search_size_range),
+        ("input_fexts", &search_input_fexts),
+    ] {
+        if !value.is_empty() {
+            base_params.push((key.to_string(), value.clone()));
+        }
+    }
+    if search_sort == "modified" {
+        base_params.push(("sort".to_string(), search_sort.clone()));
+    }
     let per_page: i32 = 20;
-    let current_page: i32 = 1;
+    let mut current_page = query.page.unwrap_or(1).clamp(1, MAX_SEARCH_PAGE);
     let svc = state.search_service();
     let search_repo_name = if search_repo_id.is_empty()
         || state
@@ -321,75 +381,84 @@ pub async fn search_page(
         svc.repo_name(&search_repo_id).await?.unwrap_or_default()
     };
 
-    // The page and `/api2/search/` share one pipeline: the page renders the first
-    // page of the same request the JSON endpoint serves, and its infinite scroll
-    // appends the following pages. Snippets are materialized by the service only
-    // for the page it returns.
-    let (results, total, has_more, total_capped, facets) = if q.trim().is_empty() {
-        (Vec::new(), 0, false, false, SearchFacets::default())
+    // The page and `/api2/search/` share one pipeline. Unlike the API, the page
+    // renders page N directly from the URL, so pressing Back after opening a
+    // result returns to the same numbered page instead of a memory-only scroll
+    // position.
+    let (results, total, total_capped, facets) = if q.trim().is_empty() {
+        current_page = 1;
+        (Vec::new(), 0, false, SearchFacets::default())
     } else {
-        let page = svc
-            .search(
-                &SearchRequest {
-                    q: &q,
-                    user_id: user.user_id,
-                    sort,
-                    search_repo,
-                    filename_only: search_filename_only,
-                    // A browser session is not narrowed by a bound API key.
-                    repo_scope: &RepoScope::all(),
-                    path_prefix: (!search_path.is_empty()).then_some(search_path.as_str()),
-                    obj_type,
-                    suffixes: suffixes.as_deref(),
-                    time_from,
-                    time_to: None,
-                    size_from,
-                    size_to,
-                    with_permission: false,
-                },
-                per_page,
-                current_page,
-            )
-            .await?;
+        let request = SearchRequest {
+            q: &q,
+            user_id: user.user_id,
+            sort,
+            search_repo,
+            filename_only: search_filename_only,
+            // A browser session is not narrowed by a bound API key.
+            repo_scope: &RepoScope::all(),
+            path_prefix: (!search_path.is_empty()).then_some(search_path.as_str()),
+            obj_type,
+            suffixes: suffixes.as_deref(),
+            time_from,
+            time_to: None,
+            size_from,
+            size_to,
+            with_permission: false,
+        };
+        let mut page_result = svc.search(&request, per_page, current_page).await?;
+        if page_result.total == 0 {
+            current_page = 1;
+        } else if page_result.results.is_empty() && current_page > 1 {
+            // A stale or hand-edited page number must land on the last real
+            // page instead of an empty list.
+            current_page = ((page_result.total + per_page - 1) / per_page).max(1);
+            page_result = svc.search(&request, per_page, current_page).await?;
+        }
         let SearchPage {
             results,
             total,
-            has_more,
             capped,
             facets,
-        } = page;
-        (results, total, has_more, capped, facets)
+            ..
+        } = page_result;
+        (results, total, capped, facets)
     };
     let results: Vec<SearchResultItem> = results.into_iter().map(SearchResultItem::from).collect();
     let has_results = !results.is_empty();
     let has_approximate = results.iter().any(|hit| hit.match_type == "approximate");
 
-    // Group by library only when relevance spans more than one library. A
-    // single-library scope and the explicit newest-first order stay flat.
-    let grouped = sort == SearchSort::Relevance && facets.libraries.len() > 1;
-    let groups = if grouped {
-        use std::collections::HashMap;
-        let mut by_repo: HashMap<&str, Vec<SearchResultItem>> = HashMap::new();
-        for item in &results {
-            by_repo
-                .entry(item.repo_id.as_str())
-                .or_default()
-                .push(item.clone());
-        }
-        let mut groups = Vec::new();
-        for facet in &facets.libraries {
-            if let Some(items) = by_repo.remove(facet.repo_id.as_str()) {
-                groups.push(SearchGroup {
-                    repo_id: facet.repo_id.clone(),
-                    repo_name: facet.name.clone(),
-                    count: facet.count,
-                    results: items,
-                });
-            }
-        }
-        groups
+    let total_pages = if total == 0 {
+        0
     } else {
-        Vec::new()
+        (total + per_page - 1) / per_page
+    };
+    let page_from = if total == 0 {
+        0
+    } else {
+        (current_page - 1) * per_page + 1
+    };
+    let page_to = if results.is_empty() {
+        0
+    } else {
+        ((current_page - 1) * per_page + results.len() as i32).min(total)
+    };
+    let page_links: Vec<PageLink> = (1..=total_pages)
+        .map(|number| PageLink {
+            number,
+            url: page_href(&base_params, number),
+            current: number == current_page,
+        })
+        .collect();
+    let prev_url = if current_page > 1 {
+        page_href(&base_params, current_page - 1)
+    } else {
+        String::new()
+    };
+    let next_url = if current_page < total_pages {
+        page_href(&base_params, current_page + 1)
+    } else {
+        String::new()
     };
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
     let library_counts: std::collections::HashMap<&str, i32> = facets
@@ -439,13 +508,16 @@ pub async fn search_page(
         active_page: "search",
         results,
         has_results,
-        groups,
-        grouped,
         total,
-        has_more,
         total_capped,
         per_page,
         current_page,
+        total_pages,
+        page_from,
+        page_to,
+        prev_url,
+        next_url,
+        page_links,
         search_filename_only,
         search_scope,
         search_obj_type,

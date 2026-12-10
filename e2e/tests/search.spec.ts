@@ -36,6 +36,15 @@ test("search renders filename matches", async ({ page }) => {
   await expect(results.locator("a").filter({ hasText: "alpha.txt" }).first()).toBeVisible();
 });
 
+test("the search page keeps the standard shell", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/search/?q=alpha");
+  await expect(page.locator("#search-results li").first()).toBeVisible();
+  await expect(page.locator("header .js-quick-search")).toBeVisible();
+  await expect(page.locator(".js-repo-filter")).toBeVisible();
+  await expect(page.locator("#search-pager")).toBeHidden();
+});
+
 test("search with no matches shows the empty state", async ({ page }) => {
   await page.goto("/search/?q=zzz-no-such-file");
   await expect(page.locator("#search-results li")).toHaveCount(0);
@@ -125,7 +134,7 @@ test("advanced filters and sort apply in place", async ({ page }) => {
 test("narrow viewports use the filter sheet with an explicit apply", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/search/?q=alpha");
-  await expect(page.locator(".js-quick-search")).toHaveCount(0);
+  await expect(page.locator(".js-quick-search")).toBeVisible();
   await expect(page.locator(".js-filter-toggle")).toBeVisible();
   await expect(page.locator("#search-filters")).toBeHidden();
 
@@ -183,12 +192,9 @@ test("result filename opens the file and the folder path opens the folder", asyn
   await expect(page).toHaveURL(/\/libraries\/[^/]+\/files\/subdir$/);
 });
 
-// A failed "load more" must not consume the page it was fetching: `search.js` used to increment the
-// page number before the request, so one 500 skipped a whole page of results.
-test("a failed page load does not skip results", async ({ page }) => {
+test("numbered pages are real URLs and keep the filters", async ({ page }) => {
   const state = readState();
   const repoId = await createRepo(state.baseURL, state.adminToken, "search-paging-repo");
-  // 21 files: one full page of 20, and one left over for the second page.
   const files = Array.from({ length: 21 }, (_, i) => `pagedonly-${String(i + 1).padStart(2, "0")}.txt`);
   for (const name of files) {
     await uploadFile(state.baseURL, state.adminToken, repoId, "/", name, `content ${name}\n`);
@@ -196,27 +202,65 @@ test("a failed page load does not skip results", async ({ page }) => {
 
   await page.goto("/search/?q=pagedonly");
   const rows = page.locator("#search-results li");
-  // The page renders one full page server-side; the rest arrives through /api2/search/.
   await expect(rows).toHaveCount(20);
+  const pager = page.locator("#search-pager");
+  await expect(pager).toBeVisible();
+  await expect(pager).toContainText("1–20 of 21");
+  const second = pager.locator('a[href*="page=2"]').first();
+  await expect(second).toHaveAttribute("href", /\?q=pagedonly&page=2$/);
 
-  // Break exactly the first "load more" request.
-  await page.route("**/api2/search/**", (route) => route.fulfill({ status: 500, body: "boom" }), {
-    times: 1,
+  await second.click();
+  await expect(page).toHaveURL(/\/search\/\?q=pagedonly&page=2$/);
+  await expect(rows).toHaveCount(1);
+  await expect(pager).toContainText("21–21 of 21");
+  await expect(pager.locator('[aria-current="page"]')).toHaveText("2");
+
+  // Filters are carried into every page link.
+  await page.goto("/search/?q=pagedonly&search_ftypes=text");
+  await expect(
+    page.locator('#search-pager a[href*="page=2"]').first(),
+  ).toHaveAttribute("href", /search_ftypes=text.*page=2/);
+
+  // Changing a filter while on page 2 goes back to page 1 and drops `page`.
+  await page.goto("/search/?q=pagedonly&page=2");
+  await expect(rows).toHaveCount(1);
+  const filtered = page.waitForResponse(
+    (response) => response.url().includes("/api2/search/") && response.url().includes("search_ftypes=text"),
+  );
+  await page.locator('input[name="search_ftypes"][value="text"]').check({ force: true });
+  await filtered;
+  await expect(page).toHaveURL(/\/search\/\?q=pagedonly&search_ftypes=text$/);
+  await expect(rows).toHaveCount(20);
+  await expect(pager).toContainText("1–20 of 21");
+});
+
+test("returning from a file restores the same result page and scroll position", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-scroll-repo");
+  const files = Array.from({ length: 21 }, (_, i) => `scrollonly-${String(i + 1).padStart(2, "0")}.txt`);
+  for (const name of files) {
+    await uploadFile(state.baseURL, state.adminToken, repoId, "/", name, `content ${name}\n`);
+  }
+
+  await page.goto("/search/?q=scrollonly");
+  const main = page.locator("main");
+  await main.evaluate((el) => {
+    el.scrollTop = 220;
   });
-  const failed = page.waitForResponse(
-    (response) => response.url().includes("/api2/search/") && response.status() === 500,
-  );
-  await page.locator("#scroll-sentinel").scrollIntoViewIfNeeded();
-  await failed;
-  await expect(page.locator("#loading-spinner")).toBeHidden();
-  await expect(rows).toHaveCount(20);
-  await expect(page.locator("#search-retry")).toBeVisible();
+  await page.waitForTimeout(150);
+  const before = await main.evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
 
-  // The retry must ask for page 2 again, not page 3.
-  const retried = page.waitForResponse(
-    (response) => response.url().includes("/api2/search/") && response.url().includes("page=2"),
-  );
-  await page.locator("#search-retry").click();
-  await retried;
-  await expect(rows).toHaveCount(21);
+  // Click without Playwright's auto-scroll: a real user clicks a row that is
+  // already visible, and the saved offset must be the one that gets restored.
+  await page.evaluate(() => {
+    (document.querySelectorAll("#search-results a.nf-srh-name")[1] as HTMLAnchorElement).click();
+  });
+  await expect(page).toHaveURL(/\/libraries\/[^/]+\/files\/scrollonly-02\.txt$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/search\/\?q=scrollonly/);
+  await expect(page.locator("#search-results li")).toHaveCount(20);
+  const after = await main.evaluate((el) => el.scrollTop);
+  expect(after).toBeGreaterThan(0);
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(5);
 });
