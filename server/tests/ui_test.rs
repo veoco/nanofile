@@ -1187,6 +1187,68 @@ async fn test_search_no_results_message() {
         body.contains("No results found"),
         "should show no results message"
     );
+    assert!(
+        body.contains("nf-empty-card"),
+        "no results should use the compact empty-state card"
+    );
+    assert!(
+        body.contains(r#"<div class="nf-search-sort hidden""#),
+        "sorting zero results should be hidden"
+    );
+    assert!(
+        body.contains(r#"data-f="empty-actions-plain">"#),
+        "the unfiltered empty state should offer the default actions"
+    );
+    assert!(
+        body.contains(r#"data-f="empty-actions-filtered" hidden>"#),
+        "the filtered actions should be hidden without filters"
+    );
+}
+
+#[tokio::test]
+async fn test_search_empty_state_reflects_active_filters() {
+    let fixture = TestFixture::new().await;
+    let client = login_client(&fixture).await;
+
+    let resp = fixture
+        .client
+        .upload_file(
+            &fixture.api_token,
+            &fixture.repo_id,
+            "/",
+            "hello.txt",
+            b"hello",
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    let resp = client
+        .get(format!(
+            "{}/search/?q=zzzzz_nonexistent&search_ftypes=image",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    let body = resp.text().await.unwrap();
+    assert!(
+        body.contains(r#"data-f="empty-actions-plain" hidden>"#),
+        "default actions should be hidden while a filter is active"
+    );
+    assert!(
+        body.contains(r#"data-f="empty-actions-filtered">"#),
+        "an active filter should offer clear-filters as the primary action"
+    );
+    assert!(
+        body.contains(r#"data-f="empty-hint-filtered">"#),
+        "the filtered hint should replace the default hint"
+    );
+    assert!(
+        body.contains(r#"data-f="empty-hint-plain" hidden>"#),
+        "the default hint should be hidden while a filter is active"
+    );
 }
 
 #[tokio::test]

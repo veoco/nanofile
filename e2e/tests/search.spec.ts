@@ -51,6 +51,49 @@ test("search with no matches shows the empty state", async ({ page }) => {
   await expect(page.locator("#search-results li")).toHaveCount(0);
   await expect(page.locator("#search-empty")).toBeVisible();
   await expect(page.getByText(/no results/i)).toBeVisible();
+  await expect(page.locator("#search-empty .nf-empty-card")).toBeVisible();
+  await expect(page.locator(".nf-search-sort")).toBeHidden();
+  await expect(page.locator('[data-f="empty-hint-plain"]')).toBeVisible();
+  await expect(page.locator('[data-f="empty-actions-plain"]')).toBeVisible();
+  await expect(page.locator('[data-f="empty-actions-filtered"]')).toBeHidden();
+
+  const cardGeometry = await page.evaluate(() => {
+    const card = document.querySelector(".nf-empty-card")?.getBoundingClientRect();
+    const main = document.querySelector(".nf-search-main")?.getBoundingClientRect();
+    if (!card || !main) return null;
+    return { card: card.width, main: main.width };
+  });
+  expect(cardGeometry).not.toBeNull();
+  expect(Math.abs(cardGeometry!.card - cardGeometry!.main)).toBeLessThanOrEqual(1);
+});
+
+test("empty state focuses the query box", async ({ page }) => {
+  await page.goto("/search/?q=zzz-no-such-file");
+  await page.locator('[data-f="empty-actions-plain"] .js-search-focus').click();
+  await expect(page.locator(".js-search-input")).toBeFocused();
+});
+
+test("empty state offers clear-filters when a filter caused the miss", async ({ page }) => {
+  await page.goto("/search/?q=alpha&search_ftypes=image");
+  await expect(page.locator("#search-empty")).toBeVisible();
+  await expect(page.locator('[data-f="empty-hint-filtered"]')).toBeVisible();
+  await expect(page.locator('[data-f="empty-hint-plain"]')).toBeHidden();
+  await expect(page.locator('[data-f="empty-actions-filtered"]')).toBeVisible();
+  await expect(page.locator('[data-f="empty-actions-plain"]')).toBeHidden();
+  await expect(page.locator(".nf-search-sort")).toBeHidden();
+
+  const reset = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api2/search/") &&
+      !response.url().includes("search_ftypes=image"),
+  );
+  await page
+    .locator('#search-empty [data-f="empty-actions-filtered"] .js-search-reset-filters')
+    .click();
+  await reset;
+  await expect(page.locator("#search-results li")).toHaveCount(1);
+  await expect(page.locator("#search-empty")).toBeHidden();
+  await expect(page).toHaveURL(/\/search\/\?q=alpha$/);
 });
 
 test("filename-only toggle updates the query", async ({ page }) => {
@@ -113,8 +156,13 @@ test("typing shows filename suggestions and Enter selects one", async ({ page })
 });
 
 test("advanced filters and sort apply in place", async ({ page }) => {
-  await page.goto("/search/?q=alpha");
-  await expect(page.locator("#search-results li").first()).toBeVisible();
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-sort-repo");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "sortonly-01.txt", "sortonly text");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "sortonly-02.txt", "sortonly text");
+
+  await page.goto("/search/?q=sortonly");
+  await expect(page.locator("#search-results li")).toHaveCount(2);
 
   // The URL keeps the page-level preset, while the in-place request must send
   // the epoch bound the JSON endpoint actually understands.
@@ -149,7 +197,7 @@ test("advanced filters and sort apply in place", async ({ page }) => {
   );
   await page.locator('.js-search-sort-opt[data-sort-value="relevance"]').click();
   await unsorted;
-  await expect(page).toHaveURL(/search\/?\?q=alpha&time_range=day$/);
+  await expect(page).toHaveURL(/search\/?\?q=sortonly&time_range=day$/);
   await expect(page.locator('.js-search-sort-opt[data-sort-value="relevance"]')).toHaveAttribute(
     "aria-current",
     "true",
@@ -161,7 +209,7 @@ test("advanced filters and sort apply in place", async ({ page }) => {
   );
   await page.locator("#search-filters .nf-filter-head .js-search-reset-filters").click();
   await resetDone;
-  await expect(page).toHaveURL(/\/search\/\?q=alpha$/);
+  await expect(page).toHaveURL(/\/search\/\?q=sortonly$/);
   await expect(page.locator('input[name="time_range"][value=""]')).toBeChecked();
   await expect(page.locator("#search-filters .nf-filter-head .js-search-reset-filters")).toBeHidden();
 });
@@ -305,9 +353,14 @@ test("file type and custom extensions clear each other", async ({ page }) => {
 });
 
 test("search uses the full content width and has no row action menu", async ({ page }) => {
+  const state = readState();
+  const repoId = await createRepo(state.baseURL, state.adminToken, "search-layout-repo");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "layoutonly-01.txt", "layout");
+  await uploadFile(state.baseURL, state.adminToken, repoId, "/", "layoutonly-02.txt", "layout");
+
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/search/?q=alpha");
-  await expect(page.locator("#search-results li").first()).toBeVisible();
+  await page.goto("/search/?q=layoutonly");
+  await expect(page.locator("#search-results li")).toHaveCount(2);
 
   const geometry = await page.evaluate(() => {
     const main = document.querySelector("main");
@@ -331,6 +384,21 @@ test("search uses the full content width and has no row action menu", async ({ p
   await expect(page.locator("#search-results .js-search-more")).toHaveCount(0);
   await expect(page.locator("#search-results .nf-srh-act")).toHaveCount(0);
   await expect(page.locator(".nf-search-sort")).toBeVisible();
+
+  const borders = await page.evaluate(() => {
+    const list = document.querySelector("#search-results");
+    const rows = document.querySelectorAll("#search-results li");
+    if (!list || rows.length < 2) return null;
+    return {
+      top: getComputedStyle(list).borderTopWidth,
+      first: getComputedStyle(rows[0]).borderBottomWidth,
+      last: getComputedStyle(rows[rows.length - 1]).borderBottomWidth,
+    };
+  });
+  expect(borders).not.toBeNull();
+  expect(borders!.top).toBe("1px");
+  expect(borders!.first).toBe("1px");
+  expect(borders!.last).toBe("0px");
 });
 
 test("narrow viewports use the filter sheet with an explicit apply", async ({ page }) => {
@@ -408,6 +476,15 @@ test("numbered pages are real URLs and keep the filters", async ({ page }) => {
   const pager = page.locator("#search-pager");
   await expect(pager).toBeVisible();
   await expect(pager).toContainText("1–20 of 21");
+
+  const pagerGap = await page.evaluate(() => {
+    const pagerNode = document.querySelector("#search-pager");
+    const rows = document.querySelectorAll("#search-results li");
+    if (!pagerNode || !rows.length) return null;
+    return pagerNode.getBoundingClientRect().top - rows[rows.length - 1].getBoundingClientRect().bottom;
+  });
+  expect(pagerGap).not.toBeNull();
+  expect(pagerGap!).toBeLessThanOrEqual(12);
   const second = pager.locator('a[href*="page=2"]').first();
   await expect(second).toHaveAttribute("href", /\?q=pagedonly&page=2$/);
 

@@ -1655,11 +1655,14 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   outline-offset: 2px;
 }
 
-/* Flat results: a single list, no library sections. */
+/* Flat results: a single list, no library sections. One hairline separates the
+   rows, and one opens the list under the summary; the rows stay on the canvas
+   instead of becoming a card, which keeps the search page light. */
 .nf-search-results {
   list-style: none;
-  margin: 6px 0 0;
+  margin: 10px 0 0;
   padding: 0;
+  border-top: 1px solid var(--color-line);
 }
 .nf-search-region.is-busy {
   opacity: 0.55;
@@ -1671,7 +1674,11 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   position: relative;
   isolation: isolate;
   padding: 8px 0;
-  border-radius: var(--radius-box);
+  border-bottom: 1px solid var(--color-line);
+  border-radius: 0;
+}
+.nf-srh:last-child {
+  border-bottom: 0;
 }
 .nf-srh::before {
   content: "";
@@ -1810,33 +1817,53 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
 }
 .nf-search-empty {
   margin-top: 10px;
+}
+.nf-empty-card {
+  max-width: none;
+  margin: 32px 0 0;
+  padding: 34px 30px 30px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-box);
   background: var(--color-panel);
+  text-align: center;
 }
-.nf-search-empty .nf-empty h3 {
-  color: var(--color-ink-2);
-  font-size: 14px;
+.nf-empty-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: var(--color-raised);
+  color: var(--color-ink-3);
 }
-.nf-search-tips {
-  margin: 10px auto 0;
-  padding: 0;
-  max-width: 460px;
-  list-style: none;
+.nf-empty-title {
+  margin: 16px 0 0;
+  color: var(--color-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.nf-empty-hint {
+  margin: 6px 0 0;
+  color: var(--color-ink-3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.nf-empty-note {
+  margin: 18px auto 0;
+  max-width: 390px;
   color: var(--color-ink-3);
   font-size: 11.5px;
-  line-height: 1.8;
-  text-align: left;
-}
-.nf-search-tips li::before {
-  content: "·";
-  margin-right: 6px;
-  color: var(--color-line-strong);
+  line-height: 1.65;
 }
 .nf-search-empty-actions {
   display: flex;
   justify-content: center;
-  margin-top: 14px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
 }
 /* Explicit pager: page N is a real URL, so Back can return to it. */
 .nf-search-pager {
@@ -1844,8 +1871,8 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 18px;
-  padding-top: 14px;
+  margin-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--color-line);
 }
 .nf-search-pager-info {
@@ -2281,6 +2308,17 @@ html[data-js] .nf-list[data-day-group]:not([data-day-grouped]) {
   }
   .nf-search-sort {
     margin-left: auto;
+  }
+  .nf-empty-card {
+    margin-top: 16px;
+    padding: 28px 20px 24px;
+  }
+  .nf-search-empty-actions {
+    gap: 8px;
+  }
+  .nf-search-empty-actions .btn {
+    flex: 1 1 0;
+    width: auto;
   }
 }
 @media (min-width: 641px) {

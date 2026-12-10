@@ -73,7 +73,7 @@
         <div class="nf-search-summary">
             <p class="nf-search-count js-search-count" aria-live="polite" data-total="{{ total }}">{{ total }} {% if total == 1 %}{{ t.tr("search.result_singular") }}{% else %}{{ t.tr("search.results_unit") }}{% endif %}</p>
             <p class="nf-search-capped js-search-capped{% if !total_capped %} hidden{% endif %}">{{ t.tr("search.capped") }}</p>
-            <div class="nf-search-sort" role="group" aria-labelledby="search-sort-label">
+            <div class="nf-search-sort{% if total < 2 %} hidden{% endif %}" role="group" aria-labelledby="search-sort-label">
                 <span id="search-sort-label" class="nf-search-sort-label">{{ t.tr("search.sort") }}</span>
                 <div class="nf-search-sort-seg">
                     <a class="nf-search-sort-opt js-search-sort-opt{% if search_sort.is_empty() || search_sort == "relevance" %} is-on{% endif %}"
@@ -108,19 +108,21 @@
                 {% endfor %}
             </ul>
 
-            <div id="search-empty" class="nf-list nf-search-empty{% if has_results %} hidden{% endif %}">
-                <div class="nf-empty">
-                    {{ icons::icon_search("mx-auto h-10 w-10 text-ink-3") }}
-                    <h3 data-f="empty-title">{{ t.trf("search.no_results_for", [("query", &query)]) }}</h3>
-                    <p>{{ t.tr("search.empty_hint") }}</p>
-                    <ul class="nf-search-tips">
-                        <li>{{ t.tr("search.empty_tip_filters") }}</li>
-                        <li>{{ t.tr("search.empty_tip_filename") }}</li>
-                        <li>{{ t.tr("search.empty_tip_index") }}</li>
-                    </ul>
-                    <div class="nf-search-empty-actions">
-                        <button type="button" class="btn js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
+            <div id="search-empty" class="nf-search-empty{% if has_results %} hidden{% endif %}">
+                <div class="nf-empty-card">
+                    <span class="nf-empty-badge" aria-hidden="true">{{ icons::icon_search("h-5 w-5") }}</span>
+                    <h2 class="nf-empty-title" data-f="empty-title">{{ t.trf("search.no_results_for", [("query", &query)]) }}</h2>
+                    <p class="nf-empty-hint" data-f="empty-hint-plain"{% if filter_active %} hidden{% endif %}>{{ t.tr("search.empty_hint") }}</p>
+                    <p class="nf-empty-hint" data-f="empty-hint-filtered"{% if !filter_active %} hidden{% endif %}>{{ t.tr("search.empty_hint_filtered") }}</p>
+                    <div class="nf-search-empty-actions" data-f="empty-actions-plain"{% if filter_active %} hidden{% endif %}>
+                        <button type="button" class="btn btn-solid js-search-focus">{{ t.tr("search.empty_focus") }}</button>
+                        <button type="button" class="btn js-search-clear-all">{{ t.tr("search.clear_search") }}</button>
                     </div>
+                    <div class="nf-search-empty-actions" data-f="empty-actions-filtered"{% if !filter_active %} hidden{% endif %}>
+                        <button type="button" class="btn btn-solid js-search-reset-filters">{{ t.tr("search.clear_filters") }}</button>
+                        <button type="button" class="btn js-search-focus">{{ t.tr("search.empty_focus") }}</button>
+                    </div>
+                    <p class="nf-empty-note">{{ t.tr("search.empty_tip_index") }}</p>
                 </div>
             </div>
         </div>

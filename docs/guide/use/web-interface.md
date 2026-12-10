@@ -170,9 +170,11 @@ Starting a search from the top bar while inside a library keeps that context: th
 search page shows a removable **Library** chip (and a **Folder** chip when you were
 in a subfolder), and only that library/folder is searched until the chip is removed.
 
-When nothing is found the page suggests checking the filters, turning off
-filename-only, and waiting for the index to catch up. A failed in-place filter
-refresh keeps the results already shown and offers a retry.
+When nothing is found the page shows a compact empty state: with filters active
+it offers **Clear filters**; otherwise it can focus the query box or clear the
+search. A one-line note below reminds you that a file uploaded or imported just
+now may still be waiting for the index. A failed in-place filter refresh keeps
+the results already shown and offers a retry.
 
 ## Your settings
 

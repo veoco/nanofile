@@ -113,6 +113,7 @@ var queryError = document.getElementById("search-query-error");
 var queryRetry = document.getElementById("search-query-retry");
 var countLabel = document.querySelector(".js-search-count");
 var cappedLabel = document.querySelector(".js-search-capped");
+var sortControl = document.querySelector(".nf-search-sort");
 var approximateNote = document.getElementById("search-approximate-note");
 var pager = document.getElementById("search-pager");
 var rowTemplate = document.getElementById("search-row-template");
@@ -221,10 +222,24 @@ function filterActive() {
   return active;
 }
 
+function toggleEmptyVariant(name, show) {
+  var nodes = document.querySelectorAll('[data-f="' + name + '"]');
+  for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle("hidden", !show);
+}
+
+function syncEmptyState() {
+  var filtered = filterActive();
+  toggleEmptyVariant("empty-hint-plain", !filtered);
+  toggleEmptyVariant("empty-hint-filtered", filtered);
+  toggleEmptyVariant("empty-actions-plain", !filtered);
+  toggleEmptyVariant("empty-actions-filtered", filtered);
+}
+
 function syncResetVisibility() {
   var active = filterActive();
   var resets = document.querySelectorAll(".js-search-reset-filters");
   for (var i = 0; i < resets.length; i++) resets[i].classList.toggle("hidden", !active);
+  syncEmptyState();
 }
 
 function setQueryError(active) {
@@ -646,6 +661,9 @@ function updateSummary(data) {
     countLabel.dataset.total = String(data.total);
   }
   if (cappedLabel) cappedLabel.classList.toggle("hidden", !data.total_capped);
+  // Sorting zero or one result is meaningless; keep the header quiet until
+  // there is an order to choose.
+  if (sortControl) sortControl.classList.toggle("hidden", data.total < 2);
   if (approximateNote) {
     state.approximate = (data.results || []).some(function (item) {
       return item.match_type === "approximate";
@@ -673,6 +691,7 @@ function renderResults(data) {
     if (title) {
       title.textContent = __t("search.no_results_for", { query: state.query });
     }
+    syncEmptyState();
   }
   resultsRoot.classList.toggle("hidden", !hasRows());
 }
@@ -934,6 +953,20 @@ if (clearButton) {
     window.location.assign("/search/");
   });
 }
+
+document.querySelectorAll(".js-search-focus").forEach(function (button) {
+  button.addEventListener("click", function () {
+    if (!input) return;
+    input.focus();
+    input.select();
+  });
+});
+
+document.querySelectorAll(".js-search-clear-all").forEach(function (button) {
+  button.addEventListener("click", function () {
+    window.location.assign("/search/");
+  });
+});
 
 if (form) {
   form.addEventListener("submit", function (event) {
