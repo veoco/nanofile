@@ -2061,6 +2061,25 @@ impl TextIndexer {
         Ok(out)
     }
 
+    /// Whitespace-joined CJK bigrams of a query, for the substring highlighter.
+    fn approximate_highlight_terms(&self, keyword: &str) -> String {
+        let Ok(mut analyzer) = self.index.tokenizer_for_field(self.fields.content) else {
+            return String::new();
+        };
+        let mut terms: Vec<String> = Vec::new();
+        let mut stream = analyzer.token_stream(keyword);
+        while let Some(token) = stream.next() {
+            let token_chars: Vec<char> = token.text.chars().collect();
+            if token_chars.len() >= 2
+                && token_chars.iter().all(|c| tokenizer::is_cjk_run_char(*c))
+                && !terms.iter().any(|existing| existing == &token.text)
+            {
+                terms.push(token.text.clone());
+            }
+        }
+        terms.join(" ")
+    }
+
     /// Build the bigram-overlap predicate for an approximate CJK query.
     ///
     /// Only a query that is essentially CJK participates: mixing an ASCII word into
@@ -2356,6 +2375,10 @@ impl TextIndexer {
         let text_query = self.content_terms_query(keyword);
         let generator = SnippetGenerator::create(&searcher, &*text_query, content_field)
             .map_err(|e| AppError::internal(format!("create snippet generator: {e}")))?;
+        // When the exact query found nothing, the document may have been recalled
+        // through the bigram-overlap fallback; its surviving bigrams still make a
+        // useful highlighted fragment.
+        let approximate_terms = self.approximate_highlight_terms(keyword);
 
         // One query per chunk keeps the `should` clause count sane without a
         // round trip per hit. 128 pairs is the same order as `doc_states`.
@@ -2409,8 +2432,11 @@ impl TextIndexer {
             }
             for (offset_in_chunk, key) in chunk.iter().enumerate() {
                 if let Some(content) = contents.get(key) {
-                    out[chunk_index * CHUNK + offset_in_chunk] =
-                        render_content_highlight(&generator, content, keyword);
+                    let mut highlight = render_content_highlight(&generator, content, keyword);
+                    if highlight.is_empty() && !approximate_terms.is_empty() {
+                        highlight = build_content_highlight(content, &approximate_terms);
+                    }
+                    out[chunk_index * CHUNK + offset_in_chunk] = highlight;
                 }
             }
         }
@@ -3849,6 +3875,17 @@ mod document_state_tests {
             .search_approximate("经济形势", &repos, 10, false, &filters)
             .await?;
         assert!(hits.is_empty(), "unrelated bigrams must not match");
+
+        // The page still gets a fragment: surviving bigrams are highlighted even
+        // though the exact phrase did not match.
+        let highlights = indexer
+            .content_highlights("机械学习", &[("repo-1".to_string(), "/ml.txt".to_string())])
+            .await?;
+        assert!(
+            highlights[0].contains("<mark>学习</mark>"),
+            "approximate highlight was {:?}",
+            highlights[0]
+        );
         Ok(())
     }
 

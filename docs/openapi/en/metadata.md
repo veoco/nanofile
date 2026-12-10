@@ -317,7 +317,9 @@ show who shared the library. With `with_permission=true` each result also
 carries `permission`.
 
 `name_highlight` is the file name with the matching terms in `<mark>`, or empty
-when no term matched; `match_type` is `filename`, `content` or `tag`.
+when no term matched; `match_type` is `filename`, `content`, `tag` or
+`approximate`. `approximate` means the exact query missed and the result was
+recalled through OCR-tolerant matching (bigram overlap or a confusion-set variant).
 `total_capped` is true when the shared 200-hit budget was reached, so `total` is
 then a lower bound.
 

@@ -105,7 +105,10 @@ Search reads the index first: filenames, directories and extracted text all come
 from it, with a bounded tree walk only as the fallback while an upload's pending
 document or the first backfill pass is not there yet. A file whose name is missing
 from results is usually waiting for that pass; a file whose content is missing has
-not been extracted (check the sandbox) or was recorded as unsupported.
+not been extracted (check the sandbox) or was recorded as unsupported. Rows marked
+**Approximate match** mean the exact query missed but the OCR-tolerant fallback
+found a near spelling; if even those are absent, the OCR text may be too garbled to
+match.
 
 Indexing depends on document extraction inside the sandbox (PDF, Office, images,
 …). While the sandbox is off, documents are not indexed — they are recorded as

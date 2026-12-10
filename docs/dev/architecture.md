@@ -169,8 +169,10 @@ resolves the caller's libraries (owner, membership and public visibility),
 pushes the scope, path, object-type, suffix, time and size filters into the index
 query, resolves hit paths against HEAD for metadata, and materializes snippets
 only for the page being returned. A bounded tree walk runs only while the index
-cannot fill the result budget (a fresh upload, the first pass after an upgrade);
-a one-edit fallback follows an exact miss for a single ASCII word.
+cannot fill the result budget (a fresh upload, the first pass after an upgrade).
+An exact miss falls back to per-word one-edit matching for ASCII and, for CJK, to
+bigram-overlap recall and a small OCR-confusion phrase table; those hits are marked
+`approximate`. The search box also asks a filename-only suggest query while typing.
 `/api2/search/` and `/api/v2.1/search-file/` shape this result set for the Seafile
 clients. Group sharing and per-folder permissions are not modelled.
 

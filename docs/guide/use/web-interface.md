@@ -135,8 +135,18 @@ Results say **why** they matched (`Name match`, `Content match`, `Tag match`), s
 the matching file-name part highlighted, and expand long snippets on demand. Each
 row can be opened in its folder, downloaded, or have its path copied from the row
 actions. The order selector switches between **Relevance** and **Newest first**.
+
+Searches also tolerate OCR errors in indexed text. When the exact query finds
+nothing, a Chinese query can be recalled through overlapping bigrams or through a
+small table of visually confusable characters; an English word can carry one typo.
+Those rows are marked **Approximate match** with an explanation at the top of the
+list, and the snippet highlights whichever fragments were actually found. This is
+best-effort: a very short or very garbled query may still miss.
+
 The page remembers recent searches (in the browser only); press `/` to focus the
-search box and use the arrow keys to move from the box into the results.
+search box and use the arrow keys to move from the box into the results. While
+typing, a suggestion list offers matching file names from the index; Enter opens the
+selected match.
 
 Starting a search from the top bar while inside a library keeps that context: the
 search page shows a removable **Library** chip (and a **Folder** chip when you were
