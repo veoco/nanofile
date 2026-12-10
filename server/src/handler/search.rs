@@ -48,6 +48,8 @@ pub struct SearchResponse {
     pub has_more: bool,
     /// The shared 200-hit budget was reached; `total` is a lower bound.
     pub total_capped: bool,
+    /// Library and file-type counts used by the grouped UI and filter rail.
+    pub facets: crate::service::fs::search::SearchFacets,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +155,7 @@ pub async fn search(
             total: 0,
             has_more: false,
             total_capped: false,
+            facets: crate::service::fs::search::SearchFacets::default(),
         }));
     }
 
@@ -262,6 +265,7 @@ pub async fn search(
         total: page_result.total,
         has_more: page_result.has_more,
         total_capped: page_result.capped,
+        facets: page_result.facets,
     }))
 }
 

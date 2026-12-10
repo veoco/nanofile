@@ -296,6 +296,10 @@ The legacy, library-spanning search the desktop client uses.
       "match_type": "filename",
       "repo_type": "mine",
       "thumbnail_url": "",
+      "open_url": "/libraries/<repo_id>/files/notes.txt",
+      "breadcrumbs": [
+        { "name": "Docs", "url": "/libraries/<repo_id>/files/" }
+      ],
       "repo_owner_email": "owner@example.com",
       "repo_owner_name": "Owner",
       "repo_owner_contact_email": "owner@example.com"
@@ -303,7 +307,20 @@ The legacy, library-spanning search the desktop client uses.
   ],
   "total": 1,
   "has_more": false,
-  "total_capped": false
+  "total_capped": false,
+  "facets": {
+    "libraries": [
+      { "repo_id": "…", "name": "Docs", "count": 1 }
+    ],
+    "file_types": [
+      { "kind": "text", "count": 1 },
+      { "kind": "document", "count": 0 },
+      { "kind": "image", "count": 0 },
+      { "kind": "video", "count": 0 },
+      { "kind": "audio", "count": 0 },
+      { "kind": "pdf", "count": 0 }
+    ]
+  }
 }
 ```
 
@@ -322,6 +339,13 @@ when no term matched; `match_type` is `filename`, `content`, `tag` or
 recalled through OCR-tolerant matching (bigram overlap or a confusion-set variant).
 `total_capped` is true when the shared 200-hit budget was reached, so `total` is
 then a lower bound.
+
+`open_url` opens the file itself (the folder for a directory). `breadcrumbs`
+walks from the library root to the result's parent folder, and every segment
+carries its own URL. `facets.libraries` counts the full hit set per library in
+relevance order, with the best-hit library first; `facets.file_types` counts the
+six rail categories (`text`, `document`, `image`, `video`, `audio`, `pdf`). Both
+facets are computed over the whole hit set before pagination.
 
 **Seafile** — same route and envelope, and the filters above are applied. Group
 shares do not exist, so `search_repo=group` is an empty result; folder-level

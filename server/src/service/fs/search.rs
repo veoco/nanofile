@@ -53,6 +53,10 @@ pub struct FileSearchResult {
     pub repo_type: String,
     /// Thumbnail endpoint URL for a still image; empty for other files and folders.
     pub thumbnail_url: String,
+    /// The URL that opens the file itself, or the folder for a directory.
+    pub open_url: String,
+    /// Clickable folder path from the library root down to the parent directory.
+    pub breadcrumbs: Vec<SearchBreadcrumb>,
     pub repo_owner_email: String,
     pub repo_owner_name: String,
     /// Address clients may use to contact the owner; the account email here.
@@ -72,6 +76,76 @@ pub struct FileSearchResult {
     /// Internal ordering only; the serialized `match_type` carries the same fact.
     #[serde(skip)]
     pub approximate: bool,
+}
+
+/// One clickable segment of a result's folder path.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct SearchBreadcrumb {
+    pub name: String,
+    pub url: String,
+}
+
+/// One library in the grouped result set, ordered by that group's best hit.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LibraryFacet {
+    pub repo_id: String,
+    pub name: String,
+    pub count: i32,
+}
+
+/// One file-type bucket in the right-side filter rail.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FileTypeFacet {
+    pub kind: String,
+    pub count: i32,
+}
+
+/// Counts the UI needs to group results and populate the filter rail.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SearchFacets {
+    pub libraries: Vec<LibraryFacet>,
+    pub file_types: Vec<FileTypeFacet>,
+}
+
+impl SearchFacets {
+    /// Count the full hit set before pagination. Library order is relevance
+    /// order (the first time a library appears wins); file types use the fixed
+    /// order of the rail.
+    fn from_hits(hits: &[FileSearchResult]) -> Self {
+        use std::collections::HashMap;
+        let mut libraries: Vec<LibraryFacet> = Vec::new();
+        let mut library_index: HashMap<&str, usize> = HashMap::new();
+        let mut kind_counts: HashMap<&'static str, i32> = HashMap::new();
+        for hit in hits {
+            let index = *library_index
+                .entry(hit.repo_id.as_str())
+                .or_insert_with(|| {
+                    libraries.push(LibraryFacet {
+                        repo_id: hit.repo_id.clone(),
+                        name: hit.repo_name.clone(),
+                        count: 0,
+                    });
+                    libraries.len() - 1
+                });
+            libraries[index].count += 1;
+            if !hit.is_dir {
+                *kind_counts
+                    .entry(crate::service::fs::search_filters::file_kind(&hit.name))
+                    .or_default() += 1;
+            }
+        }
+        let file_types = ["text", "document", "image", "video", "audio", "pdf"]
+            .into_iter()
+            .map(|kind| FileTypeFacet {
+                kind: kind.to_string(),
+                count: kind_counts.get(kind).copied().unwrap_or(0),
+            })
+            .collect();
+        Self {
+            libraries,
+            file_types,
+        }
+    }
 }
 
 /// What to search for, and whose access it is searched under.
@@ -130,6 +204,8 @@ pub struct SearchPage {
     pub has_more: bool,
     /// The shared result budget was reached, so `total` is a lower bound.
     pub capped: bool,
+    /// Library and file-type counts for the full hit set, before pagination.
+    pub facets: SearchFacets,
 }
 
 /// One filename suggestion for the search box.
@@ -168,6 +244,7 @@ impl SearchService {
         let per_page = per_page.clamp(1, MAX_SEARCH_PER_PAGE);
         let page = page.clamp(1, MAX_SEARCH_PAGE);
         let total = hits.len() as i32;
+        let facets = SearchFacets::from_hits(&hits);
         // Both operands are clamped already, but compute in `i64` so a future change to the clamps
         // cannot silently overflow `i32` (a debug panic, a wrapped offset in release).
         let offset = (i64::from(page) - 1).saturating_mul(i64::from(per_page)) as usize;
@@ -201,6 +278,7 @@ impl SearchService {
             total,
             has_more,
             capped,
+            facets,
         })
     }
 
@@ -926,7 +1004,7 @@ impl SearchService {
                         "/api2/repos/{}/thumbnail/?p={}&size={}",
                         hit.repo_id,
                         crate::service::urls::encode_repo_path(&hit.fullpath),
-                        crate::thumbnail_util::THUMBNAIL_SIZE_SMALL
+                        crate::thumbnail_util::THUMBNAIL_SIZE_LARGE
                     );
                 }
             }
@@ -1011,6 +1089,7 @@ impl SearchService {
                 format!("/libraries/{repo_id}/files/{}", encoded(parent))
             };
 
+            let (open_url, breadcrumbs) = result_links(repo_id, repo_name, fullpath);
             results.push(Some(FileSearchResult {
                 repo_id: repo_id.to_string(),
                 repo_name: repo_name.to_string(),
@@ -1030,6 +1109,8 @@ impl SearchService {
                 approximate: false,
                 repo_type: String::new(),
                 thumbnail_url: String::new(),
+                open_url,
+                breadcrumbs,
                 repo_owner_email: String::new(),
                 repo_owner_name: String::new(),
                 repo_owner_contact_email: String::new(),
@@ -1038,6 +1119,31 @@ impl SearchService {
         }
         results
     }
+}
+
+/// Direct URL for a result and the clickable folder path above it.
+fn result_links(repo_id: &str, repo_name: &str, fullpath: &str) -> (String, Vec<SearchBreadcrumb>) {
+    let encode = crate::service::urls::encode_repo_path;
+    let open_url = format!("/libraries/{repo_id}/files/{}", encode(fullpath));
+    let parent = infra::common::util::parent_path_from(fullpath);
+    let mut breadcrumbs = vec![SearchBreadcrumb {
+        name: repo_name.to_string(),
+        url: format!("/libraries/{repo_id}/files/"),
+    }];
+    let mut cumulative = String::new();
+    for segment in parent
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+    {
+        cumulative.push('/');
+        cumulative.push_str(segment);
+        breadcrumbs.push(SearchBreadcrumb {
+            name: segment.to_string(),
+            url: format!("/libraries/{repo_id}/files/{}", encode(&cumulative)),
+        });
+    }
+    (open_url, breadcrumbs)
 }
 
 /// One or more ASCII words, long enough that one edit is a typo rather than a
@@ -1189,6 +1295,7 @@ async fn search_fs_tree(
                                 .unwrap_or("/");
                             format!("/libraries/{}/files{}", repo_id, parent)
                         };
+                        let (open_url, breadcrumbs) = result_links(repo_id, repo_name, &full_path);
                         let hit = FileSearchResult {
                             repo_id: repo_id.to_string(),
                             repo_name: repo_name.to_string(),
@@ -1208,6 +1315,8 @@ async fn search_fs_tree(
                             approximate: false,
                             repo_type: String::new(),
                             thumbnail_url: String::new(),
+                            open_url,
+                            breadcrumbs,
                             repo_owner_email: String::new(),
                             repo_owner_name: String::new(),
                             repo_owner_contact_email: String::new(),

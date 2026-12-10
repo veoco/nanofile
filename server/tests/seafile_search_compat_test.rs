@@ -73,6 +73,66 @@ async fn test_search_enrichment_and_permission() {
 }
 
 #[tokio::test]
+async fn test_search_links_facets_and_thumbnail_size() {
+    let f = fixture_with_files().await;
+
+    let (status, body) = search(&f, "q=alpha&per_page=10").await;
+    assert_eq!(status, 200, "{body}");
+    let hits = body["results"].as_array().unwrap();
+    let root = hits
+        .iter()
+        .find(|hit| hit["name"] == "alpha.txt")
+        .expect("alpha.txt should be a hit");
+    assert_eq!(
+        root["open_url"],
+        format!("/libraries/{}/files/alpha.txt", f.repo_id)
+    );
+    let crumbs = root["breadcrumbs"].as_array().unwrap();
+    assert_eq!(crumbs.len(), 1, "a root file sits directly in the library");
+    assert_eq!(crumbs[0]["name"], "test-repo");
+    assert_eq!(crumbs[0]["url"], format!("/libraries/{}/files/", f.repo_id));
+
+    // Facets count the full hit set, not only the returned page, and use the
+    // filter rail's stable file-type order.
+    assert_eq!(body["facets"]["libraries"].as_array().unwrap().len(), 1);
+    assert_eq!(body["facets"]["libraries"][0]["repo_id"], f.repo_id);
+    assert_eq!(body["facets"]["libraries"][0]["count"], 2);
+    let text = body["facets"]["file_types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|facet| facet["kind"] == "text")
+        .unwrap();
+    assert_eq!(text["count"], 2);
+    assert_eq!(body["facets"]["file_types"].as_array().unwrap().len(), 6);
+
+    // A nested file's breadcrumbs walk from the library root to its parent.
+    let (status, body) = search(&f, "q=alpha-note").await;
+    assert_eq!(status, 200, "{body}");
+    let nested = &body["results"][0];
+    assert_eq!(
+        nested["open_url"],
+        format!("/libraries/{}/files/docs/alpha-note.md", f.repo_id)
+    );
+    let crumbs = nested["breadcrumbs"].as_array().unwrap();
+    assert_eq!(crumbs.len(), 2);
+    assert_eq!(crumbs[1]["name"], "docs");
+    assert_eq!(
+        crumbs[1]["url"],
+        format!("/libraries/{}/files/docs", f.repo_id)
+    );
+
+    // Search thumbnails ask for the large cache, not the 48px sidebar size.
+    let (status, body) = search(&f, "q=photo").await;
+    assert_eq!(status, 200, "{body}");
+    let url = body["results"][0]["thumbnail_url"].as_str().unwrap();
+    assert!(
+        url.contains("/thumbnail/") && url.contains("size=640"),
+        "unexpected thumbnail url: {url}"
+    );
+}
+
+#[tokio::test]
 async fn test_search_result_shape_and_sort() {
     let f = fixture_with_files().await;
 

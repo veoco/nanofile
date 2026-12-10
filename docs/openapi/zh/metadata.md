@@ -271,6 +271,10 @@
       "match_type": "filename",
       "repo_type": "mine",
       "thumbnail_url": "",
+      "open_url": "/libraries/<repo_id>/files/notes.txt",
+      "breadcrumbs": [
+        { "name": "Docs", "url": "/libraries/<repo_id>/files/" }
+      ],
       "repo_owner_email": "owner@example.com",
       "repo_owner_name": "Owner",
       "repo_owner_contact_email": "owner@example.com"
@@ -278,7 +282,20 @@
   ],
   "total": 1,
   "has_more": false,
-  "total_capped": false
+  "total_capped": false,
+  "facets": {
+    "libraries": [
+      { "repo_id": "…", "name": "Docs", "count": 1 }
+    ],
+    "file_types": [
+      { "kind": "text", "count": 1 },
+      { "kind": "document", "count": 0 },
+      { "kind": "image", "count": 0 },
+      { "kind": "video", "count": 0 },
+      { "kind": "audio", "count": 0 },
+      { "kind": "pdf", "count": 0 }
+    ]
+  }
 }
 ```
 
@@ -287,6 +304,8 @@
 `repo_type` 为 `mine`、`shared` 或 `public`；`thumbnail_url` 对静态图片给出缩略图接口地址，其他情况为空；owner 字段用于展示资料库的共享者。`with_permission=true` 时每个结果还带 `permission`。
 
 `name_highlight` 是命中词用 `<mark>` 包起来的文件名，没有命中词时为空；`match_type` 为 `filename`、`content`、`tag` 或 `approximate`。`approximate` 表示精确查询未命中，结果通过 OCR 容错匹配（bigram 重叠或混淆字变体）召回。达到共用的 200 条预算时 `total_capped` 为真，此时 `total` 只是下界。
+
+`open_url` 直接打开文件本身（目录则为该目录）。`breadcrumbs` 从资料库根走到结果所在父目录，每一段都带自己的 URL。`facets.libraries` 按相关度顺序给出整个命中集在资料库上的计数，命中最优的资料库在前；`facets.file_types` 给出右侧筛选栏六个类别的计数（`text`、`document`、`image`、`video`、`audio`、`pdf`）。两个 facet 都在分页前对整个命中集统计。
 
 **Seafile** —— 路由与外层结构相同，上面的过滤参数都会生效。群组共享尚未实现，因此 `search_repo=group` 返回空结果；没有目录级权限，结果里的权限就是资料库权限。结果总数仍受共用的 200 条预算限制。
 

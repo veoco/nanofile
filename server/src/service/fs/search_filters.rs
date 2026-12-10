@@ -40,6 +40,47 @@ pub fn parse_optional_u64(raw: Option<&str>, name: &str) -> Result<Option<u64>, 
     }
 }
 
+/// Extension groups shared by the filter presets and the search facets, so
+/// "what counts as a text file" has one answer.
+pub const TEXT_SUFFIXES: &[&str] = &[
+    "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "html", "htm", "yaml", "yml",
+    "toml", "ini", "conf", "sh", "py", "rs", "js", "ts", "css", "c", "h", "cpp", "java", "go",
+    "rb", "php", "sql",
+];
+pub const IMAGE_SUFFIXES: &[&str] = &[
+    "bmp", "gif", "ico", "jpg", "jpeg", "png", "webp", "tiff", "tif", "heic", "heif", "avif",
+];
+pub const VIDEO_SUFFIXES: &[&str] = &["mp4", "mov", "avi", "mkv", "webm", "wmv", "flv", "3gp"];
+pub const AUDIO_SUFFIXES: &[&str] = &["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus"];
+pub const DOCUMENT_SUFFIXES: &[&str] = &[
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf",
+];
+pub const PDF_SUFFIXES: &[&str] = &["pdf"];
+
+/// Classify a file name for the file-type facets.
+/// Directories are handled by the caller, which already knows `is_dir`.
+pub fn file_kind(name: &str) -> &'static str {
+    let suffix = name
+        .rsplit_once('.')
+        .map(|(_, suffix)| suffix.to_ascii_lowercase())
+        .unwrap_or_default();
+    if IMAGE_SUFFIXES.contains(&suffix.as_str()) {
+        "image"
+    } else if VIDEO_SUFFIXES.contains(&suffix.as_str()) {
+        "video"
+    } else if AUDIO_SUFFIXES.contains(&suffix.as_str()) {
+        "audio"
+    } else if PDF_SUFFIXES.contains(&suffix.as_str()) {
+        "pdf"
+    } else if DOCUMENT_SUFFIXES.contains(&suffix.as_str()) {
+        "document"
+    } else if TEXT_SUFFIXES.contains(&suffix.as_str()) {
+        "text"
+    } else {
+        "other"
+    }
+}
+
 /// Resolve the seahub file-type/extension filters into a lower-case suffix list.
 ///
 /// `None` means no filter; `Some(empty)` means the caller asked for a custom list
@@ -64,45 +105,41 @@ pub fn parse_suffixes(
         "" | "all" => None,
         "custom" => Some(Vec::new()),
         "text" => Some(
-            [
-                "txt", "md", "markdown", "log", "csv", "tsv", "json", "xml", "html", "htm", "yaml",
-                "yml", "toml", "ini", "conf", "sh", "py", "rs", "js", "ts", "css", "c", "h", "cpp",
-                "java", "go", "rb", "php", "sql",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
+            TEXT_SUFFIXES
+                .iter()
+                .map(|suffix| suffix.to_string())
+                .collect(),
         ),
         "image" => Some(
-            [
-                "bmp", "gif", "ico", "jpg", "jpeg", "png", "webp", "tiff", "tif", "heic", "heif",
-                "avif",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
+            IMAGE_SUFFIXES
+                .iter()
+                .map(|suffix| suffix.to_string())
+                .collect(),
         ),
         "video" => Some(
-            ["mp4", "mov", "avi", "mkv", "webm", "wmv", "flv", "3gp"]
+            VIDEO_SUFFIXES
                 .iter()
                 .map(|suffix| suffix.to_string())
                 .collect(),
         ),
         "audio" => Some(
-            ["mp3", "flac", "wav", "ogg", "m4a", "aac", "wma", "opus"]
+            AUDIO_SUFFIXES
                 .iter()
                 .map(|suffix| suffix.to_string())
                 .collect(),
         ),
         "document" => Some(
-            [
-                "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf",
-            ]
-            .iter()
-            .map(|suffix| suffix.to_string())
-            .collect(),
+            DOCUMENT_SUFFIXES
+                .iter()
+                .map(|suffix| suffix.to_string())
+                .collect(),
         ),
-        "pdf" => Some(vec!["pdf".to_string()]),
+        "pdf" => Some(
+            PDF_SUFFIXES
+                .iter()
+                .map(|suffix| suffix.to_string())
+                .collect(),
+        ),
         _ => return Err(AppError::BadRequest("search_ftypes invalid.".into())),
     };
     Ok(suffixes)
