@@ -37,8 +37,46 @@ pub fn pixel_budget_exceeded(image: &DynamicImage) -> bool {
 
 /// Most text lines recognised per image.
 const MAX_LINES: usize = 300;
+/// Longest edge the detector processes in one pass before the picture is tiled.
+///
+/// The same bound the face detector uses: above it, downscaling the whole picture
+/// to the detection input would shrink small print below what DB can see, while a
+/// tile keeps it at roughly the input resolution.
+const DETECTION_SINGLE_PASS_MAX_EDGE: usize = 1600;
+/// Picture edge above which tiling is worth the extra detection passes.
+///
+/// A page rendered at 200 DPI is about 2200 px on its long edge; a single pass
+/// there still sees the same text scale the old 960 px render did, and tiling it
+/// would cut long lines for no detection gain. Screenshots and big photos are the
+/// pictures that actually lose small text to the single-pass downscale.
+const DETECTION_TILE_MIN_EDGE: usize = 2400;
+/// Most tiles per axis when a large picture is split.
+const MAX_DETECTION_TILES: usize = 3;
+/// Overlap between neighbouring tiles, as a fraction of a tile's size.
+///
+/// Two boxes cut by a horizontal boundary overlap by twice this fraction, so
+/// [`stitch_tiles`] can put the two halves back together.
+const DETECTION_TILE_OVERLAP: f32 = 0.2;
+/// Page-orientation confidence below which the other quarter turns are tried.
+///
+/// The four-class classifier is very accurate on text pages but can be unsure on
+/// a sparse page (a cover, a single line, a picture); when it is, the rotation
+/// with the most detected text wins instead.
+const ORIENTATION_MIN_SCORE: f32 = 0.9;
+/// Line-orientation confidence below which both directions are recognised.
+const LINE_ORIENTATION_MIN_SCORE: f32 = 0.8;
 /// Most text stored in the index, shared with the document extractor.
 const MAX_TEXT_BYTES: usize = crate::indexer::extract::MAX_INDEXED_CONTENT_BYTES;
+
+/// One detection result plus the tile that produced it.
+///
+/// The tile index and bounds are what let [`stitch_tiles`] tell a line cut by a
+/// boundary from two different lines that merely share a row.
+struct TileBox {
+    text_box: TextBox,
+    tile: (usize, usize),
+    bounds: (usize, usize, usize, usize),
+}
 
 /// Where the bytes of an image can be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +236,124 @@ impl Engine {
         ))
     }
 
+    /// Detect text boxes, splitting a large picture into overlapping tiles first.
+    ///
+    /// The single pass path is unchanged; the tiled path keeps small print at
+    /// roughly the detection input's scale instead of shrinking the whole picture.
+    /// Boxes are returned in full-image coordinates, boundary halves joined.
+    fn detect_boxes(
+        &mut self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        max_side: u32,
+    ) -> Result<Vec<TextBox>, String> {
+        let edge = width.max(height);
+        let grid = if edge <= DETECTION_TILE_MIN_EDGE {
+            1
+        } else {
+            edge.div_ceil(DETECTION_SINGLE_PASS_MAX_EDGE)
+                .clamp(1, MAX_DETECTION_TILES)
+        };
+        if grid == 1 {
+            let geometry = Geometry::new(width, height, max_side);
+            let tensor = det::tensor(rgb, width, height, geometry);
+            return self.detect(&tensor, geometry);
+        }
+
+        let base_w = width.div_ceil(grid);
+        let base_h = height.div_ceil(grid);
+        let overlap_w = (base_w as f32 * DETECTION_TILE_OVERLAP).round() as usize;
+        let overlap_h = (base_h as f32 * DETECTION_TILE_OVERLAP).round() as usize;
+        let mut boxes = Vec::new();
+        for gy in 0..grid {
+            for gx in 0..grid {
+                let x0 = gx.saturating_mul(base_w).saturating_sub(overlap_w);
+                let y0 = gy.saturating_mul(base_h).saturating_sub(overlap_h);
+                let x1 = ((gx + 1).saturating_mul(base_w) + overlap_w).min(width);
+                let y1 = ((gy + 1).saturating_mul(base_h) + overlap_h).min(height);
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                let tile = crop_rgb(rgb, width, height, x0, y0, x1, y1);
+                let (tile_width, tile_height) = (x1 - x0, y1 - y0);
+                let geometry = Geometry::new(tile_width, tile_height, max_side);
+                let tensor = det::tensor(&tile, tile_width, tile_height, geometry);
+                for mut text_box in self.detect(&tensor, geometry)? {
+                    translate_quad(&mut text_box.quad, x0 as f32, y0 as f32);
+                    boxes.push(TileBox {
+                        text_box,
+                        tile: (gx, gy),
+                        bounds: (x0, y0, x1, y1),
+                    });
+                }
+            }
+        }
+        Ok(stitch_tiles(boxes))
+    }
+
+    /// Pick the quarter turn that puts the most text upright.
+    ///
+    /// Detection runs on a small probe rather than the full raster: the four
+    /// rotations only need to rank each other, and the winning turn is then
+    /// applied to the full picture once. `classifier` wins a tie.
+    fn best_rotation(
+        &mut self,
+        rgb: &image::RgbImage,
+        max_side: u32,
+        classifier: orientation::Rotation,
+    ) -> Result<Option<orientation::Rotation>, String> {
+        let (width, height) = rgb.dimensions();
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        let mut probe = rgb.clone();
+        let edge = width.max(height);
+        if edge > max_side {
+            let geometry = Geometry::new(width as usize, height as usize, max_side);
+            probe = image::imageops::resize(
+                &probe,
+                geometry.width as u32,
+                geometry.height as u32,
+                image::imageops::FilterType::Triangle,
+            );
+        }
+        let mut best: Option<(orientation::Rotation, f32)> = None;
+        for rotation in [
+            orientation::Rotation::Upright,
+            orientation::Rotation::Ccw90,
+            orientation::Rotation::Ccw180,
+            orientation::Rotation::Ccw270,
+        ] {
+            let turned = rotation.upright(probe.clone());
+            let (probe_width, probe_height) = turned.dimensions();
+            let geometry = Geometry::new(probe_width as usize, probe_height as usize, max_side);
+            let tensor = det::tensor(
+                turned.as_raw(),
+                probe_width as usize,
+                probe_height as usize,
+                geometry,
+            );
+            let boxes = self.detect(&tensor, geometry)?;
+            let score: f32 = boxes.iter().map(|text_box| text_box.score).sum();
+            let better = match best {
+                None => true,
+                Some((current, current_score)) => {
+                    score > current_score
+                        || (score == current_score
+                            && rotation == classifier
+                            && current != classifier)
+                }
+            };
+            if better {
+                best = Some((rotation, score));
+            }
+        }
+        Ok(best
+            .filter(|(_, score)| *score > 0.0)
+            .map(|(rotation, _)| rotation))
+    }
+
     fn recognize(&mut self, crop: &Crop, min_score: f32) -> Result<Option<rec::Decoded>, String> {
         let bucket = rec::bucket_for(rec::target_width(crop));
         let tensor = rec::tensor(crop, bucket);
@@ -262,14 +418,33 @@ impl Recognizer {
         let options = options.normalized();
 
         let orientation_tensor = orientation::tensor(rgb.as_raw(), width, height);
-        let (rotation, _score) = self.engine.classify_orientation(&orientation_tensor)?;
-        let rgb = rotation.upright(rgb);
-        let width = rgb.width() as usize;
-        let height = rgb.height() as usize;
-        let geometry = Geometry::new(width, height, options.max_side);
-
-        let tensor = det::tensor(rgb.as_raw(), width, height, geometry);
-        let boxes = self.engine.detect(&tensor, geometry)?;
+        let (classifier_rotation, orientation_score) =
+            self.engine.classify_orientation(&orientation_tensor)?;
+        let chosen = if orientation_score < ORIENTATION_MIN_SCORE {
+            self.engine
+                .best_rotation(&rgb, options.max_side, classifier_rotation)?
+                .unwrap_or(classifier_rotation)
+        } else {
+            classifier_rotation
+        };
+        let mut rgb = chosen.upright(rgb);
+        let mut width = rgb.width() as usize;
+        let mut height = rgb.height() as usize;
+        let mut boxes = self
+            .engine
+            .detect_boxes(rgb.as_raw(), width, height, options.max_side)?;
+        if boxes.is_empty()
+            && orientation_score >= ORIENTATION_MIN_SCORE
+            && let Some(retry) = self.engine.best_rotation(&rgb, options.max_side, chosen)?
+            && retry != chosen
+        {
+            rgb = retry.upright(rgb);
+            width = rgb.width() as usize;
+            height = rgb.height() as usize;
+            boxes = self
+                .engine
+                .detect_boxes(rgb.as_raw(), width, height, options.max_side)?;
+        }
 
         let mut lines = Vec::new();
         for text_box in boxes.into_iter().take(MAX_LINES) {
@@ -277,9 +452,20 @@ impl Recognizer {
                 continue;
             };
             let tensor = line_orientation::tensor(crop.rgb.as_slice(), crop.width, crop.height);
-            let (turn, _score) = self.engine.classify_line_orientation(&tensor)?;
+            let (turn, turn_score) = self.engine.classify_line_orientation(&tensor)?;
             let crop = turn.upright(crop);
-            if let Some(decoded) = self.engine.recognize(&crop, options.min_score)? {
+            let mut decoded = self.engine.recognize(&crop, options.min_score)?;
+            if turn_score < LINE_ORIENTATION_MIN_SCORE {
+                let flipped = crop::flip_180(crop);
+                if let Some(candidate) = self.engine.recognize(&flipped, options.min_score)?
+                    && decoded
+                        .as_ref()
+                        .is_none_or(|current| candidate.score > current.score)
+                {
+                    decoded = Some(candidate);
+                }
+            }
+            if let Some(decoded) = decoded {
                 lines.push(layout::Line {
                     text: decoded.text,
                     quad: text_box.quad,
@@ -336,6 +522,199 @@ pub fn probe() -> Result<usize, String> {
     Ok(0)
 }
 
+/// Copy a sub-rectangle of an RGB buffer.
+fn crop_rgb(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> Vec<u8> {
+    let stride = (x1 - x0) * 3;
+    let mut out = Vec::with_capacity(stride * (y1 - y0));
+    for y in y0..y1 {
+        let start = (y * width + x0) * 3;
+        out.extend_from_slice(&rgb[start..start + stride]);
+    }
+    let _ = height;
+    out
+}
+
+fn translate_quad(quad: &mut det::Quad, x: f32, y: f32) {
+    for point in &mut quad.points {
+        point.x += x;
+        point.y += y;
+    }
+}
+
+/// Bounds of a quad, used only for joining and deduplicating tile boxes.
+fn quad_bounds(quad: det::Quad) -> (f32, f32, f32, f32) {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for point in quad.points {
+        min_x = min_x.min(point.x);
+        max_x = max_x.max(point.x);
+        min_y = min_y.min(point.y);
+        max_y = max_y.max(point.y);
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+/// Union of two axis-aligned boxes as a quad, top-left first.
+fn union_quad(a: det::Quad, b: det::Quad) -> det::Quad {
+    let (ax0, ay0, ax1, ay1) = quad_bounds(a);
+    let (bx0, by0, bx1, by1) = quad_bounds(b);
+    let (x0, y0, x1, y1) = (ax0.min(bx0), ay0.min(by0), ax1.max(bx1), ay1.max(by1));
+    det::Quad {
+        points: [
+            det::Point { x: x0, y: y0 },
+            det::Point { x: x1, y: y0 },
+            det::Point { x: x1, y: y1 },
+            det::Point { x: x0, y: y1 },
+        ],
+    }
+}
+
+/// Join boxes that a tile boundary cut in half, then drop overlap duplicates.
+///
+/// A text line crossing a horizontal tile boundary is detected as a left half in
+/// one tile and a right half in the neighbour; their overlap makes the union the
+/// whole line. Lines wholly inside the overlap are duplicates, not halves, and
+/// the IoU pass keeps one of them.
+fn stitch_tiles(mut boxes: Vec<TileBox>) -> Vec<TextBox> {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        'outer: for left in 0..boxes.len() {
+            for right in 0..boxes.len() {
+                if left == right {
+                    continue;
+                }
+                if !halves_of_one_line(&boxes[left], &boxes[right]) {
+                    continue;
+                }
+                let union = union_quad(boxes[left].text_box.quad, boxes[right].text_box.quad);
+                boxes[left].text_box.quad = union;
+                boxes[left].text_box.score =
+                    boxes[left].text_box.score.max(boxes[right].text_box.score);
+                boxes.swap_remove(right);
+                changed = true;
+                break 'outer;
+            }
+        }
+    }
+
+    let mut boxes: Vec<TextBox> = boxes.into_iter().map(|entry| entry.text_box).collect();
+    // Larger first: the box a tile cut short is contained in the full one, and the
+    // full one is worth keeping regardless of its slightly lower score.
+    boxes.sort_by(|a, b| {
+        let (a_area, b_area) = (quad_area(a.quad), quad_area(b.quad));
+        b_area
+            .partial_cmp(&a_area)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+    let mut kept: Vec<TextBox> = Vec::with_capacity(boxes.len());
+    for text_box in boxes {
+        let bounds = quad_bounds(text_box.quad);
+        let duplicate = kept.iter().any(|other| {
+            let other_bounds = quad_bounds(other.quad);
+            iou(bounds, other_bounds) > 0.5
+                || containment(bounds, other_bounds) > 0.55
+                || (contains_center(other_bounds, bounds)
+                    && quad_rect_area(bounds) < 0.85 * quad_rect_area(other_bounds))
+        });
+        if !duplicate {
+            kept.push(text_box);
+        }
+    }
+    // The caller caps the line count by score, so undo the area ordering.
+    kept.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    kept
+}
+
+/// Whether `right` is the other half of the line `left` starts.
+fn halves_of_one_line(left: &TileBox, right: &TileBox) -> bool {
+    // Only a horizontal neighbour, in the same tile row, can hold the other half.
+    if left.tile.1 != right.tile.1 || right.tile.0 != left.tile.0 + 1 {
+        return false;
+    }
+    let (_, ly0, lx1, ly1) = quad_bounds(left.text_box.quad);
+    let (rx0, ry0, _, ry1) = quad_bounds(right.text_box.quad);
+    let overlap_y = (ly1.min(ry1) - ly0.max(ry0)).max(0.0);
+    let height = (ly1 - ly0).min(ry1 - ry0);
+    if height <= 0.0 || overlap_y < 0.5 * height {
+        return false;
+    }
+    // The left box has to end at its tile's right edge and the right box has to
+    // start at its tile's left edge; otherwise they are two different lines in
+    // the overlap region rather than halves of one. The tolerance covers the
+    // detector trimming a few pixels off a clipped line.
+    const EDGE_TOLERANCE: f32 = 8.0;
+    let touches_right = lx1 >= left.bounds.2 as f32 - EDGE_TOLERANCE;
+    let touches_left = rx0 <= right.bounds.0 as f32 + EDGE_TOLERANCE;
+    // Halves overlap in the tile-overlap band; two different boxes on one row
+    // normally have a gap between them.
+    let joined = rx0 < lx1 - 1.0;
+    touches_right && touches_left && joined
+}
+
+fn quad_area(quad: det::Quad) -> f32 {
+    let (x0, y0, x1, y1) = quad_bounds(quad);
+    (x1 - x0).max(0.0) * (y1 - y0).max(0.0)
+}
+
+/// How much of the smaller rectangle the intersection covers.
+///
+/// A line clipped by a tile edge is contained in the full detection of the same
+/// line from the neighbouring tile; their IoU can stay below the duplicate
+/// threshold because the clipped box is much shorter.
+fn containment(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> f32 {
+    let intersection =
+        (a.2.min(b.2) - a.0.max(b.0)).max(0.0) * (a.3.min(b.3) - a.1.max(b.1)).max(0.0);
+    let smaller = quad_rect_area(a).min(quad_rect_area(b));
+    if smaller <= 0.0 {
+        0.0
+    } else {
+        intersection / smaller
+    }
+}
+
+/// Whether `a`'s centre falls inside `b`.
+fn contains_center(b: (f32, f32, f32, f32), a: (f32, f32, f32, f32)) -> bool {
+    let cx = (a.0 + a.2) / 2.0;
+    let cy = (a.1 + a.3) / 2.0;
+    cx >= b.0 && cx <= b.2 && cy >= b.1 && cy <= b.3
+}
+
+fn quad_rect_area(rect: (f32, f32, f32, f32)) -> f32 {
+    (rect.2 - rect.0).max(0.0) * (rect.3 - rect.1).max(0.0)
+}
+
+fn iou(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> f32 {
+    let intersection =
+        (a.2.min(b.2) - a.0.max(b.0)).max(0.0) * (a.3.min(b.3) - a.1.max(b.1)).max(0.0);
+    let area = |rect: (f32, f32, f32, f32)| (rect.2 - rect.0).max(0.0) * (rect.3 - rect.1).max(0.0);
+    let union = area(a) + area(b) - intersection;
+    if union <= 0.0 {
+        0.0
+    } else {
+        intersection / union
+    }
+}
+
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     if index >= text.len() {
         return text.len();
@@ -369,6 +748,65 @@ mod tests {
         .normalized();
         assert_eq!(options.min_score, 1.0);
         assert_eq!(options.max_side, 320);
+    }
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> det::Quad {
+        det::Quad {
+            points: [
+                det::Point { x: x0, y: y0 },
+                det::Point { x: x1, y: y0 },
+                det::Point { x: x1, y: y1 },
+                det::Point { x: x0, y: y1 },
+            ],
+        }
+    }
+
+    fn tiled(
+        text_box: det::Quad,
+        tile: (usize, usize),
+        bounds: (usize, usize, usize, usize),
+    ) -> TileBox {
+        TileBox {
+            text_box: TextBox {
+                quad: text_box,
+                score: 0.9,
+            },
+            tile,
+            bounds,
+        }
+    }
+
+    #[test]
+    fn the_two_halves_of_a_cut_line_are_stitched() {
+        let left = tiled(rect(0.0, 10.0, 100.0, 30.0), (0, 0), (0, 0, 100, 100));
+        let right = tiled(rect(80.0, 10.0, 200.0, 30.0), (1, 0), (80, 0, 200, 100));
+        let boxes = stitch_tiles(vec![left, right]);
+        assert_eq!(boxes.len(), 1);
+        let (x0, y0, x1, y1) = quad_bounds(boxes[0].quad);
+        assert_eq!((x0, y0, x1, y1), (0.0, 10.0, 200.0, 30.0));
+    }
+
+    #[test]
+    fn overlapping_duplicates_keep_one_box() {
+        let first = tiled(rect(10.0, 10.0, 110.0, 30.0), (0, 0), (0, 0, 200, 100));
+        let second = tiled(rect(11.0, 10.0, 111.0, 30.0), (1, 0), (0, 0, 200, 100));
+        let boxes = stitch_tiles(vec![first, second]);
+        assert_eq!(boxes.len(), 1);
+    }
+
+    #[test]
+    fn neighbouring_lines_are_not_stitched() {
+        let top = tiled(rect(0.0, 10.0, 90.0, 25.0), (0, 0), (0, 0, 100, 100));
+        let bottom = tiled(rect(80.0, 40.0, 200.0, 55.0), (1, 0), (80, 0, 200, 100));
+        let boxes = stitch_tiles(vec![top, bottom]);
+        assert_eq!(boxes.len(), 2);
+    }
+
+    #[test]
+    fn a_sub_rectangle_is_copied_row_by_row() {
+        let rgb = [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        let copied = crop_rgb(&rgb, 2, 2, 1, 0, 2, 2);
+        assert_eq!(copied, vec![3, 4, 5, 9, 10, 11]);
     }
 
     #[test]

@@ -11,17 +11,21 @@ limits. This page records the implementation details behind that behaviour.
 There is no reliable document-level "scanned PDF" flag, so Nanofile decides per page:
 
 - `lopdf` extracts the page's text layer. A page with at least 32 non-whitespace
-  characters is a text page and keeps that text.
-- A page below that threshold is scan-like. The confined OCR worker renders it with
-  the pure-Rust `hayro` rasterizer and reads it with PP-OCRv6.
-- The two kinds are merged back in page order. Text pages keep their text layer; scan
-  pages use the OCR text, falling back to the short text layer when OCR finds nothing.
+  characters is normally a text page and keeps that text. A layer with a high share
+  of replacement, private-use or control characters, or one that is mostly
+  non-alphanumeric, is treated as broken and the page as scan-like instead.
+- A page below the threshold, or with a broken layer, is scan-like. The confined OCR
+  worker renders it with the pure-Rust `hayro` rasterizer and reads it with PP-OCRv6.
+- The two kinds are merged back in page order. A plausible text page keeps its text
+  layer; on a scan page a plausible short layer is kept and the OCR lines that are
+  not already there are appended, while a broken layer is replaced by the OCR text.
+  When OCR finds nothing, the text layer is kept.
 
 A PDF whose text layer was produced by an earlier OCR pass is trusted as text when
-each page reaches the threshold, and is not OCR'd again. A text-heavy page with an
-illustration also counts as a text page; words inside the illustration are not read.
-That is a deliberate trade-off: there is no producer check, image-count heuristic or
-separate flag.
+each page reaches the threshold and its layer is not broken; it is not OCR'd again.
+A text-heavy page with an illustration also counts as a text page; words inside the
+illustration are not read. That is a deliberate trade-off: there is no producer
+check, image-count heuristic or separate flag.
 
 Pages that contain only vector lettering and no text layer are not guaranteed: the
 renderer is built without embedded fonts, so such a page may render without readable
@@ -37,15 +41,27 @@ glyphs. The target is raster scan pages.
   150-second soft deadline (below the profile's 180-second hard timeout) or the 8 MiB
   text cap. A long scan is indexed partially; the remaining pages wait for a re-index,
   not a later backfill pass.
+- Scan pages are rasterised at 200 DPI, independently of `max_side`: the detector
+  sees a downscaled copy, while the recognition crops come from the 200-DPI raster.
+  The raster is capped at 40 megapixels (the same budget as a decoded image); a page
+  larger than that is rendered at a smaller scale instead of being skipped.
+- Pictures whose long edge exceeds 2400 px are split into up to 3x3 overlapping tiles
+  for detection, and boxes a tile boundary cut in half are joined again before
+  recognition. This keeps small print in a large screenshot or photo at roughly the
+  detection input's scale; a page rendered at 200 DPI (about 2200 px on its long
+  edge) is not tiled.
 - PNG, JPEG, WebP, BMP, GIF, TIFF and ICO are decoded in the OCR worker. HEIC, HEIF and
   AVIF are decoded to a still frame through the configured `storage.ffmpeg_path`
   first.
 - One image may be at most 32 MiB, and at most 300 text lines are recognised per image
   or PDF page. The text is capped at the same 8 MiB as document extraction.
 - A four-class model turns a page that was scanned or photographed a quarter turn off
-  upright (90°, 180° or 270°). A two-class model flips an individual upside-down text
-  line. Other angles, handwriting, very small print, low-contrast photos and decorative
-  fonts reduce accuracy.
+  upright (90°, 180° or 270°). When its score is below 0.9, the other quarter turns
+  are ranked by how much text they detect and the winner is used instead. A two-class
+  model flips an individual upside-down text line; below a score of 0.8 both
+  directions are recognised and the more confident decoding wins. Other angles,
+  handwriting, very small print, low-contrast photos and decorative fonts reduce
+  accuracy.
 - Multi-column pages are read in a simple top-to-bottom order. Search is not affected,
   but the order in a highlight may differ from the page.
 - Videos, images embedded in Office documents and archived files are not OCR'd.

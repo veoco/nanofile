@@ -1013,15 +1013,101 @@ impl IndexService {
 ///
 /// There is no reliable PDF-level "scanned" flag: an image-only scan has no text
 /// operators, while a digital document has many. A page below this threshold is
-/// rendered and read by OCR; a page at or above it keeps its text layer.
+/// rendered and read by OCR; a page at or above it keeps its text layer unless
+/// that layer looks broken.
 const PDF_PAGE_TEXT_MIN_CHARS: usize = 32;
 
-/// Whether a page's text layer is small enough that the page is probably a scan.
+/// Whether a page's text layer should be replaced/merged by OCR.
+///
+/// A short layer is the obvious scan signature. A long layer can still be a scan
+/// with a watermark, or the unusable text an earlier OCR pass embedded; there the
+/// replacement character, private-use and control-character densities, and a
+/// layer that is mostly non-alphanumeric, are the signals available without
+/// rendering the page first. A suspicious layer is OCR'd and then discarded in
+/// favour of the OCR text (`merge_page_text`); a plausible short layer is kept
+/// beside the OCR text.
 fn pdf_page_is_scan_like(text: &str) -> bool {
-    text.chars()
+    let non_whitespace = text
+        .chars()
         .filter(|character| !character.is_whitespace())
-        .count()
-        < PDF_PAGE_TEXT_MIN_CHARS
+        .count();
+    if non_whitespace < PDF_PAGE_TEXT_MIN_CHARS {
+        return true;
+    }
+    let suspicious = text
+        .chars()
+        .filter(|character| is_broken_layer_char(*character))
+        .count();
+    if suspicious * 8 >= non_whitespace {
+        return true;
+    }
+    let meaningful = text
+        .chars()
+        .filter(|character| character.is_alphanumeric())
+        .count();
+    meaningful * 2 < non_whitespace
+}
+
+/// Characters a PDF text layer carries when its font encoding or producer is broken.
+fn is_broken_layer_char(character: char) -> bool {
+    character == '\u{FFFD}'
+        || matches!(character,
+            '\u{E000}'..='\u{F8FF}'
+            | '\u{F0000}'..='\u{FFFFD}'
+            | '\u{100000}'..='\u{10FFFD}')
+        || (character.is_control() && !character.is_whitespace())
+}
+
+/// Merge the OCR text of a candidate page into its text layer.
+///
+/// A broken layer is replaced: keeping its private-use soup would only add noise
+/// to the index. A plausible layer is kept and the OCR lines that are not already
+/// there are appended, so a stamped word or a caption that OCR missed survives.
+fn merge_page_text(layer: &str, ocr: &str) -> String {
+    if ocr.trim().is_empty() {
+        return layer.to_string();
+    }
+    if layer.trim().is_empty() || pdf_page_is_scan_like(layer) && text_layer_is_broken(layer) {
+        return ocr.to_string();
+    }
+    let mut merged = layer.to_string();
+    for line in ocr.lines() {
+        let line = line.trim();
+        if !line.is_empty() && !merged.contains(line) {
+            if !merged.is_empty() {
+                merged.push('\n');
+            }
+            merged.push_str(line);
+        }
+    }
+    merged
+}
+
+/// Whether a long text layer is broken enough that OCR should replace it.
+///
+/// This is the replacement half of [`pdf_page_is_scan_like`]: a page can be
+/// scan-like because it is short (keep the short layer beside the OCR text) or
+/// because its long layer is broken (do not keep it).
+fn text_layer_is_broken(text: &str) -> bool {
+    let non_whitespace = text
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .count();
+    if non_whitespace < PDF_PAGE_TEXT_MIN_CHARS {
+        return false;
+    }
+    let suspicious = text
+        .chars()
+        .filter(|character| is_broken_layer_char(*character))
+        .count();
+    if suspicious * 8 >= non_whitespace {
+        return true;
+    }
+    let meaningful = text
+        .chars()
+        .filter(|character| character.is_alphanumeric())
+        .count();
+    meaningful * 2 < non_whitespace
 }
 
 /// Merge OCR text back into the page texts, then apply the document text rules.
@@ -1045,7 +1131,7 @@ fn merge_pdf_pages(mut pages: Vec<String>, candidates: &[u32], ocr: &str) -> ext
         else {
             continue;
         };
-        *page = (*text).to_string();
+        *page = merge_page_text(page, text);
     }
     extract::finish(pages.join("\n"))
 }
@@ -1345,7 +1431,17 @@ mod tests {
     }
 
     #[test]
-    fn ocr_pages_replace_candidates_and_keep_empty_fallbacks() {
+    fn a_broken_long_layer_is_scan_like() {
+        let broken = "\u{FFFD}".repeat(40);
+        assert!(pdf_page_is_scan_like(&broken));
+        let private = "\u{E000}".repeat(40);
+        assert!(pdf_page_is_scan_like(&private));
+        // Symbols with no letters or digits are the other broken-layer signal.
+        assert!(pdf_page_is_scan_like(&"#@$%^&*()-=+[]{};:,.<>/?".repeat(3)));
+    }
+
+    #[test]
+    fn ocr_pages_replace_candidates_and_keep_short_fallbacks() {
         let pages = vec!["typed".to_string(), "".to_string(), "caption".to_string()];
         let merged = merge_pdf_pages(pages, &[2, 3], "scanned\u{1e}");
         let extract::Extracted::Text(text) = merged else {
@@ -1353,10 +1449,21 @@ mod tests {
         };
         let typed = text.find("typed").expect("the text page survives");
         let scanned = text.find("scanned").expect("the OCR page is merged");
-        let caption = text
-            .find("caption")
-            .expect("the empty OCR field falls back");
+        let caption = text.find("caption").expect("the short layer is kept");
         assert!(typed < scanned && scanned < caption, "{text:?}");
+    }
+
+    #[test]
+    fn merge_keeps_a_short_layer_and_appends_only_new_lines() {
+        let merged = merge_page_text("Page 1", "Page 1\nrecognised text");
+        assert_eq!(merged, "Page 1\nrecognised text");
+    }
+
+    #[test]
+    fn merge_replaces_a_broken_layer() {
+        let broken = "\u{FFFD}".repeat(40);
+        assert_eq!(merge_page_text(&broken, "recognised"), "recognised");
+        assert_eq!(merge_page_text("short", ""), "short");
     }
 
     #[test]

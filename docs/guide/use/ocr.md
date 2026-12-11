@@ -33,7 +33,8 @@ the reference.
   indexed. Raise it to drop noisy lines; lower it to keep faint print.
 - `max_side` is the longest edge the detector resizes a page to, rounded to the
   nearest multiple of 32 (320–1600). Larger values read smaller print and cost
-  more CPU.
+  more CPU. PDF scan pages are rasterised at 200 DPI independently of this value;
+  the knob sizes the detector's copy and its CPU cost.
 
 Before detection, a small four-class model classifies the page orientation and
 turns a scanned or photographed page upright; the page may be off by 0°, 90°, 180°
@@ -51,9 +52,12 @@ one with no text is not re-read on every pass.
 ## How a PDF is handled
 
 There is no reliable document-level "scanned PDF" flag. Nanofile decides **per
-page**: a page with at least 32 non-whitespace characters keeps its text layer; a
-page below that threshold is rendered and read by OCR. The two kinds are merged back
-in page order, and a short text layer is used as a fallback when OCR finds nothing.
+page**: a page with at least 32 non-whitespace characters normally keeps its text
+layer; a page below that threshold, or one whose text layer looks broken (mostly
+replacement, private-use or control characters), is rendered and read by OCR. The
+two kinds are merged back in page order. On a scan page a plausible short text layer
+is kept beside the OCR text, a broken layer is replaced, and when OCR finds nothing
+the text layer is used as the fallback.
 
 The full classification rules, the renderer limits and the model details are in
 [OCR internals](/dev/ocr).
@@ -79,8 +83,9 @@ the library, or use `POST /api/reindex/`).
   per image or PDF page. The text is capped at the same 8 MiB as document
   extraction.
 - An image may decode to at most 40 megapixels; a larger one is treated as
-  having no text, not as a retryable failure. A rendered PDF page may be at most
-  64 megapixels.
+  having no text, not as a retryable failure. A rendered PDF page is rasterised at
+  200 DPI and capped at the same 40-megapixel budget; a page larger than that is
+  rendered at a smaller scale.
 - A PDF is read whole, at most 32 MiB. Its text layer is limited by the existing
   2000-page extraction cap. There is no separate OCR page cap: the worker
   renders candidate pages until the 150-second soft deadline (below the
@@ -88,8 +93,14 @@ the library, or use `POST /api/reindex/`).
   therefore indexed partially; the remaining pages wait for a re-index, not a
   later backfill pass.
 - Pages turned by 90°, 180° or 270°, and individual upside-down text lines, are
-  corrected before recognition. Other angles, handwriting, very small print,
-  low-contrast photos and decorative fonts reduce accuracy.
+  corrected before recognition. When the page-orientation model is unsure, the
+  other quarter turns are tried and the one that finds the most text wins; an
+  uncertain line is read in both directions and the more confident result is kept.
+  Other angles, handwriting, very small print, low-contrast photos and decorative
+  fonts reduce accuracy.
+- A large picture (long edge over 2400 px) is detected in up to 3x3 overlapping
+  tiles, so small print in a screenshot or high-resolution photo is not lost to
+  the detection downscale.
 - Multi-column pages are read in a simple top-to-bottom order. Search is not
   affected, but the order in a highlight may differ from the page.
 - Videos, images embedded in Office documents and archived files are **not**
@@ -128,10 +139,10 @@ the Seafile OCR feature or create the Seafile metadata records.
   `ocr.enabled` are on, and that the sandbox is on. See
   [Sandbox](/guide/admin/sandbox); the OCR band shows whether this host can load
   the models.
-- **A scanned PDF is not read.** A page is only treated as a scan when it has
-  fewer than 32 non-whitespace characters; a text layer, even a poor one, is
-  trusted. A scan page with no text layer should be read; check that the file is
-  under 32 MiB and that the sandbox is on.
+- **A scanned PDF is not read.** A page is treated as a scan when it has fewer
+  than 32 non-whitespace characters or its text layer looks broken; a plausible
+  layer is trusted and kept. A scan page with no text layer should be read; check
+  that the file is under 32 MiB and that the sandbox is on.
 - **A very large image is not searchable.** An image that decodes to more than
   40 megapixels is treated as having no text and is not retried; resize it and
   upload a smaller copy.

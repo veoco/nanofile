@@ -9,6 +9,7 @@ use super::det::Quad;
 use super::resample::sample_rgb;
 
 /// An RGB crop and its size.
+#[derive(Clone)]
 pub(crate) struct Crop {
     pub rgb: Vec<u8>,
     pub width: usize,

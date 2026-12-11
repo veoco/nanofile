@@ -354,3 +354,7 @@ path = "tests/misc.rs"
 [[test]]
 name = "capabilities"
 path = "tests/capabilities.rs"
+
+[[test]]
+name = "ocr_quality"
+path = "tests/ocr_quality.rs"

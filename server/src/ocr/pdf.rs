@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::{Pixels, peniko::ImageAlphaType};
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use super::OcrOptions;
@@ -24,13 +25,22 @@ use crate::indexer::extract::{MAX_INDEXED_CONTENT_BYTES, guard, reason};
 /// already read reach the parent instead of dying with a killed child.
 pub const PDF_OCR_SOFT_DEADLINE: Duration = Duration::from_secs(150);
 
+/// DPI the scan pages are rasterised at before detection downsizes them.
+///
+/// This is deliberately independent of `max_side`: the detector sees a smaller
+/// copy, while the recognition crops come from this raster. At 960 the render was
+/// about 82 DPI for A4, so a 10 pt line reached the recogniser as an 11 px image
+/// upscaled to 48 px. 200 DPI gives it roughly 28 px before the same resize.
+const RENDER_DPI: f32 = 200.0;
+
 /// Most pixels one rendered page may produce.
 ///
-/// The sandbox bounds the child, but a page whose dimensions are both below
-/// `u16::MAX` (the per-dimension check) can still ask for ~17 GB with a scale of
-/// 0.05. A cap on the product keeps an absurd page a skipped page instead of an
-/// allocation that only the child's memory limit answers.
-const MAX_PAGE_PIXELS: f32 = 64_000_000.0;
+/// The sandbox bounds the child, but the page-pixel budget also has to match the
+/// decoder budget the recogniser enforces: a render above it would be rejected
+/// after paying for the raster. The cap also keeps a page whose dimensions are
+/// both below `u16::MAX` from asking for an allocation only the child's memory
+/// limit answers.
+const MAX_RENDER_PIXELS: f32 = crate::ocr::MAX_DECODED_PIXELS as f32;
 
 /// Why a PDF request produced no page text.
 #[derive(Debug)]
@@ -160,20 +170,9 @@ fn render_page<'a>(
     render_settings: &RenderSettings,
 ) -> PageOutcome {
     let (width, height) = page.render_dimensions();
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+    let Some(scale) = render_scale(width, height) else {
         return PageOutcome::RenderFailed;
-    }
-    let long_edge = width.max(height);
-    let scale = (options.max_side as f32 / long_edge).clamp(0.05, 4.0);
-    let (scaled_width, scaled_height) = (width * scale, height * scale);
-    if scaled_width < 1.0
-        || scaled_height < 1.0
-        || scaled_width > f32::from(u16::MAX)
-        || scaled_height > f32::from(u16::MAX)
-        || scaled_width * scaled_height > MAX_PAGE_PIXELS
-    {
-        return PageOutcome::RenderFailed;
-    }
+    };
 
     let pixmap = render(
         page,
@@ -186,24 +185,10 @@ fn render_page<'a>(
             bg_color: WHITE,
         },
     );
-    let png = match pixmap.into_png() {
-        Ok(png) => png,
-        Err(error) => {
-            tracing::debug!("pdf ocr: cannot encode a rendered page: {error}");
-            return PageOutcome::RenderFailed;
-        }
+    let image = match pixmap_image(pixmap) {
+        Some(image) => image,
+        None => return PageOutcome::RenderFailed,
     };
-    let image = match image::load_from_memory(&png) {
-        Ok(image) => image,
-        Err(error) => {
-            tracing::debug!("pdf ocr: cannot decode a rendered page: {error}");
-            return PageOutcome::RenderFailed;
-        }
-    };
-    if crate::ocr::pixel_budget_exceeded(&image) {
-        tracing::debug!("pdf ocr: rendered page is over the decode budget");
-        return PageOutcome::RenderFailed;
-    }
     if recognizer.is_none() {
         match Recognizer::new() {
             Ok(new) => *recognizer = Some(new),
@@ -216,6 +201,51 @@ fn render_page<'a>(
     match recognizer.recognize(&image, options) {
         Ok(text) => PageOutcome::Text(text),
         Err(error) => PageOutcome::Unavailable(error),
+    }
+}
+
+/// Scale a page is rendered at: [`RENDER_DPI`], capped by the raster budgets.
+///
+/// Returns `None` for dimensions the renderer cannot express (the pixmap uses
+/// `u16` sides) or a scale that would fall below the renderer's floor.
+fn render_scale(width: f32, height: f32) -> Option<f32> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let mut scale = RENDER_DPI / 72.0;
+    scale = scale.min((MAX_RENDER_PIXELS / (width * height)).sqrt());
+    scale = scale.min(f32::from(u16::MAX) / width.max(height));
+    let (scaled_width, scaled_height) = (width * scale, height * scale);
+    if !(0.05..=4.0).contains(&scale)
+        || scaled_width < 1.0
+        || scaled_height < 1.0
+        || scaled_width > f32::from(u16::MAX)
+        || scaled_height > f32::from(u16::MAX)
+    {
+        return None;
+    }
+    Some(scale)
+}
+
+/// Turn the rendered pixmap into the RGB image the recogniser takes.
+///
+/// The pixmap is already the decoded bitmap; going through PNG cost an encode
+/// and a decode per page and put a hard ceiling on how high the page could be
+/// rendered. The white background makes the pixmap opaque, so this is normally
+/// an RGB copy with no unpremultiply pass.
+fn pixmap_image(pixmap: hayro::vello_cpu::Pixmap) -> Option<image::DynamicImage> {
+    let width = u32::from(pixmap.width());
+    let height = u32::from(pixmap.height());
+    if width == 0 || height == 0 {
+        return None;
+    }
+    match pixmap.try_take_rgb8(ImageAlphaType::Alpha) {
+        Pixels::Rgb8(data) => {
+            image::RgbImage::from_raw(width, height, data).map(image::DynamicImage::ImageRgb8)
+        }
+        Pixels::Rgba8(data) => {
+            image::RgbaImage::from_raw(width, height, data).map(image::DynamicImage::ImageRgba8)
+        }
     }
 }
 
@@ -250,6 +280,22 @@ mod tests {
         assert_eq!(floor_char_boundary(text, 2), 1);
         assert_eq!(floor_char_boundary(text, 4), 4);
         assert_eq!(floor_char_boundary(text, 99), text.len());
+    }
+
+    #[test]
+    fn a_letter_page_renders_at_the_render_dpi() {
+        // 612x792 pt at 200 DPI: 1700x2200 px, long edge 2200.
+        let scale = render_scale(612.0, 792.0).expect("a letter page");
+        assert!((792.0 * scale - 2200.0).abs() < 1.0, "{}", 792.0 * scale);
+    }
+
+    #[test]
+    fn the_render_budget_caps_a_huge_page() {
+        // A 200x200 inch poster at 200 DPI would be 40 000 x 40 000 px; the
+        // pixel cap chooses a smaller scale instead of rejecting the page.
+        let scale = render_scale(14_400.0, 14_400.0).expect("a capped scale");
+        let pixels = 14_400.0 * scale * 14_400.0 * scale;
+        assert!(pixels <= MAX_RENDER_PIXELS + 1.0, "{pixels}");
     }
 
     #[test]
