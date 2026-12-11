@@ -6,7 +6,7 @@
 //! A tall, narrow quad (vertical text) is rotated a quarter turn first.
 
 use super::det::Quad;
-use super::resample::sample_rgb;
+use super::resample::{resize_rgb, sample_rgb};
 
 /// An RGB crop and its size.
 #[derive(Clone)]
@@ -71,6 +71,93 @@ pub(crate) fn warp(rgb: &[u8], width: usize, height: usize, quad: Quad) -> Optio
         width: crop_w,
         height: crop_h,
     })
+}
+
+/// Add vertical padding so a line clipped by the detector keeps its ascenders.
+///
+/// The fill colour is the average of the crop's border rows, which is the paper
+/// colour for a scan and the background colour for a screenshot.
+pub(crate) fn pad_vertical(crop: Crop, fraction: f32) -> Crop {
+    let padding = ((crop.height as f32 * fraction).round() as usize).max(1);
+    let width = crop.width;
+    let height = crop.height + padding * 2;
+    let mut rgb = vec![0u8; width * height * 3];
+    let mut border = [0u64; 3];
+    let mut count = 0u64;
+    for x in 0..width {
+        for y in [0, crop.height - 1] {
+            let offset = (y * width + x) * 3;
+            for channel in 0..3 {
+                border[channel] += u64::from(crop.rgb[offset + channel]);
+            }
+            count += 1;
+        }
+    }
+    let fill = border.map(|sum| (sum / count.max(1)) as u8);
+    for y in 0..height {
+        for x in 0..width {
+            let offset = (y * width + x) * 3;
+            let source = if y < padding || y >= padding + crop.height {
+                fill
+            } else {
+                let source_offset = ((y - padding) * width + x) * 3;
+                [
+                    crop.rgb[source_offset],
+                    crop.rgb[source_offset + 1],
+                    crop.rgb[source_offset + 2],
+                ]
+            };
+            rgb[offset] = source[0];
+            rgb[offset + 1] = source[1];
+            rgb[offset + 2] = source[2];
+        }
+    }
+    Crop { rgb, width, height }
+}
+
+/// Resample a crop, keeping its line aspect but changing its pixel size.
+pub(crate) fn resized(crop: &Crop, width: usize, height: usize) -> Crop {
+    Crop {
+        rgb: resize_rgb(&crop.rgb, crop.width, crop.height, width, height),
+        width,
+        height,
+    }
+}
+
+/// Unsharp mask: the recogniser sometimes reads a blurry line better when its
+/// edges are slightly enhanced, but the effect is not uniform, so callers only
+/// use it as a retry variant.
+pub(crate) fn sharpened(crop: &Crop) -> Crop {
+    let mut rgb = crop.rgb.clone();
+    for y in 0..crop.height {
+        for x in 0..crop.width {
+            let mut blurred = [0u32; 3];
+            let mut weight = 0u32;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let sx = (x as i32 + dx).clamp(0, crop.width as i32 - 1) as usize;
+                    let sy = (y as i32 + dy).clamp(0, crop.height as i32 - 1) as usize;
+                    let offset = (sy * crop.width + sx) * 3;
+                    for channel in 0..3 {
+                        blurred[channel] += u32::from(crop.rgb[offset + channel]);
+                    }
+                    weight += 1;
+                }
+            }
+            let offset = (y * crop.width + x) * 3;
+            for channel in 0..3 {
+                let original = i32::from(crop.rgb[offset + channel]);
+                let low = (blurred[channel] / weight) as i32;
+                let value = original + (original - low) / 2;
+                rgb[offset + channel] = value.clamp(0, 255) as u8;
+            }
+        }
+    }
+    Crop {
+        rgb,
+        width: crop.width,
+        height: crop.height,
+    }
 }
 
 /// Reverse the crop's pixels for an upside-down text line.
@@ -210,6 +297,46 @@ mod tests {
         let crop = warp(&rgb, width, height, quad).expect("crop");
         assert!(crop.width > 2 && crop.height > 2);
         assert_eq!(crop.rgb.len(), crop.width * crop.height * 3);
+    }
+
+    #[test]
+    fn vertical_padding_keeps_the_line_and_fills_with_the_border() {
+        let crop = Crop {
+            rgb: vec![10; 2 * 2 * 3],
+            width: 2,
+            height: 2,
+        };
+        let padded = pad_vertical(crop, 0.5);
+        assert_eq!((padded.width, padded.height), (2, 4));
+        assert_eq!(&padded.rgb[..6], &[10; 6]);
+        assert_eq!(&padded.rgb[18..], &[10; 6]);
+    }
+
+    #[test]
+    fn a_resized_crop_keeps_its_shape() {
+        let crop = Crop {
+            rgb: vec![128; 4 * 2 * 3],
+            width: 4,
+            height: 2,
+        };
+        let resized = resized(&crop, 8, 4);
+        assert_eq!((resized.width, resized.height), (8, 4));
+        assert_eq!(resized.rgb.len(), 8 * 4 * 3);
+    }
+
+    #[test]
+    fn sharpening_keeps_dimensions_and_clamps_pixels() {
+        let crop = Crop {
+            rgb: vec![0, 0, 0, 255, 255, 255, 0, 0, 0, 255, 255, 255]
+                .into_iter()
+                .flat_map(|value| [value; 3])
+                .collect(),
+            width: 2,
+            height: 2,
+        };
+        let sharp = sharpened(&crop);
+        assert_eq!((sharp.width, sharp.height), (2, 2));
+        assert_eq!(sharp.rgb.len(), crop.rgb.len());
     }
 
     #[test]

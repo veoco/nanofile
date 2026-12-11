@@ -26,8 +26,10 @@ pub(crate) mod pdf;
 /// Bumping this makes the backfill re-extract files it already processed. `1`
 /// was plain text only, with no version recorded; `2` covers text, PDF and
 /// Office; `3` re-reads images and scan pages with the higher-resolution render,
-/// tiled detection and quality-checked PDF page classification.
-pub const EXTRACTOR_VERSION: u32 = 3;
+/// tiled detection and quality-checked PDF page classification; `4` adds
+/// contrast normalisation, small-image enlargement, low-confidence line retries
+/// and Chinese line cleanup.
+pub const EXTRACTOR_VERSION: u32 = 4;
 
 /// How much of a file's content may be read for indexing as plain text.
 ///

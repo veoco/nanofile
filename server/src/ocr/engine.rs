@@ -35,6 +35,31 @@ pub fn pixel_budget_exceeded(image: &DynamicImage) -> bool {
     u64::from(image.width()).saturating_mul(u64::from(image.height())) > MAX_DECODED_PIXELS
 }
 
+/// Shrink an over-budget picture to the decode budget instead of refusing it.
+///
+/// A very large scan still contains searchable text; the old behaviour treated it
+/// as "no text" and never retried. The resize keeps the aspect ratio and uses a
+/// good filter, so large print survives.
+pub fn fit_to_budget(image: DynamicImage) -> DynamicImage {
+    let Some((width, height)) = budget_dimensions(image.width(), image.height()) else {
+        return image;
+    };
+    image.resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+}
+
+/// The size an over-budget picture is shrunk to, or `None` when it already fits.
+fn budget_dimensions(width: u32, height: u32) -> Option<(u32, u32)> {
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if pixels <= MAX_DECODED_PIXELS || width == 0 || height == 0 {
+        return None;
+    }
+    let scale = (MAX_DECODED_PIXELS as f64 / pixels as f64).sqrt();
+    Some((
+        ((f64::from(width) * scale).floor() as u32).max(1),
+        ((f64::from(height) * scale).floor() as u32).max(1),
+    ))
+}
+
 /// Most text lines recognised per image.
 const MAX_LINES: usize = 300;
 /// Longest edge the detector processes in one pass before the picture is tiled.
@@ -65,6 +90,23 @@ const DETECTION_TILE_OVERLAP: f32 = 0.2;
 const ORIENTATION_MIN_SCORE: f32 = 0.9;
 /// Line-orientation confidence below which both directions are recognised.
 const LINE_ORIENTATION_MIN_SCORE: f32 = 0.8;
+/// Recognition confidence below which a line is retried with padded, resized or
+/// sharpened crops.
+const TTA_SCORE: f32 = 0.85;
+/// Most extra recognition passes one page may spend on retries.
+///
+/// The retries are cheap per line but a page of faded print could otherwise
+/// double or triple its cost and push a long PDF into the 150-second soft
+/// deadline; the cap keeps the page bounded and lets a very bad page stop early.
+const MAX_TTA_RETRIES_PER_PAGE: usize = 64;
+/// Sparse page size below which the line directions are used to double-check the
+/// page orientation.
+///
+/// The four-class page classifier can be confidently wrong on a page with only
+/// a few lines: the text is then read line by line, every line is turned upright,
+/// and the page comes back with its lines in reverse order. When there are only a
+/// few boxes, checking their direction is cheap and catches that case.
+const SPARSE_PAGE_MAX_BOXES: usize = 24;
 /// Most text stored in the index, shared with the document extractor.
 const MAX_TEXT_BYTES: usize = crate::indexer::extract::MAX_INDEXED_CONTENT_BYTES;
 
@@ -354,7 +396,43 @@ impl Engine {
             .map(|(rotation, _)| rotation))
     }
 
-    fn recognize(&mut self, crop: &Crop, min_score: f32) -> Result<Option<rec::Decoded>, String> {
+    /// Whether most sampled text lines are upside down.
+    ///
+    /// Only used for sparse pages, where the page classifier has little to look
+    /// at. Square-ish boxes are skipped: the line classifier is unreliable there
+    /// and a page of short labels is exactly where the page classifier is needed.
+    fn page_looks_upside_down(
+        &mut self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        boxes: &[TextBox],
+    ) -> Result<bool, String> {
+        let mut sampled = 0usize;
+        let mut upside_down = 0usize;
+        for text_box in boxes {
+            if sampled >= 8 {
+                break;
+            }
+            let (x0, _, x1, _) = quad_bounds(text_box.quad);
+            let (_, y0, _, y1) = quad_bounds(text_box.quad);
+            if x1 - x0 < 2.0 * (y1 - y0).max(1.0) {
+                continue;
+            }
+            let Some(crop) = crop::warp(rgb, width, height, text_box.quad) else {
+                continue;
+            };
+            let tensor = line_orientation::tensor(crop.rgb.as_slice(), crop.width, crop.height);
+            let (turn, _score) = self.classify_line_orientation(&tensor)?;
+            sampled += 1;
+            if turn == line_orientation::Turn::UpsideDown {
+                upside_down += 1;
+            }
+        }
+        Ok(sampled >= 2 && upside_down * 2 > sampled)
+    }
+
+    fn recognize_raw(&mut self, crop: &Crop) -> Result<Option<rec::Decoded>, String> {
         let bucket = rec::bucket_for(rec::target_width(crop));
         let tensor = rec::tensor(crop, bucket);
         self.recognition
@@ -373,7 +451,49 @@ impl Engine {
             ));
         }
         let logits = inference::values(&self.outputs[0])?;
-        Ok(rec::decode(logits, shape[1], shape[2], min_score))
+        Ok(rec::decode(logits, shape[1], shape[2], 0.0))
+    }
+
+    fn recognize(&mut self, crop: &Crop, min_score: f32) -> Result<Option<rec::Decoded>, String> {
+        Ok(self
+            .recognize_raw(crop)?
+            .filter(|decoded| decoded.score >= min_score))
+    }
+
+    /// Recognise one line, retrying a low-confidence result on a few crops.
+    ///
+    /// The retries are deliberately cheap: only lines below [`TTA_SCORE`] pay for
+    /// them, and the variants change the crop presentation rather than the model.
+    /// The highest-scoring reading wins, then the configured threshold is applied.
+    fn recognize_line(
+        &mut self,
+        crop: &Crop,
+        min_score: f32,
+        retry_budget: &mut usize,
+    ) -> Result<Option<rec::Decoded>, String> {
+        let Some(mut best) = self.recognize_raw(crop)? else {
+            return Ok(None);
+        };
+        if best.score >= TTA_SCORE {
+            return Ok((best.score >= min_score).then_some(best));
+        }
+        let variants = [
+            crop::pad_vertical(crop.clone(), 0.15),
+            crop::resized(crop, crop.width * 11 / 10, crop.height),
+            crop::sharpened(crop),
+        ];
+        for variant in variants {
+            if *retry_budget == 0 {
+                break;
+            }
+            *retry_budget -= 1;
+            if let Some(candidate) = self.recognize_raw(&variant)?
+                && candidate.score > best.score
+            {
+                best = candidate;
+            }
+        }
+        Ok((best.score >= min_score).then_some(best))
     }
 }
 
@@ -409,7 +529,7 @@ impl Recognizer {
                 image.height()
             ));
         }
-        let rgb = image.to_rgb8();
+        let rgb = super::preprocess::normalize(image.to_rgb8(), options.max_side);
         let width = rgb.width() as usize;
         let height = rgb.height() as usize;
         if width == 0 || height == 0 {
@@ -446,7 +566,21 @@ impl Recognizer {
                 .detect_boxes(rgb.as_raw(), width, height, options.max_side)?;
         }
 
+        if boxes.len() <= SPARSE_PAGE_MAX_BOXES
+            && self
+                .engine
+                .page_looks_upside_down(rgb.as_raw(), width, height, &boxes)?
+        {
+            rgb = orientation::Rotation::Ccw180.upright(rgb);
+            width = rgb.width() as usize;
+            height = rgb.height() as usize;
+            boxes = self
+                .engine
+                .detect_boxes(rgb.as_raw(), width, height, options.max_side)?;
+        }
+
         let mut lines = Vec::new();
+        let mut retry_budget = MAX_TTA_RETRIES_PER_PAGE;
         for text_box in boxes.into_iter().take(MAX_LINES) {
             let Some(crop) = crop::warp(rgb.as_raw(), width, height, text_box.quad) else {
                 continue;
@@ -454,10 +588,14 @@ impl Recognizer {
             let tensor = line_orientation::tensor(crop.rgb.as_slice(), crop.width, crop.height);
             let (turn, turn_score) = self.engine.classify_line_orientation(&tensor)?;
             let crop = turn.upright(crop);
-            let mut decoded = self.engine.recognize(&crop, options.min_score)?;
+            let mut decoded =
+                self.engine
+                    .recognize_line(&crop, options.min_score, &mut retry_budget)?;
             if turn_score < LINE_ORIENTATION_MIN_SCORE {
                 let flipped = crop::flip_180(crop);
-                if let Some(candidate) = self.engine.recognize(&flipped, options.min_score)?
+                if let Some(candidate) =
+                    self.engine
+                        .recognize_line(&flipped, options.min_score, &mut retry_budget)?
                     && decoded
                         .as_ref()
                         .is_none_or(|current| candidate.score > current.score)
@@ -467,7 +605,7 @@ impl Recognizer {
             }
             if let Some(decoded) = decoded {
                 lines.push(layout::Line {
-                    text: decoded.text,
+                    text: layout::clean_line(&decoded.text),
                     quad: text_box.quad,
                 });
             }
@@ -810,6 +948,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sparse_upside_down_page_is_read_top_to_bottom() {
+        let bytes = include_bytes!("../../tests/fixtures/ocr/golden/en-long.png");
+        let image = image::load_from_memory(bytes).expect("the sparse page decodes");
+        let text = recognize(&image, OcrOptions::default()).expect("recognize");
+        let first = text.lines().next().unwrap_or_default();
+        assert!(
+            first.starts_with("The search index stores"),
+            "the sparse page came back in reverse order: {}",
+            text.chars().take(200).collect::<String>()
+        );
+    }
+
+    #[test]
     fn the_sample_page_is_read() {
         let text = recognize(&sample_page(), OcrOptions::default()).expect("recognize");
         assert!(
@@ -939,5 +1090,16 @@ mod tests {
     fn the_decode_budget_rejects_large_pages() {
         assert!(!pixel_budget_exceeded(&DynamicImage::new_rgb8(7680, 4320)));
         assert!(pixel_budget_exceeded(&DynamicImage::new_rgb8(8192, 8192)));
+    }
+
+    #[test]
+    fn an_over_budget_picture_is_shrunk_to_the_budget() {
+        assert_eq!(budget_dimensions(1000, 1000), None);
+        let (width, height) = budget_dimensions(8192, 8192).expect("over budget");
+        assert!(u64::from(width) * u64::from(height) <= MAX_DECODED_PIXELS);
+        assert_eq!(width, height);
+        let (width, height) = budget_dimensions(16000, 4000).expect("over budget");
+        assert!(u64::from(width) * u64::from(height) <= MAX_DECODED_PIXELS);
+        assert_eq!(width / height, 4);
     }
 }

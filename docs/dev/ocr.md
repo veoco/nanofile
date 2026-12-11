@@ -50,6 +50,16 @@ glyphs. The target is raster scan pages.
   recognition. This keeps small print in a large screenshot or photo at roughly the
   detection input's scale; a page rendered at 200 DPI (about 2200 px on its long
   edge) is not tiled.
+- A low-contrast picture gets a percentile luminance stretch before detection; a
+  normal page is recognised on the unchanged pixels. A picture whose long edge is
+  below 800 px is enlarged to the detection scale first, because the detector does
+  not enlarge small inputs on its own.
+- A line whose recognition score is below 0.85 is retried with padded, slightly
+  enlarged and sharpened crops; the highest-scoring reading wins. A page spends at
+  most 64 extra recognition passes on retries.
+- A sparse page (at most 24 boxes) whose lines are mostly upside down is turned a
+  half turn and re-detected, which catches a confidently wrong page-orientation
+  result on a page with very little text.
 - PNG, JPEG, WebP, BMP, GIF, TIFF and ICO are decoded in the OCR worker. HEIC, HEIF and
   AVIF are decoded to a still frame through the configured `storage.ffmpeg_path`
   first.
@@ -59,9 +69,10 @@ glyphs. The target is raster scan pages.
   upright (90°, 180° or 270°). When its score is below 0.9, the other quarter turns
   are ranked by how much text they detect and the winner is used instead. A two-class
   model flips an individual upside-down text line; below a score of 0.8 both
-  directions are recognised and the more confident decoding wins. Other angles,
-  handwriting, very small print, low-contrast photos and decorative fonts reduce
-  accuracy.
+  directions are recognised and the more confident decoding wins. The sparse-page
+  check above uses the same line classifier to double-check the whole page. Other
+  angles, handwriting, very small print, low-contrast photos and decorative fonts
+  reduce accuracy.
 - Multi-column pages are read in a simple top-to-bottom order. Search is not affected,
   but the order in a highlight may differ from the page.
 - Videos, images embedded in Office documents and archived files are not OCR'd.

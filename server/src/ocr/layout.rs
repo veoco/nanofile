@@ -6,6 +6,7 @@
 //! limitation is documented for operators.
 
 use super::det::Quad;
+use crate::indexer::tokenizer::is_cjk_run_char;
 
 /// One recognised line and the box it came from.
 #[derive(Clone, Debug)]
@@ -17,6 +18,7 @@ pub(crate) struct Line {
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     x0: f32,
+    x1: f32,
     cy: f32,
     h: f32,
 }
@@ -24,15 +26,18 @@ struct Bounds {
 impl Bounds {
     fn of(quad: Quad) -> Self {
         let mut x0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
         let mut y0 = f32::INFINITY;
         let mut y1 = f32::NEG_INFINITY;
         for point in quad.points {
             x0 = x0.min(point.x);
+            x1 = x1.max(point.x);
             y0 = y0.min(point.y);
             y1 = y1.max(point.y);
         }
         Self {
             x0,
+            x1,
             cy: (y0 + y1) / 2.0,
             h: y1 - y0,
         }
@@ -87,17 +92,73 @@ pub(crate) fn join(lines: Vec<Line>) -> String {
                 .partial_cmp(&b.1.x0)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        let text = row
-            .into_iter()
-            .map(|(line, _)| line.text.trim().to_string())
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let mut text = String::new();
+        let mut previous: Option<Bounds> = None;
+        for (line, bounds) in row {
+            let segment = line.text.trim();
+            if segment.is_empty() {
+                continue;
+            }
+            if let Some(previous) = previous {
+                let gap = bounds.x0 - previous.x1;
+                let close = gap <= 0.8 * previous.h.min(bounds.h).max(1.0);
+                let both_cjk = text.chars().next_back().is_some_and(is_cjk_run_char)
+                    && segment.chars().next().is_some_and(is_cjk_run_char);
+                // A detected line can arrive as several adjacent boxes. Joining
+                // two Chinese boxes with a space would split the bigrams the
+                // search tokenizer builds across the boundary.
+                if !(close && both_cjk) {
+                    text.push(' ');
+                }
+            }
+            text.push_str(segment);
+            previous = Some(bounds);
+        }
         if !text.is_empty() {
             out.push(text);
         }
     }
     out.join("\n")
+}
+
+/// Drop control characters and spaces the recogniser inserted between Chinese
+/// characters.
+///
+/// The recognition alphabet contains a space class and some lines come back with
+/// a space between every Han character. The full-text tokenizer splits CJK at
+/// whitespace, so such a line would index single characters and two-character
+/// probes would miss; removing those interior spaces restores the bigrams.
+pub(crate) fn clean_line(text: &str) -> String {
+    let mut compact = String::with_capacity(text.len());
+    let mut previous_space = false;
+    for character in text.chars() {
+        if character.is_whitespace() {
+            if !previous_space && !compact.is_empty() {
+                compact.push(' ');
+                previous_space = true;
+            }
+            continue;
+        }
+        if character.is_control() {
+            continue;
+        }
+        previous_space = false;
+        compact.push(character);
+    }
+    let chars: Vec<char> = compact.chars().collect();
+    let mut out = String::with_capacity(compact.len());
+    for (index, character) in chars.iter().copied().enumerate() {
+        if character == ' '
+            && index > 0
+            && index + 1 < chars.len()
+            && is_cjk_run_char(chars[index - 1])
+            && is_cjk_run_char(chars[index + 1])
+        {
+            continue;
+        }
+        out.push(character);
+    }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -138,6 +199,41 @@ mod tests {
             line("first", 10.0, 10.0, 40.0, 10.0),
         ]);
         assert_eq!(text, "first\nsecond");
+    }
+
+    #[test]
+    fn adjacent_chinese_boxes_join_without_a_space() {
+        let text = join(vec![
+            line("文档搜索", 10.0, 10.0, 80.0, 20.0),
+            line("依靠全文索引", 92.0, 10.0, 120.0, 20.0),
+        ]);
+        assert_eq!(text, "文档搜索依靠全文索引");
+    }
+
+    #[test]
+    fn distant_chinese_boxes_keep_a_space() {
+        let text = join(vec![
+            line("左栏内容", 10.0, 10.0, 80.0, 20.0),
+            line("右栏内容", 400.0, 10.0, 80.0, 20.0),
+        ]);
+        assert_eq!(text, "左栏内容 右栏内容");
+    }
+
+    #[test]
+    fn latin_boxes_keep_their_space() {
+        let text = join(vec![
+            line("hello", 10.0, 10.0, 40.0, 10.0),
+            line("world", 52.0, 10.0, 40.0, 10.0),
+        ]);
+        assert_eq!(text, "hello world");
+    }
+
+    #[test]
+    fn a_line_keeps_chinese_bigrams_and_drops_interior_spaces() {
+        assert_eq!(clean_line("文 档 搜 索"), "文档搜索");
+        assert_eq!(clean_line("  hello   world  "), "hello world");
+        assert_eq!(clean_line("中文 English 混排"), "中文 English 混排");
+        assert_eq!(clean_line("a\u{0}b"), "ab");
     }
 
     #[test]

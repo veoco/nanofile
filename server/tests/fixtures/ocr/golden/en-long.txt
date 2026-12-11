@@ -1,0 +1,5 @@
+The search index stores the recognized text as the content of the scanned document.
+A page rendered at a higher resolution gives the recognizer sharper text line crops.
+Low contrast and uneven lighting are corrected before the detector looks for text.
+Orientation classifiers decide whether the whole page or a single line must be turned.
+Multi column layouts are read row by row, so the order may differ from the printed page.

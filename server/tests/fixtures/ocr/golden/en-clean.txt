@@ -1,0 +1,10 @@
+Full-text search finds documents by the words they contain.
+Images and scanned pages must be read with optical recognition first.
+The recognized text is indexed as the content of the file.
+A search can match the file name, the path, or the body text.
+English and numbers are split into whole words.
+Higher scan resolution makes small print easier to read.
+Low contrast photographs benefit from a brightness stretch.
+Skewed pages are turned upright before line detection.
+Multi-column pages may be read in a slightly different order.
+Handwriting and decorative fonts still reduce accuracy.

@@ -82,9 +82,9 @@ the library, or use `POST /api/reindex/`).
 - One image may be at most 32 MiB, and at most 300 text lines are recognised
   per image or PDF page. The text is capped at the same 8 MiB as document
   extraction.
-- An image may decode to at most 40 megapixels; a larger one is treated as
-  having no text, not as a retryable failure. A rendered PDF page is rasterised at
-  200 DPI and capped at the same 40-megapixel budget; a page larger than that is
+- An image is processed at up to 40 megapixels; a larger one is downscaled to that
+  budget before OCR, so very small text may still be lost. A rendered PDF page is
+  rasterised at 200 DPI and capped at the same budget; a page larger than that is
   rendered at a smaller scale.
 - A PDF is read whole, at most 32 MiB. Its text layer is limited by the existing
   2000-page extraction cap. There is no separate OCR page cap: the worker
@@ -143,9 +143,9 @@ the Seafile OCR feature or create the Seafile metadata records.
   than 32 non-whitespace characters or its text layer looks broken; a plausible
   layer is trusted and kept. A scan page with no text layer should be read; check
   that the file is under 32 MiB and that the sandbox is on.
-- **A very large image is not searchable.** An image that decodes to more than
-  40 megapixels is treated as having no text and is not retried; resize it and
-  upload a smaller copy.
+- **A very large image loses its small text.** An image over 40 megapixels is
+  downscaled to that budget before OCR; large print survives, very small print may
+  not. Upload a sharper or already-downscaled copy if the detail matters.
 - **A mixed PDF still lacks its scan pages.** It was indexed before OCR was
   enabled; re-index the library. Enabling OCR later only re-examines files
   the index had skipped.

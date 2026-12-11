@@ -21,7 +21,7 @@
 //! excluded from search.
 
 pub mod extract;
-mod tokenizer;
+pub(crate) mod tokenizer;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
