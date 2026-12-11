@@ -303,7 +303,7 @@
 
 `repo_type` 为 `mine`、`shared` 或 `public`；`thumbnail_url` 对静态图片给出缩略图接口地址，其他情况为空；owner 字段用于展示资料库的共享者。`with_permission=true` 时每个结果还带 `permission`。
 
-`name_highlight` 是命中词用 `<mark>` 包起来的文件名，没有命中词时为空；`match_type` 为 `filename`、`content`、`tag` 或 `approximate`。`approximate` 表示精确查询未命中，结果通过 OCR 容错匹配（bigram 重叠或混淆字变体）召回。达到共用的 200 条预算时 `total_capped` 为真，此时 `total` 只是下界。
+`name_highlight` 是命中词用 `<mark>` 包起来的文件名，没有命中词时为空；`match_type` 为 `filename`、`content`、`tag` 或 `approximate`。`approximate` 表示精确查询未命中，结果通过 OCR 容错匹配（bigram 重叠或一次编辑距离）召回。达到共用的 200 条预算时 `total_capped` 为真，此时 `total` 只是下界。
 
 `open_url` 直接打开文件本身（目录则为该目录）。`breadcrumbs` 从资料库根走到结果所在父目录，每一段都带自己的 URL。`facets.libraries` 与 `facets.file_types` 是给筛选栏用的计数：前者按命中顺序给出资料库计数（相关度排序时命中最优的资料库在前），后者固定为六个类别（`text`、`document`、`image`、`video`、`audio`、`pdf`）。两个 facet 都在分页前对整个命中集统计。
 

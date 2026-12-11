@@ -156,11 +156,10 @@ returns to the first page. A search is capped at 200 hits, so there are at most 
 pages.
 
 Searches also tolerate OCR errors in indexed text. When the exact query finds
-nothing, a Chinese query can be recalled through overlapping bigrams or through a
-small table of visually confusable characters; an English word can carry one typo.
-The list then opens with an explanation that the results are approximate, and the
-snippet highlights whichever fragments were actually found. This is best-effort: a
-very short or very garbled query may still miss.
+nothing, a Chinese query can be recalled through overlapping bigrams; an English
+word can carry one typo. The list then opens with an explanation that the results
+are approximate, and the snippet highlights whichever fragments were actually
+found. This is best-effort: a very short or very garbled query may still miss.
 
 The page remembers recent searches (in the browser only); press `/` to focus the
 search box. While typing, a suggestion list offers matching file names from the

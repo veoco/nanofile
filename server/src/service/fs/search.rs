@@ -569,32 +569,6 @@ impl SearchService {
         }
         let index_ms = index_started.elapsed().as_millis();
 
-        // Exact matching found nothing. Try the curated OCR confusion table first:
-        // it is a precise phrase match on a corrected spelling and works for short
-        // queries where bigram overlap has too little signal.
-        if all_results.is_empty()
-            && has_accessible_repos
-            && let Some(indexer) = &self.indexer
-        {
-            match indexer
-                .search_ocr_variants(
-                    q,
-                    &repo_ids,
-                    MAX_SEARCH_RESULTS,
-                    req.filename_only,
-                    &filters,
-                )
-                .await
-            {
-                Ok(candidates) if !candidates.is_empty() => {
-                    self.add_index_candidates(candidates, &mut seen, &mut all_results, 1, &filters)
-                        .await;
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!("OCR variant search failed: {e}"),
-            }
-        }
-
         // Exact matching found nothing. CJK OCR errors are usually a character
         // substitution, which breaks both adjacent bigrams but leaves the rest:
         // recall through the bigram overlap before the ASCII typo fallback.
