@@ -23,6 +23,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 #[cfg(target_os = "windows")]
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
@@ -106,7 +107,9 @@ thread_local! {
 
 pub(super) fn install(state: MenuState) {
     MENU_STATE.with(|slot| *slot.borrow_mut() = Some(state));
-    MenuEvent::set_event_handler(Some(on_menu_event));
+    // muda 0.22 stores the handler as `Arc<dyn Fn(..) + Send + Sync>`; the
+    // install is a plain fn, so it is wrapped once here.
+    MenuEvent::set_event_handler(Some(Arc::new(on_menu_event)));
 }
 
 fn with_state<T>(f: impl FnOnce(&MenuState) -> T) -> Option<T> {

@@ -190,7 +190,7 @@ zip = { version = "9.0", default-features = false, features = ["deflate"] }
 # ── Optional system tray dependencies (enabled by the `tray` feature) ───────
 # NOTE: keep these target-specific tables LAST — everything after a
 # `[target.*.dependencies]` header belongs to that target only.
-tray-icon = { version = "0.26", optional = true, default-features = false }
+tray-icon = { version = "0.28", optional = true, default-features = false }
 open = { version = "5", optional = true }
 # OS locale detection (zero transitive dependencies) for the tray language.
 sys-locale = { version = "0.3", optional = true }
