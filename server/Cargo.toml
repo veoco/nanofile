@@ -198,10 +198,11 @@ sys-locale = { version = "0.3", optional = true }
 # macOS is excluded — an unsigned, non-bundled CLI binary cannot reliably post
 # notifications there.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-# Held at 4.18: 4.19's default `z` feature moves to zbus 6, which would put a second
-# D-Bus stack next to the zbus 5 that the tray's ksni backend pins. Revisit together
+# Pinned to 4.18 exactly: 4.19's default `z` feature moves to zbus 6, which would
+# put a second D-Bus stack next to the zbus 5 that the tray's ksni backend pins.
+# The exact requirement is what holds it through `cargo update`; revisit together
 # with the zbus entry below (same file, Linux section).
-notify-rust = { version = "4", optional = true }
+notify-rust = { version = "=4.18.2", optional = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 # Not optional: the login entry (`HKCU\…\Run`) is read and written by every
 # Windows build, not only the tray one — `nanofile service install` retires it,
