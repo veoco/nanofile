@@ -4819,7 +4819,7 @@ dependencies = [
  "unicode-normalization",
  "usvg",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winreg",
  "winresource",
  "zbus",
