@@ -307,8 +307,8 @@ path = "src/main.rs"
 # raster cannot change with the fonts installed on the build machine. `resvg`
 # stopped re-exporting `usvg` in 0.46, so the SVG tree type is its own entry —
 # with the same `default-features = false` resvg itself asks for.
-resvg = { version = "0.50", optional = true, default-features = false }
-usvg = { version = "0.50", optional = true, default-features = false }
+resvg = { version = "0.51", optional = true, default-features = false }
+usvg = { version = "0.51", optional = true, default-features = false }
 tiny-skia = { version = "0.12", optional = true }
 winresource = { version = "0.1", optional = true }
 
