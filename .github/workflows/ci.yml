@@ -154,7 +154,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Check the pushed or proposed commits
@@ -184,7 +184,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       # The three Rust cache families, and the one rule that keeps them useful:
@@ -290,7 +290,7 @@ jobs:
     if: needs.changes.outputs.comments == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node tools/check-comments.mjs
@@ -308,7 +308,7 @@ jobs:
     if: needs.changes.outputs.readme == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node tools/check-readme.mjs
@@ -324,7 +324,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node tools/check-layering.mjs --selftest
@@ -358,7 +358,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -422,7 +422,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           # The `clippy-driver` wrapper below needs it, and asking for it is what
           # makes the step independent of whatever the runner image preinstalls.
@@ -436,7 +436,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-nextest*
-          key: nextest-0.9.151-${{ runner.os }}-${{ runner.arch }}
+          key: nextest-0.9.154-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-nextest
         if: steps.nextest-cache.outputs.cache-hit != 'true'
         # `bash`, not the runner's default `pwsh`: the retry loop below is a
@@ -447,7 +447,7 @@ jobs:
         # cached, so this is a one-time cost per OS and architecture.
         run: |
           for attempt in 1 2 3; do
-            if cargo install cargo-nextest --version 0.9.151 --locked --force; then
+            if cargo install cargo-nextest --version 0.9.154 --locked --force; then
               break
             fi
             echo "cargo install failed (attempt $attempt); retrying"
@@ -475,7 +475,7 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - run: node --test --experimental-test-coverage "server/frontend/**/*.test.js"
@@ -488,9 +488,9 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -595,7 +595,7 @@ jobs:
           - loongarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
           # The wrapped build below runs clippy's lints.
@@ -711,7 +711,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "nanofile-build-v2"
@@ -724,7 +724,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-nextest*
-          key: nextest-0.9.151-${{ runner.os }}-${{ runner.arch }}
+          key: nextest-0.9.154-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-nextest
         if: steps.nextest-cache.outputs.cache-hit != 'true'
         # `bash`, not the runner's default `pwsh`: the retry loop below is a
@@ -735,7 +735,7 @@ jobs:
         # cached, so this is a one-time cost per OS and architecture.
         run: |
           for attempt in 1 2 3; do
-            if cargo install cargo-nextest --version 0.9.151 --locked --force; then
+            if cargo install cargo-nextest --version 0.9.154 --locked --force; then
               break
             fi
             echo "cargo install failed (attempt $attempt); retrying"
@@ -892,7 +892,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "nanofile-build-v2"
@@ -902,7 +902,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-nextest*
-          key: nextest-0.9.151-${{ runner.os }}-${{ runner.arch }}
+          key: nextest-0.9.154-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-nextest
         if: steps.nextest-cache.outputs.cache-hit != 'true'
         # `bash`, not the runner's default `pwsh`: the retry loop below is a
@@ -913,7 +913,7 @@ jobs:
         # cached, so this is a one-time cost per OS and architecture.
         run: |
           for attempt in 1 2 3; do
-            if cargo install cargo-nextest --version 0.9.151 --locked --force; then
+            if cargo install cargo-nextest --version 0.9.154 --locked --force; then
               break
             fi
             echo "cargo install failed (attempt $attempt); retrying"
