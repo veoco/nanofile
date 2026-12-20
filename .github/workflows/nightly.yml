@@ -131,9 +131,9 @@ jobs:
       - name: Install zig (cross-compilation)
         if: matrix.cross
         run: |
-          curl -sL --retry 3 --retry-delay 2 https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz \
+          curl -sL --retry 3 --retry-delay 2 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
             -o /tmp/zig.tar.xz
-          # zig 0.16.0 is the release the pinned cargo-zigbuild (0.24.1,
+          # zig 0.17.1 is the release the pinned cargo-zigbuild (0.25.1,
           # installed below) supports. Note that zig 0.15+ raises the baseline
           # of the binaries it emits to glibc 2.31 / Linux 5.10 (0.14 emitted
           # glibc 2.28 / Linux 4.19); add a suffix such
@@ -141,22 +141,22 @@ jobs:
           # working.
           # Pin the archive to its published SHA-256 so a compromised CDN or a
           # silently replaced tarball cannot inject a toolchain into the build.
-          echo "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  /tmp/zig.tar.xz" | sha256sum -c -
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz" | sha256sum -c -
           tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >> $GITHUB_PATH
+          echo "/tmp/zig-x86_64-linux-0.17.1" >> $GITHUB_PATH
 
       - name: Install Tailwind CSS
         run: npm ci
 
       # crates.io with retries instead of the release CDN: the latter has
-      # answered 504 often enough to fail a cross row. 0.24.1 drops rustc
-      # 1.100's `-Wl,--no-rosegment` for LoongArch, which `zig cc` rejects.
+      # answered 504 often enough to fail a cross row. 0.25.1 pairs with
+      # zig 0.17.1, the toolchain pinned above.
       - name: Install cargo-zigbuild
         if: matrix.cross
         shell: bash
         run: |
           for attempt in 1 2 3; do
-            if cargo install cargo-zigbuild --version 0.24.1 --force; then
+            if cargo install cargo-zigbuild --version 0.25.1 --force; then
               break
             fi
             echo "cargo install failed (attempt $attempt); retrying"

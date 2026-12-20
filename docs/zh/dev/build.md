@@ -5,7 +5,7 @@
 ## 环境要求
 
 - **稳定的 Rust 工具链。** workspace 使用 edition 2024。
-- **Node.js 与 npm。** 只为提供 `esbuild` 与 Tailwind，见下节。CI 使用 Node 24。
+- **Node.js 与 npm。** 只为提供 `esbuild` 与 Tailwind，见下节。CI 使用 Node 26。
 - **可选：`ffmpeg`。** 除了视频缩略图，helper（媒体辅助程序，默认指 `ffmpeg`）还负责解码 `image` crate 读不了的 HEIC/HEIF/AVIF 静帧，因此这些格式的缩略图、人物标签扫描与 OCR 也依赖它。缺少它时这些功能不可用；媒体测试在开发机上跳过，而 CI 会在每个 runner 上安装 helper，缺失时测试直接失败而不是跳过。
 - **仅 `tray` 构建：** Windows 需要资源编译器；Linux 不需要额外系统包。见下面「可选 feature：`tray`」一节。
 
@@ -111,7 +111,7 @@ cargo zigbuild --release --target aarch64-unknown-linux-musl
 | `x86_64-pc-windows-msvc` | Windows amd64 |
 | `aarch64-apple-darwin` | macOS Apple Silicon |
 
-工具链是固定的：`cargo-zigbuild@0.24.1` 配 zig `0.16.0`，且归档按 SHA-256 校验后才解压——被替换的 CDN 或 tarball 无法把工具链塞进构建。zig 0.15+ 把产出二进制的基线抬到了 glibc 2.31 / Linux 5.10，要让更老的主机继续可用就加后缀，例如 `--target aarch64-unknown-linux-gnu.2.28`。
+工具链是固定的：`cargo-zigbuild@0.25.1` 配 zig `0.17.1`，且归档按 SHA-256 校验后才解压——被替换的 CDN 或 tarball 无法把工具链塞进构建。zig 0.15+ 把产出二进制的基线抬到了 glibc 2.31 / Linux 5.10，要让更老的主机继续可用就加后缀，例如 `--target aarch64-unknown-linux-gnu.2.28`。
 
 musl 产物是静态链接的，容器镜像（`FROM scratch`）用的就是它们。
 

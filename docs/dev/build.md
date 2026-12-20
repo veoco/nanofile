@@ -7,7 +7,7 @@ not require a build: see [Installing and first run](/guide/start/getting-started
 
 - **A stable Rust toolchain.** The workspace uses edition 2024.
 - **Node.js and npm.** Only to provide `esbuild` and Tailwind, see below. CI uses
-  Node 24.
+  Node 26.
 - **Optional: `ffmpeg`.** Besides video thumbnails, the helper decodes the
   HEIC/HEIF/AVIF stills the image crate cannot read, so it also backs those
   thumbnails, the people-tag scan of those formats and their OCR. Without it
@@ -163,7 +163,7 @@ cargo zigbuild --release --target aarch64-unknown-linux-musl
 | `x86_64-pc-windows-msvc` | Windows amd64 |
 | `aarch64-apple-darwin` | macOS Apple Silicon |
 
-The toolchain is pinned: `cargo-zigbuild@0.24.1` with zig `0.16.0`, and the
+The toolchain is pinned: `cargo-zigbuild@0.25.1` with zig `0.17.1`, and the
 archive is checked against its SHA-256 before it is unpacked — a replaced CDN or
 tarball cannot inject a toolchain into the build. Zig 0.15+ raises the baseline
 of the binaries it emits to glibc 2.31 / Linux 5.10; keep older hosts working

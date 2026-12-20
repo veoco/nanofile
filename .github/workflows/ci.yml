@@ -156,7 +156,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Check the pushed or proposed commits
         env:
           EVENT: ${{ github.event_name }}
@@ -292,7 +292,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: node tools/check-comments.mjs
 
   # ── README feature list ─────────────────────────────────────────────
@@ -310,7 +310,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: node tools/check-readme.mjs
 
   # Module dependency directions are conventions, not compiler errors: a
@@ -326,7 +326,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: node tools/check-layering.mjs --selftest
       - run: node tools/check-layering.mjs
 
@@ -477,7 +477,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - run: node --test --experimental-test-coverage "server/frontend/**/*.test.js"
 
   # ── Playwright e2e (browser) ────────────────────────────────────────
@@ -492,7 +492,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -618,11 +618,11 @@ jobs:
       # The archive is pinned to its published SHA-256, as it is there.
       - name: Install zig
         run: |
-          curl -sL --retry 3 --retry-delay 2 https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz \
+          curl -sL --retry 3 --retry-delay 2 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
             -o /tmp/zig.tar.xz
-          echo "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  /tmp/zig.tar.xz" | sha256sum -c -
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz" | sha256sum -c -
           tar xf /tmp/zig.tar.xz -C /tmp
-          echo "/tmp/zig-x86_64-linux-0.16.0" >> $GITHUB_PATH
+          echo "/tmp/zig-x86_64-linux-0.17.1" >> $GITHUB_PATH
       # The compile is small next to the cross build it enables, but it was paid
       # on all four rows of every run; the binary is one file and the version is
       # already pinned, so the archive is cached instead.
@@ -631,16 +631,16 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-zigbuild*
-          key: cargo-zigbuild-0.24.1-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-zigbuild-0.25.1-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-zigbuild
         if: steps.zigbuild-cache.outputs.cache-hit != 'true'
         # crates.io with retries instead of the release CDN: the latter has
-        # answered 504 often enough to fail a cross row. 0.24.1 drops rustc
-        # 1.100's `-Wl,--no-rosegment` for LoongArch, which `zig cc` rejects.
+        # answered 504 often enough to fail a cross row. 0.25.1 pairs with
+        # zig 0.17.1, the toolchain pinned above.
         shell: bash
         run: |
           for attempt in 1 2 3; do
-            if cargo install cargo-zigbuild --version 0.24.1 --force; then
+            if cargo install cargo-zigbuild --version 0.25.1 --force; then
               break
             fi
             echo "cargo install failed (attempt $attempt); retrying"
