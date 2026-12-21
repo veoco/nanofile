@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "axum",
  "sea-orm",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "inference"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "libm",
  "matrixmultiply",
@@ -2660,7 +2660,7 @@ dependencies = [
 
 [[package]]
 name = "infra"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -3148,7 +3148,7 @@ dependencies = [
 
 [[package]]
 name = "migration"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "sea-orm",
  "sea-orm-migration",
@@ -4748,7 +4748,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "anyhow",
  "askama",
