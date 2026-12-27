@@ -130,7 +130,7 @@ inference = { path = "../inference" }
 kamadak-exif = "0.6"
 percent-encoding = "2.3"
 clap = { version = "4", features = ["derive"] }
-rpassword = "7"
+rpassword = "8"
 askama = { version = "0.16", features = ["serde_json", "urlencode"] }
 # Static assets and locale tables (~230 KiB of CSS/JS/SVG and ~200 KiB of TOML)
 # are embedded DEFLATE-compressed and inflated once on first use. `deflate`
