@@ -91,7 +91,7 @@ sea-orm-migration = { version = "2", default-features = false, features = [
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml = { version = "0.43", features = ["serialize"] }
 
 # Outbound email (settings, notifications, password reset). Rustls rather than
 # native-tls so the binary keeps its "no OpenSSL" property; `hostname` is off
