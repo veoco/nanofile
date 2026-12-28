@@ -12,4 +12,12 @@
 # start. Not a trade to make for a code path the server never takes.
 #
 # Delete this entry once a `url` release parses those URLs again.
-ignore = ["RUSTSEC-2026-0592"]
+#
+# RUSTSEC-2026-0724: zbus 5.19.0 stops reading a connection when a D-Bus message
+# carries an unknown header field, a local denial of service. The fix is only in
+# zbus 6.9.0+, while tray-icon 0.29.0 still pins ksni 0.3.9 (zbus 5) and
+# notify-rust stays at 4.18.2 for the same reason. zbus enters only Linux tray
+# builds — the StatusNotifierItem service, desktop notifications and the theme
+# probe; a headless server does not link it. Remove this entry once ksni and
+# notify-rust move to zbus 6 and the theme probe leaves the blocking API.
+ignore = ["RUSTSEC-2026-0592", "RUSTSEC-2026-0724"]
