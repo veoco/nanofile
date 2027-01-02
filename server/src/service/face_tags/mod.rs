@@ -35,6 +35,11 @@ const FAILED_RETRY_AFTER_SECS: i64 = 3600;
 const CONCURRENCY: usize = 2;
 
 /// Reason a HEIC/HEIF/AVIF scan was skipped for want of a decoder.
+///
+/// Deliberate contrast with OCR: a face scan has a durable `skipped` verdict, so
+/// this row is retried as soon as a decoder is configured (`RETRY_WHEN_DECODABLE`
+/// plus `needs_scan`). OCR's index state has no such verdict and records the same
+/// missing-ffmpeg condition as `Failed`, retried after its one-hour cooldown.
 const SKIP_NO_FFMPEG: &str = "HEIC/AVIF face scan needs ffmpeg";
 
 /// Skip reasons that are about this build's capability, not the bytes.

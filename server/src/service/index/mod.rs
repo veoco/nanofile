@@ -910,6 +910,13 @@ impl IndexService {
                     .await
                     .map_err(AppError::internal)?;
                 let Some(ffmpeg) = worker::helper() else {
+                    // Deliberate difference from face scanning: OCR's index state
+                    // has no durable "skipped" verdict, so a missing ffmpeg becomes
+                    // `Unavailable` here and is recorded as a failed extraction. The
+                    // backfill retries it after the failed-file cooldown
+                    // (FAILED_RETRY_AFTER_SECS, one hour). Face scanning records
+                    // `skipped` and retries as soon as a decoder is configured; see
+                    // `service::face_tags::SKIP_NO_FFMPEG`.
                     return Ok(worker::Outcome::Unavailable(
                         "OCR needs ffmpeg for HEIC/HEIF/AVIF".to_string(),
                     ));

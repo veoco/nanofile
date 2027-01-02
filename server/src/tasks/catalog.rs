@@ -6,6 +6,10 @@
 //! current server generation's resources. An interval is a reaction time, not a
 //! schedule; a pass that usually finds nothing is declared with `notable`, which
 //! keeps its idle ticks out of the run list — see [`History`] for the rule.
+//!
+//! Scope limits reflected by this catalog: media and text extraction invoke
+//! `ffmpeg` only (no `ffprobe` is used or required), and archive support is
+//! download-only — there is no user-side ZIP extraction or import task.
 
 use super::spec::{
     ChunkPolicy, Dedup, Durability, History, JobKey, JobSpec, OverlapPolicy, Priority, QuietPolicy,
@@ -121,9 +125,9 @@ pub fn policy(key: JobKey) -> JobSpec {
             notable(housekeeping(key, "expired data cleanup", fixed_timer(3600)))
         }
         // A backstop, not the commit path: the indexer commits a debounced
-        // write within 100ms on its own, so this pass only has work when that
-        // commit failed, and two minutes is short enough that such a failure
-        // cannot leave much uncommitted.
+        // write within 500ms (COMMIT_QUIET_MS) or 512 operations on its own, so
+        // this pass only has work when that commit failed, and two minutes is
+        // short enough that such a failure cannot leave much uncommitted.
         JobKey::IndexCommit => notable(housekeeping(key, "index commit", fixed_timer(120))),
         // The low-load pass that catches up with pre-existing files and with
         // files an extractor gained support for since they were last seen.
@@ -227,6 +231,9 @@ pub fn policy(key: JobKey) -> JobSpec {
             }),
             idempotent: true,
         },
+        // Zip download tokens only: the server builds archives for download and
+        // the product has no user-side ZIP extraction/import, so there is no
+        // import staging to clean up here.
         JobKey::ZipTaskCleanup => notable(housekeeping(key, "zip task cleanup", fixed_timer(600))),
 
         JobKey::GarbageCollection => JobSpec {
