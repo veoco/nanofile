@@ -190,6 +190,42 @@ async fn drop_fail_commits_trigger(f: &TestFixture, trigger: &str) {
         .unwrap();
 }
 
+/// Send a MOVE or COPY with an explicit Depth header.
+#[allow(clippy::too_many_arguments)]
+async fn dav_move_copy_depth(
+    client: &reqwest::Client,
+    base: &str,
+    repo_id: &str,
+    method: &str,
+    src: &str,
+    dst: &str,
+    email: &str,
+    key: &str,
+    depth: &str,
+) -> reqwest::Response {
+    let m = Method::from_bytes(method.as_bytes()).unwrap();
+    client
+        .request(m, dav_url(base, repo_id, src))
+        .basic_auth(email, Some(key))
+        .header("Destination", dav_url(base, repo_id, dst))
+        .header("Depth", depth)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn lock_via_sync(f: &TestFixture, path: &str) {
+    let resp = f
+        .client
+        .put_sync(
+            &format!("/seafhttp/repo/{}/lock-file?p={path}", f.repo_id),
+            &f.sync_token,
+            vec![],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "locking {path} failed");
+}
+
 #[tokio::test]
 async fn test_auth_no_key_unauthorized_with_challenge() {
     let f = TestFixture::new().await;
@@ -2315,4 +2351,328 @@ async fn test_overwrite_replaces_files_and_directories_atomically() {
             .status(),
         404
     );
+}
+
+/// PUT into and DELETE of another user's locked file answer 423 (not 500) and
+/// leave the content untouched; the lock owner can still write and delete.
+#[tokio::test]
+async fn test_put_and_delete_respect_foreign_locks() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let owner_key = gen_key(&client, base, &f.api_token, &f.repo_id, "owner").await;
+    let writer_token = add_rw_member(&f, "writer@example.com").await;
+    let writer_key = gen_key(&client, base, &writer_token, &f.repo_id, "writer").await;
+
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/locked.txt",
+        &f.email,
+        &owner_key,
+        b"v0",
+    )
+    .await;
+    dav_put(
+        &client, base, &f.repo_id, "/del.txt", &f.email, &owner_key, b"del",
+    )
+    .await;
+    lock_via_sync(&f, "/locked.txt").await;
+    lock_via_sync(&f, "/del.txt").await;
+
+    let resp = dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/locked.txt",
+        "writer@example.com",
+        &writer_key,
+        b"v1",
+    )
+    .await;
+    assert_eq!(resp.status(), 423, "PUT over a foreign lock must be 423");
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/locked.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"v0",
+        "a refused PUT must not change the content"
+    );
+
+    let resp = dav(
+        &client,
+        "DELETE",
+        &dav_url(base, &f.repo_id, "/del.txt"),
+        "writer@example.com",
+        &writer_key,
+    )
+    .await;
+    assert_eq!(resp.status(), 423, "DELETE under a foreign lock stays 423");
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/del.txt", &f.email, &owner_key)
+            .await
+            .status(),
+        200
+    );
+
+    // The lock owner's own PUT and DELETE are allowed.
+    let resp = dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/locked.txt",
+        &f.email,
+        &owner_key,
+        b"v2",
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/locked.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"v2"
+    );
+    let resp = dav(
+        &client,
+        "DELETE",
+        &dav_url(base, &f.repo_id, "/del.txt"),
+        &f.email,
+        &owner_key,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+}
+
+/// MOVE/COPY are whole-tree operations. RFC 4918 only lets a collection request
+/// Depth: infinity, so Depth 0/1 on a directory (and Depth 1 anywhere) is 400
+/// with no tree change; Depth 0 on a single file is the same as infinity.
+#[tokio::test]
+async fn test_move_copy_depth_policy() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let key = gen_key(&client, base, &f.api_token, &f.repo_id, "dev").await;
+
+    assert_eq!(
+        dav(
+            &client,
+            "MKCOL",
+            &dav_url(base, &f.repo_id, "/tree"),
+            &f.email,
+            &key
+        )
+        .await
+        .status(),
+        201
+    );
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/tree/child.txt",
+        &f.email,
+        &key,
+        b"child",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/file.txt",
+        &f.email,
+        &key,
+        b"file",
+    )
+    .await;
+
+    for (method, depth, dst) in [
+        ("COPY", "0", "/copy-zero"),
+        ("COPY", "1", "/copy-one"),
+        ("MOVE", "0", "/move-zero"),
+    ] {
+        let resp = dav_move_copy_depth(
+            &client, base, &f.repo_id, method, "/tree", dst, &f.email, &key, depth,
+        )
+        .await;
+        assert_eq!(
+            resp.status(),
+            400,
+            "{method} of a directory with Depth: {depth} must be refused"
+        );
+        assert_eq!(
+            dav_get(
+                &client,
+                base,
+                &f.repo_id,
+                &format!("{dst}/child.txt"),
+                &f.email,
+                &key
+            )
+            .await
+            .status(),
+            404,
+            "a refused shallow {method} must not create the target"
+        );
+        assert_eq!(
+            dav_get(&client, base, &f.repo_id, "/tree/child.txt", &f.email, &key)
+                .await
+                .status(),
+            200,
+            "the source tree must survive a refused {method}"
+        );
+    }
+
+    // Invalid Depth syntax is rejected before the operation.
+    let resp = dav_move_copy_depth(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/file.txt",
+        "/bad-depth.txt",
+        &f.email,
+        &key,
+        "2",
+    )
+    .await;
+    assert_eq!(resp.status(), 400);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/file.txt", &f.email, &key)
+            .await
+            .status(),
+        200
+    );
+
+    // Depth 0 on a single file is valid (same resource, no children).
+    let resp = dav_move_copy_depth(
+        &client,
+        base,
+        &f.repo_id,
+        "COPY",
+        "/file.txt",
+        "/file-copy.txt",
+        &f.email,
+        &key,
+        "0",
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/file-copy.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"file"
+    );
+
+    // Depth: infinity (or no Depth) copies/moves the whole tree.
+    let resp = dav_move_copy_depth(
+        &client,
+        base,
+        &f.repo_id,
+        "COPY",
+        "/tree",
+        "/tree-copy",
+        &f.email,
+        &key,
+        "infinity",
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/tree-copy/child.txt",
+            &f.email,
+            &key
+        )
+        .await
+        .status(),
+        200
+    );
+    let resp = dav_move_copy_depth(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/tree",
+        "/tree-moved",
+        &f.email,
+        &key,
+        "infinity",
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/tree-moved/child.txt",
+            &f.email,
+            &key
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/tree/child.txt", &f.email, &key)
+            .await
+            .status(),
+        404
+    );
+
+    // A missing destination parent is a 409 Conflict and leaves the source alone.
+    for (method, dst) in [
+        ("MOVE", "/missing-parent/moved.txt"),
+        ("COPY", "/missing-parent/copied.txt"),
+    ] {
+        let resp = dav_move_copy(
+            &client,
+            base,
+            &f.repo_id,
+            method,
+            "/file-copy.txt",
+            dst,
+            &f.email,
+            &key,
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), 409, "{method} to a missing parent");
+        assert_eq!(
+            dav_get(&client, base, &f.repo_id, "/file-copy.txt", &f.email, &key)
+                .await
+                .status(),
+            200
+        );
+    }
 }

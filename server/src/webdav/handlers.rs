@@ -13,7 +13,9 @@ use crate::fs::core::FileOps;
 use crate::service::fs::transfer::is_strict_ancestor;
 use crate::service::fs::tree::{HeadContext, RepoTree};
 use crate::webdav::auth::WebDavAuth;
-use crate::webdav::util::{normalize_webdav_path, parse_destination, parse_overwrite};
+use crate::webdav::util::{
+    Depth, normalize_webdav_path, parse_depth, parse_destination, parse_overwrite,
+};
 use crate::webdav::xml::{build_empty_multistatus, build_lock_body};
 
 /// Entry point for `/dav/{repo_id}` and `/dav/{repo_id}/` (library root).
@@ -50,7 +52,12 @@ fn webdav_status(error: &AppError) -> StatusCode {
         // commit; the service refused rather than reverting that change.
         AppError::Conflict(_) => StatusCode::CONFLICT,
         AppError::NotFound(_) => StatusCode::NOT_FOUND,
-        AppError::LockedDelete(_) => StatusCode::LOCKED,
+        // Sync commits use `Locked` (403 plain text); the REST/WebDAV reads of
+        // the same condition use `LockedDelete` and answer 423. Both mean the
+        // caller's change was refused by another user's lock.
+        AppError::Locked(_) | AppError::LockedDelete(_) => StatusCode::LOCKED,
+        AppError::Forbidden => StatusCode::FORBIDDEN,
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -120,6 +127,7 @@ async fn get_handler(
         Ok(Some((_, true, _, _))) => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
         Ok(Some((fs_id, false, _, _))) => fs_id,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(AppError::NotFound(_)) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
 
@@ -193,6 +201,7 @@ async fn put_handler(
 
     let existing = match tree.metadata(&auth.repo_id, head, path).await {
         Ok(v) => v,
+        Err(AppError::NotFound(_)) => None,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     // RFC 4918: PUT replaces a file, not a collection. Treating a collection as a
@@ -303,7 +312,12 @@ async fn mkcol_handler(
         return StatusCode::BAD_REQUEST.into_response();
     }
     // Target must not already exist (405).
-    if matches!(tree.metadata(&auth.repo_id, head, path).await, Ok(Some(_))) {
+    let target_exists = match tree.metadata(&auth.repo_id, head, path).await {
+        Ok(v) => v.is_some(),
+        Err(AppError::NotFound(_)) => false,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    if target_exists {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let parent = parent_path_from(path);
@@ -317,7 +331,10 @@ async fn mkcol_handler(
         .await
     {
         Ok(()) => StatusCode::CREATED.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(e) => {
+            tracing::warn!("WebDAV MKCOL failed for {path}: {e}");
+            webdav_status(&e).into_response()
+        }
     }
 }
 
@@ -336,6 +353,7 @@ async fn delete_handler(
     }
     let meta = match tree.metadata(&auth.repo_id, head, path).await {
         Ok(m) => m,
+        Err(AppError::NotFound(_)) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let Some(meta) = meta else {
@@ -398,6 +416,15 @@ async fn move_copy_handler(
         Ok(overwrite) => overwrite,
         Err(status) => return status.into_response(),
     };
+    // MOVE and COPY act on the whole resource (a directory includes its whole
+    // subtree). RFC 4918 only allows `Depth: infinity` on a collection and only
+    // `0`/`infinity` on a single resource; a shallow request is refused rather
+    // than silently performing a recursive one. PROPFIND's Depth handling is
+    // separate and unchanged.
+    let depth = match parse_depth(headers) {
+        Ok(depth) => depth,
+        Err(status) => return status.into_response(),
+    };
 
     // These probes only fail fast with a precise status; the service revalidates
     // everything (source, target, parents, locks, quota) under the repository
@@ -405,8 +432,12 @@ async fn move_copy_handler(
     let src_meta = match tree.metadata(&auth.repo_id, head, src_path).await {
         Ok(Some(meta)) => meta,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(AppError::NotFound(_)) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
+    if depth == Depth::One || (depth == Depth::Zero && src_meta.is_dir) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     // A destination that is a strict ancestor of the source would replace a
     // directory holding the source itself: reject it before anything is written.
     if is_strict_ancestor(&dst_path, src_path) {
@@ -422,12 +453,14 @@ async fn move_copy_handler(
     match tree.metadata(&auth.repo_id, head, dst_parent).await {
         Ok(Some(meta)) if meta.is_dir => {}
         Ok(_) => return StatusCode::CONFLICT.into_response(),
+        Err(AppError::NotFound(_)) => return StatusCode::CONFLICT.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 
     let dst_existed = match tree.metadata(&auth.repo_id, head, &dst_path).await {
         Ok(Some(_)) => true,
         Ok(None) => false,
+        Err(AppError::NotFound(_)) => false,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     if dst_existed {
