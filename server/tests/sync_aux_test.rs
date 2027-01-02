@@ -226,3 +226,37 @@ async fn test_accessible_repos_lists_every_library_for_a_repo_token() {
         );
     }
 }
+
+/// D-10: `GET commit/HEAD` keeps `is_corrupted` as the integer `0` — never a
+/// boolean or a removed field — for both a headless and a populated library.
+/// Nanofile has no corrupted-library state to report; official clients read the
+/// field with an int accessor, so the constant is a wire contract.
+#[tokio::test]
+async fn head_commit_reports_is_corrupted_as_integer_zero() {
+    let f = TestFixture::new().await;
+
+    let resp = f.client.get_head_commit(&f.sync_token, &f.repo_id).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["is_corrupted"].is_i64(),
+        "is_corrupted must be a JSON integer, got {body}"
+    );
+    assert_eq!(body["is_corrupted"].as_i64(), Some(0));
+
+    let up = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "head.txt", b"data")
+        .await;
+    assert!(up.status().is_success(), "seed upload failed");
+
+    let resp = f.client.get_head_commit(&f.sync_token, &f.repo_id).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["is_corrupted"], serde_json::json!(0));
+    assert_eq!(
+        body["head_commit_id"].as_str().map(str::len),
+        Some(40),
+        "a populated library reports its real head: {body}"
+    );
+}

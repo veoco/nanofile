@@ -150,6 +150,71 @@ async fn test_v21_dir_list_with_thumbnails() {
     );
 }
 
+/// D-10: `encoded_thumbnail_src` is emitted only for file entries of a
+/// non-recursive v2.1 listing requested with `with_thumbnail=true`, and it is
+/// the empty string. Directories, default listings and recursive listings must
+/// not carry the field; clients rely on its presence to decide it is safe to
+/// request thumbnails.
+#[tokio::test]
+async fn test_v21_encoded_thumbnail_src_appears_only_with_with_thumbnail() {
+    let f = TestFixture::new().await;
+    let up = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "a.txt", b"abc")
+        .await;
+    assert!(up.status().is_success(), "upload failed");
+    let dir = f.client.create_dir(&f.api_token, &f.repo_id, "/sub").await;
+    assert_eq!(dir.status(), 201, "create dir failed");
+
+    async fn list(f: &TestFixture, query: &str) -> Vec<serde_json::Value> {
+        let resp = f
+            .client
+            .get(
+                &format!("/api/v2.1/repos/{}/dir/?p=/{query}", f.repo_id),
+                Some(&f.api_token),
+            )
+            .await;
+        assert_eq!(resp.status(), 200, "listing with query {query:?}");
+        resp.json::<serde_json::Value>().await.unwrap()["dirent_list"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    let entries = list(&f, "&with_thumbnail=true").await;
+    let file = entries
+        .iter()
+        .find(|e| e["name"] == "a.txt")
+        .expect("a.txt must be listed");
+    assert_eq!(
+        file.get("encoded_thumbnail_src"),
+        Some(&serde_json::json!("")),
+        "file entries carry the empty-string placeholder, got {file}"
+    );
+    let directory = entries
+        .iter()
+        .find(|e| e["name"] == "sub")
+        .expect("sub must be listed");
+    assert!(
+        directory.get("encoded_thumbnail_src").is_none(),
+        "directory entries must not carry the field, got {directory}"
+    );
+
+    for query in [
+        "",
+        "&with_thumbnail=false",
+        "&with_thumbnail=true&recursive=1",
+    ] {
+        let entries = list(&f, query).await;
+        assert!(
+            entries
+                .iter()
+                .all(|e| e.get("encoded_thumbnail_src").is_none()),
+            "query {query:?} must not emit encoded_thumbnail_src: {entries:?}"
+        );
+    }
+}
+
 /// v2.1 list_dir must return entries after creating a directory.
 #[tokio::test]
 async fn test_v21_dir_list_after_create_dir() {

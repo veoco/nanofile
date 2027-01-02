@@ -43,7 +43,7 @@ pub struct LockedFilesRes {
     pub locked_files: Vec<LockedFileEntry>,
 }
 
-/// `POST /seafhttp/repo/{repo_id}/lock-file?p=path`
+/// `PUT /seafhttp/repo/{repo_id}/lock-file?p=path`
 pub async fn lock_file(
     _auth: SyncRepoWrite,
     State(state): State<Arc<AppState>>,
@@ -63,7 +63,7 @@ pub async fn lock_file(
     Ok(Json(LockResponse { success: true }))
 }
 
-/// `POST /seafhttp/repo/{repo_id}/unlock-file?p=path`
+/// `PUT /seafhttp/repo/{repo_id}/unlock-file?p=path`
 pub async fn unlock_file(
     _auth: SyncRepoWrite,
     State(state): State<Arc<AppState>>,

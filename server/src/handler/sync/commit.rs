@@ -17,6 +17,9 @@ const MAX_COMMIT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize)]
 pub struct HeadCommitResponse {
+    /// Always the integer `0`. Nanofile has no corrupted-repository state to
+    /// report here, and official clients read this field with an int accessor,
+    /// so it must stay numeric (never a boolean or a removed field).
     pub is_corrupted: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_commit_id: Option<String>,

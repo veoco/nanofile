@@ -140,6 +140,17 @@ async fn attempt_root_commit(
     (commit_id, resp)
 }
 
+/// The documented preflight probe: `usage + max(delta, 0) >= quota` refuses 443.
+async fn quota_check(f: &TestFixture, delta: &str) -> reqwest::StatusCode {
+    f.client
+        .get_sync(
+            &format!("/seafhttp/repo/{}/quota-check/?delta={delta}", f.repo_id),
+            &f.sync_token,
+        )
+        .await
+        .status()
+}
+
 /// Upload `blocks` and a file object declaring `file_size`, wrap it in a root whose
 /// dirent claims `dirent_size`, and attempt the commit. The two sizes are independent
 /// on purpose: the tests below forge the very inconsistencies the invariant rejects.
@@ -601,4 +612,68 @@ async fn encrypted_library_accepts_pkcs7_padding_up_to_the_bound() {
         head1,
         "rejected commits must not move HEAD"
     );
+}
+
+/// D-10: the preflight probe and the commit gate deliberately use different
+/// comparisons. `quota-check` reserves with `usage + max(delta, 0) >= quota`, so
+/// from an empty account it already refuses a delta equal to the whole quota;
+/// the commit gate uses `usage + delta > quota`, so a commit may reach the limit
+/// exactly but not exceed it. Both sides are documented protocol behavior;
+/// pinning them here stops a future "unification" from silently changing either.
+#[tokio::test]
+async fn quota_check_and_commit_boundary_are_intentionally_different() {
+    let f = TestFixture::new().await;
+    set_quota(&f, Some(1000)).await;
+
+    // Preflight: filling the quota exactly is already "out of quota".
+    assert_eq!(
+        quota_check(&f, "1000").await.as_u16(),
+        443,
+        "quota-check uses >=, so 0 + 1000 >= 1000 is refused"
+    );
+    assert_eq!(
+        quota_check(&f, "999").await.as_u16(),
+        200,
+        "999 leaves room below the limit"
+    );
+    assert_eq!(
+        quota_check(&f, "-100").await.as_u16(),
+        200,
+        "a negative delta is clamped to 0"
+    );
+
+    // Commit gate: the same 1000 bytes may land exactly on the quota.
+    let content = vec![b'a'; 1000];
+    let commit_id = common::sync_commit(
+        &f.client,
+        &f.sync_token,
+        &f.repo_id,
+        &[("exact.bin", content.as_slice(), S_IFREG)],
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(
+        size(&f).await,
+        1000,
+        "a commit may reach the quota exactly (0 + 1000 is not > 1000)"
+    );
+    assert_eq!(account_usage(&f).await, 1000);
+    assert_eq!(
+        head_of(&f, &f.sync_token, &f.repo_id).await,
+        commit_id,
+        "the exact-fill commit became HEAD"
+    );
+
+    // At the limit even a zero or negative delta is refused by the preflight,
+    // while the refused probes leave the stored usage untouched.
+    for delta in ["0", "-100", "1"] {
+        assert_eq!(
+            quota_check(&f, delta).await.as_u16(),
+            443,
+            "at the limit quota-check delta={delta} must answer 443"
+        );
+    }
+    assert_eq!(size(&f).await, 1000);
+    assert_eq!(account_usage(&f).await, 1000);
 }

@@ -1447,6 +1447,17 @@ async fn a_read_only_key_syncs_reads_through_the_key_itself() {
         "check-blocks must not escape the key's repo scope"
     );
 
+    // D-10 documented quirk, deliberately kept: `permission-check?op=upload`
+    // answers 200 because the handler only checks the account's membership in
+    // the library (the owner has write access); the key's read-only ceiling is
+    // enforced by the actual write endpoints below, so this grants nothing.
+    let resp = f.client.permission_check(&key, &f.repo_id, "upload").await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "permission-check?op=upload keeps its documented key quirk"
+    );
+
     // Every write endpoint still refuses the key.
     assert_eq!(
         f.client

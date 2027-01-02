@@ -300,6 +300,10 @@ async fn test_recv_fs_rejects_oversized_body() {
 }
 
 /// Security: put_commit must reject bodies larger than the 4 MiB cap.
+///
+/// D-10 keeps the documented wire answer: a `put_commit` body over 4 MiB is a
+/// JSON `400` with the read-limit message, not a bare `413`. Clients already
+/// read this shape; changing it needs a compatibility release.
 #[tokio::test]
 async fn test_put_commit_rejects_oversized_body() {
     let f = TestFixture::new().await;
@@ -315,7 +319,19 @@ async fn test_put_commit_rejects_oversized_body() {
         )
         .await;
     // A body over the cap is a client error; it used to surface as a 500.
-    assert_eq!(resp.status(), 400);
+    assert_eq!(
+        resp.status(),
+        400,
+        "the documented put_commit cap answer is 400, not 413"
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error_msg"]
+            .as_str()
+            .unwrap_or("")
+            .contains("cannot read the commit body"),
+        "unexpected error body: {body}"
+    );
 }
 
 /// Security: a read-only shared member can download but must not be able to
