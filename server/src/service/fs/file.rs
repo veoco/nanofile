@@ -895,12 +895,14 @@ impl FileService {
         let name = basename(path);
         let parent_path = parent_path_from(path);
         let names = [name.to_string()];
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         crate::service::fs::delete::delete_entries(
             &crate::service::fs::delete::DeleteDeps {
                 db: self.db(),
                 repos: &self.repos,
                 indexer: self.indexer.as_ref(),
                 default_quota: self.config.get().storage.default_user_quota_bytes,
+                thumbnail_dir: thumbnail_dir.as_path(),
             },
             crate::service::fs::delete::DeleteRequest {
                 repo_id,

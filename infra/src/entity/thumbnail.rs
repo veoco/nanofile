@@ -16,6 +16,11 @@ pub struct Model {
     /// Container the cached bytes are encoded in: `jpeg` or `png`.
     #[sea_orm(not_null, default_value = "png")]
     pub format: String,
+    /// Content identity (`fs_id`) of the file the thumbnail was generated from.
+    /// A cache hit requires this to match the current file, so a replacement
+    /// with the same path and an equal/older mtime cannot serve the old image.
+    #[sea_orm(not_null, default_value = "")]
+    pub fs_id: String,
     #[sea_orm(not_null)]
     pub file_modified_at: i64,
     #[sea_orm(not_null)]

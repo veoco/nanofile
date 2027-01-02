@@ -93,11 +93,15 @@ macro_rules! delegate_sync {
 /// Trash and deleted-library operations behind the trash endpoints and pages.
 pub struct TrashFacade {
     repos: Arc<Repositories>,
+    thumbnail_dir: std::path::PathBuf,
 }
 
 impl TrashFacade {
-    pub fn new(repos: Arc<Repositories>) -> Self {
-        Self { repos }
+    pub fn new(repos: Arc<Repositories>, thumbnail_dir: std::path::PathBuf) -> Self {
+        Self {
+            repos,
+            thumbnail_dir,
+        }
     }
 
     delegate_async! {
@@ -236,7 +240,9 @@ impl TrashFacade {
             repo_id,
             user_id,
         )
-        .await
+        .await?;
+        crate::service::fs::thumbnail::remove_repo_cache(&self.thumbnail_dir, repo_id).await;
+        Ok(())
     }
 
     /// Empty every library in the caller's trash that the credential may write to.
@@ -247,14 +253,18 @@ impl TrashFacade {
         user_id: i32,
         scope: &RepoScope,
     ) -> Result<Vec<String>, AppError> {
-        crate::service::fs::trash::purge_deleted_repos_of_owner(
+        let purged = crate::service::fs::trash::purge_deleted_repos_of_owner(
             db,
             &self.repos,
             block_store,
             user_id,
             scope,
         )
-        .await
+        .await?;
+        for repo_id in &purged {
+            crate::service::fs::thumbnail::remove_repo_cache(&self.thumbnail_dir, repo_id).await;
+        }
+        Ok(purged)
     }
 }
 
@@ -589,11 +599,15 @@ impl SharingPageFacade {
 /// Library metadata, listing and sync-token operations.
 pub struct RepoFacade {
     repos: Arc<Repositories>,
+    thumbnail_dir: std::path::PathBuf,
 }
 
 impl RepoFacade {
-    pub fn new(repos: Arc<Repositories>) -> Self {
-        Self { repos }
+    pub fn new(repos: Arc<Repositories>, thumbnail_dir: std::path::PathBuf) -> Self {
+        Self {
+            repos,
+            thumbnail_dir,
+        }
     }
 
     delegate_async! {
@@ -707,7 +721,9 @@ impl RepoFacade {
         user_id: i32,
     ) -> Result<(), AppError> {
         crate::service::repo::service::RepoService::delete_repo(db, &self.repos, repo_id, user_id)
-            .await
+            .await?;
+        crate::service::fs::thumbnail::remove_repo_cache(&self.thumbnail_dir, repo_id).await;
+        Ok(())
     }
 
     delegate_async! {

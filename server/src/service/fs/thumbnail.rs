@@ -142,7 +142,10 @@ impl ThumbnailService {
             let format = ThumbFormat::from_db(&record.format);
             let thumbnail_path =
                 self.thumbnail_file_path(repo_id, &normalized_path, size, format.ext());
-            if record.file_modified_at >= current_mtime && thumbnail_path.exists() {
+            // A hit requires the cached bytes to describe the file currently at
+            // this path. Comparing mtimes alone let a replacement with the same
+            // (or an older, client-supplied) mtime serve the previous image.
+            if record.fs_id == file_fs_id && thumbnail_path.exists() {
                 let data = tokio::fs::read(&thumbnail_path)
                     .await
                     .map_err(|e| AppError::Internal(e.to_string()))?;
@@ -234,6 +237,7 @@ impl ThumbnailService {
                     &normalized_path,
                     size as i32,
                     format.as_db(),
+                    &file_fs_id,
                     current_mtime,
                     now,
                 )
@@ -256,6 +260,7 @@ impl ThumbnailService {
                     &normalized_path,
                     size as i32,
                     format.as_db(),
+                    &file_fs_id,
                     current_mtime,
                     now,
                 )
@@ -570,6 +575,29 @@ pub async fn purge_legacy_cache_files(
 
     tokio::fs::write(&marker, b"done\n").await?;
     Ok(report)
+}
+
+/// Remove a library's whole thumbnail cache directory.
+///
+/// Called when a library leaves the live set (trash) or is purged: the DB rows
+/// already cascade with the `repos` row, but the disk directory is keyed only
+/// by a hash and would otherwise stay forever. Thumbnails are regenerated on
+/// demand after a restore, so dropping them is safe. Best effort: a failed
+/// removal costs disk, not correctness.
+pub async fn remove_repo_cache(thumbnail_dir: &Path, repo_id: &str) -> bool {
+    let dir = thumbnail_dir.join(thumbnail_dir_name(repo_id));
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            tracing::warn!(
+                repo_id,
+                "failed to remove the library's thumbnail cache at {}: {e}",
+                dir.display()
+            );
+            false
+        }
+    }
 }
 
 /// Size encoded in a cache file name: `…_<size>.<ext>`, covering both the hashed scheme

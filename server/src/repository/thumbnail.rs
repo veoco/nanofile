@@ -20,6 +20,7 @@ pub trait ThumbnailRepository: Send + Sync {
         path: &str,
         size: i32,
         format: &str,
+        fs_id: &str,
         file_modified_at: i64,
         created_at: i64,
     ) -> Result<(), AppError>;
@@ -30,6 +31,7 @@ pub trait ThumbnailRepository: Send + Sync {
         path: &str,
         size: i32,
         format: &str,
+        fs_id: &str,
         file_modified_at: i64,
         now: i64,
     ) -> Result<(), AppError>;
@@ -69,6 +71,7 @@ impl ThumbnailRepository for DbThumbnailRepository {
         path: &str,
         size: i32,
         format: &str,
+        fs_id: &str,
         file_modified_at: i64,
         created_at: i64,
     ) -> Result<(), AppError> {
@@ -78,6 +81,7 @@ impl ThumbnailRepository for DbThumbnailRepository {
             path: Set(path.to_string()),
             size: Set(size),
             format: Set(format.to_string()),
+            fs_id: Set(fs_id.to_string()),
             file_modified_at: Set(file_modified_at),
             created_at: Set(created_at),
         })
@@ -92,6 +96,7 @@ impl ThumbnailRepository for DbThumbnailRepository {
         path: &str,
         size: i32,
         format: &str,
+        fs_id: &str,
         file_modified_at: i64,
         now: i64,
     ) -> Result<(), AppError> {
@@ -101,6 +106,7 @@ impl ThumbnailRepository for DbThumbnailRepository {
             .filter(thumbnail::Column::Size.eq(size))
             .set(thumbnail::ActiveModel {
                 format: Set(format.to_string()),
+                fs_id: Set(fs_id.to_string()),
                 file_modified_at: Set(file_modified_at),
                 created_at: Set(now),
                 ..Default::default()

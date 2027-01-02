@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::TestFixture;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, Statement};
 
 #[tokio::test]
 async fn test_thumbnail_not_found() {
@@ -526,4 +526,211 @@ async fn test_move_and_batch_move_invalidate_thumbnail_cache() {
         .await;
     assert_eq!(resp.status(), 200, "thumbnail at the batch-moved path");
     assert_eq!(read_names().len(), 1);
+}
+
+/// Replacing a file at the same path with the same mtime must not serve the
+/// previous thumbnail: the cache hit is keyed by the file's content identity,
+/// not by `mtime >= cached_mtime`.
+#[tokio::test]
+async fn test_replaced_file_with_stale_cached_mtime_regenerates_thumbnail() {
+    let f = TestFixture::new().await;
+    let red = png_bytes(&image::DynamicImage::ImageRgb8(
+        image::RgbImage::from_pixel(32, 32, image::Rgb([220, 20, 20])),
+    ));
+    let blue = png_bytes(&image::DynamicImage::ImageRgb8(
+        image::RgbImage::from_pixel(32, 32, image::Rgb([20, 20, 220])),
+    ));
+
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "same.png", &red)
+        .await;
+    assert!(resp.status().is_success(), "first upload failed");
+    let url = format!("/api2/repos/{}/thumbnail/?p=/same.png&size=48", f.repo_id);
+    let first = f.client.get(&url, Some(&f.api_token)).await;
+    assert_eq!(first.status(), 200);
+    let first_etag = first
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_string();
+    let row = f
+        .server
+        .repos
+        .thumbnail
+        .find_by_repo_path_size(&f.repo_id, "/same.png", 48)
+        .await
+        .unwrap()
+        .expect("thumbnail row");
+    // Make the cached row look newer than any replacement upload, exactly like
+    // a same-second edit or a client-backfilled older mtime does.
+    let stale_mtime = row.file_modified_at + 3600;
+    f.server
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "UPDATE thumbnails SET file_modified_at = $1 \
+             WHERE repo_id = $2 AND path = '/same.png' AND size = 48",
+            [stale_mtime.into(), f.repo_id.clone().into()],
+        ))
+        .await
+        .expect("age the cached thumbnail row");
+
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "same.png", &blue)
+        .await;
+    assert!(resp.status().is_success(), "replace upload failed");
+    let second = f.client.get(&url, Some(&f.api_token)).await;
+    assert_eq!(second.status(), 200);
+    let second_etag = second
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_string();
+    let row_after = f
+        .server
+        .repos
+        .thumbnail
+        .find_by_repo_path_size(&f.repo_id, "/same.png", 48)
+        .await
+        .unwrap()
+        .expect("thumbnail row after replace");
+    assert_ne!(
+        second_etag, first_etag,
+        "a replacement must regenerate the thumbnail even when the cached mtime is newer"
+    );
+    assert!(
+        row_after.file_modified_at < stale_mtime,
+        "the cache row must be refreshed from the replacement, not left at the stale timestamp"
+    );
+}
+
+/// Deleting files/directories removes their thumbnail rows and disk cache files
+/// (leaving same-prefix siblings alone), and deleting a library removes its
+/// whole disk cache directory.
+#[tokio::test]
+async fn test_delete_and_repo_delete_clean_thumbnail_cache() {
+    let f = TestFixture::new().await;
+    let png = png_bytes(&image::DynamicImage::ImageRgb8(
+        image::RgbImage::from_pixel(32, 32, image::Rgb([90, 140, 30])),
+    ));
+    for dir in ["/pics", "/pics2"] {
+        assert_eq!(
+            f.client
+                .create_dir(&f.api_token, &f.repo_id, dir)
+                .await
+                .status(),
+            201
+        );
+    }
+    for (dir, name) in [("/pics", "a.png"), ("/pics", "b.png"), ("/pics2", "a.png")] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, dir, name, &png)
+            .await;
+        assert_eq!(resp.status(), 200);
+    }
+
+    let cache_dir = f
+        .server
+        .block_dir
+        .parent()
+        .expect("block dir has a parent")
+        .join("thumbnails")
+        .join(infra::crypto::fs_id::sha1_hex(f.repo_id.as_bytes()));
+    let read_names = || -> Vec<String> {
+        std::fs::read_dir(&cache_dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let thumb_url = |path: &str| format!("/api2/repos/{}/thumbnail/?p={}&size=48", f.repo_id, path);
+
+    for path in ["/pics/a.png", "/pics/b.png", "/pics2/a.png"] {
+        let resp = f.client.get(&thumb_url(path), Some(&f.api_token)).await;
+        assert_eq!(resp.status(), 200, "thumbnail {path}");
+    }
+    assert_eq!(read_names().len(), 3, "three cache files");
+
+    // Deleting the directory clears its two rows/files and keeps the sibling.
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/dir/?p=/pics", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    for path in ["/pics/a.png", "/pics/b.png"] {
+        assert!(
+            f.server
+                .repos
+                .thumbnail
+                .find_by_repo_path_size(&f.repo_id, path, 48)
+                .await
+                .unwrap()
+                .is_none(),
+            "deleted directory must drop thumbnail row for {path}"
+        );
+    }
+    assert!(
+        f.server
+            .repos
+            .thumbnail
+            .find_by_repo_path_size(&f.repo_id, "/pics2/a.png", 48)
+            .await
+            .unwrap()
+            .is_some(),
+        "same-prefix sibling thumbnail row must survive"
+    );
+    assert_eq!(read_names().len(), 1, "only the sibling cache file remains");
+
+    // Deleting the file removes its row and cache file too.
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/pics2/a.png", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert!(
+        read_names().is_empty(),
+        "deleted file's cache file must be removed: {:?}",
+        read_names()
+    );
+
+    // Deleting the library removes the whole repository cache directory.
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "keep.png", &png)
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = f
+        .client
+        .get(&thumb_url("/keep.png"), Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert!(cache_dir.exists());
+    let resp = f.client.delete_repo(&f.api_token, &f.repo_id).await;
+    assert_eq!(resp.status(), 200, "delete repo failed");
+    assert!(
+        !cache_dir.exists(),
+        "deleting a library must remove its thumbnail cache directory"
+    );
+    // Purging the library from the trash is also clean (and must not fail).
+    let resp = f
+        .client
+        .delete(
+            &format!("/api/v2.1/deleted-repos/{}/", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "purge deleted repo failed");
+    assert!(!cache_dir.exists());
 }

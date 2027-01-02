@@ -26,6 +26,7 @@ pub(crate) struct DeleteDeps<'a> {
     pub repos: &'a Repositories,
     pub indexer: Option<&'a crate::indexer::TextIndexer>,
     pub default_quota: u64,
+    pub thumbnail_dir: &'a std::path::Path,
 }
 
 /// How a missing repository/parent directory is reported.
@@ -234,7 +235,17 @@ pub(crate) async fn delete_entries(
     drop(quota);
 
     cleanup_index(deps, request.repo_id, &victims).await;
-    cleanup_tags(deps, request.repo_id, &victims).await;
+    let deleted_paths: Vec<String> = victims
+        .iter()
+        .map(|victim| victim.full_path.clone())
+        .collect();
+    crate::service::fs::path_attachments::delete_paths(
+        deps.db,
+        request.repo_id,
+        &deleted_paths,
+        Some(deps.thumbnail_dir),
+    )
+    .await;
     log_deleted_activity(deps, &request, &victims).await;
     Ok(())
 }
@@ -318,31 +329,6 @@ async fn cleanup_index(deps: &DeleteDeps<'_>, repo_id: &str, victims: &[Victim])
     for chunk in paths.chunks(4096) {
         if let Err(e) = indexer.delete_files(repo_id, chunk).await {
             tracing::warn!("Failed to delete index entries for deleted paths: {e}");
-        }
-    }
-}
-
-/// Remove path-based tags for the deleted entries (and their subtrees).
-async fn cleanup_tags(deps: &DeleteDeps<'_>, repo_id: &str, victims: &[Victim]) {
-    for victim in victims {
-        if let Err(e) = deps
-            .repos
-            .file_tag
-            .delete_by_path_prefix(repo_id, &victim.full_path)
-            .await
-        {
-            tracing::warn!("Failed to delete file tags for {}: {e}", victim.full_path);
-        }
-        if let Err(e) = deps
-            .repos
-            .face_tags
-            .delete_by_path_prefix(repo_id, &victim.full_path)
-            .await
-        {
-            tracing::warn!(
-                "Failed to delete face-tag rows for {}: {e}",
-                victim.full_path
-            );
         }
     }
 }

@@ -1073,3 +1073,80 @@ async fn test_batch_move_updates_star_tag_and_metadata_for_files_and_directories
         None
     );
 }
+
+/// Deleting a directory clears stars, tags, metadata and face/metadata rows for
+/// the directory and its descendants, while same-prefix siblings keep theirs.
+#[tokio::test]
+async fn test_delete_cleans_star_tag_and_metadata_for_path_and_descendants() {
+    let f = TestFixture::new().await;
+    for dir in ["/gone", "/gone/nested"] {
+        assert_eq!(
+            f.client
+                .create_dir(&f.api_token, &f.repo_id, dir)
+                .await
+                .status(),
+            201
+        );
+    }
+    for (parent, name) in [
+        ("/gone", "a.txt"),
+        ("/gone/nested", "b.txt"),
+        ("/", "gone.pdf"),
+        ("/", "gone2.txt"),
+    ] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, parent, name, b"data")
+            .await;
+        assert_eq!(resp.status(), 200);
+    }
+
+    let tag_id = create_tag(&f, "delete-cleanup", "#778899").await;
+    set_file_tag(&f, "/gone", "a.txt", &tag_id).await;
+    set_file_tag(&f, "/gone/nested", "b.txt", &tag_id).await;
+    set_file_tag(&f, "/", "gone.pdf", &tag_id).await;
+    set_file_tag(&f, "/", "gone2.txt", &tag_id).await;
+    set_metadata_field(&f, "/gone", "a.txt", "_description", "will-clear").await;
+    set_metadata_field(&f, "/gone/nested", "b.txt", "_description", "will-clear").await;
+    set_metadata_field(&f, "/", "gone.pdf", "_description", "keep").await;
+    star_path(&f, "/gone").await;
+    star_path(&f, "/gone/a.txt").await;
+    star_path(&f, "/gone/nested/b.txt").await;
+    star_path(&f, "/gone.pdf").await;
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/dir/?p=/gone", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "delete /gone failed");
+
+    assert!(tag_row_ids_at(&f, "/gone", "a.txt").await.is_empty());
+    assert!(tag_row_ids_at(&f, "/gone/nested", "b.txt").await.is_empty());
+    assert_eq!(
+        metadata_field_at(&f, "/gone", "a.txt", "_description").await,
+        None,
+        "deleted files must not keep metadata records"
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/gone/nested", "b.txt", "_description").await,
+        None
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/", "gone.pdf", "_description").await,
+        Some("keep".to_string()),
+        "same-prefix sibling metadata must survive"
+    );
+    assert_eq!(
+        tag_row_ids_at(&f, "/", "gone.pdf").await,
+        vec![tag_id.clone()]
+    );
+    assert_eq!(tag_row_ids_at(&f, "/", "gone2.txt").await, vec![tag_id]);
+    assert_eq!(
+        starred_paths(&f).await,
+        vec!["/gone.pdf"],
+        "stars for the deleted directory and descendants must be removed; the sibling star stays"
+    );
+}

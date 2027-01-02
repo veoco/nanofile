@@ -287,7 +287,10 @@ impl AppState {
 
     /// Trash and deleted-library operations.
     pub fn trash_service(&self) -> crate::service::facades::TrashFacade {
-        crate::service::facades::TrashFacade::new(self.services.repos().clone())
+        crate::service::facades::TrashFacade::new(
+            self.services.repos().clone(),
+            self.config.get().storage.thumbnail_dir.clone(),
+        )
     }
 
     /// Share-link reads and mutations.
@@ -307,7 +310,10 @@ impl AppState {
 
     /// Library metadata, listing and sync-token operations.
     pub fn repo_service(&self) -> crate::service::facades::RepoFacade {
-        crate::service::facades::RepoFacade::new(self.services.repos().clone())
+        crate::service::facades::RepoFacade::new(
+            self.services.repos().clone(),
+            self.config.get().storage.thumbnail_dir.clone(),
+        )
     }
 
     /// Unified API key management.
