@@ -14,6 +14,7 @@ pub mod executor;
 pub mod queue;
 pub mod registry;
 pub mod run;
+pub mod scratch;
 pub mod setup;
 pub mod spec;
 pub mod store;
@@ -1505,8 +1506,9 @@ impl TaskSystem {
                         if dropped > 0 {
                             tracing::debug!(dropped, "swept expired job runs");
                         }
-                        // Once at startup, then every fifth minute: a journal
-                        // that grew before the restart is tidied promptly.
+                        // On the first 60-second sweep (the ticker's first tick
+                        // is consumed above), then every fifth minute: a journal
+                        // that grew before the restart is tidied within a minute.
                         sweeps += 1;
                         if sweeps == 1 || sweeps.is_multiple_of(PRUNE_EVERY) {
                             system.prune_journal().await;

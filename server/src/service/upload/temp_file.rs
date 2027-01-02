@@ -291,6 +291,12 @@ async fn delete_uncommitted_blocks(
 }
 
 impl TempFileManager {
+    /// The configured `storage.temp_dir`, under which the request-scoped scratch
+    /// directories (upload, ocr, face_scans, staging, media_thumbs) live.
+    pub fn temp_dir(&self) -> &std::path::Path {
+        &self.inner.temp_dir
+    }
+
     /// Create a new manager, wiping `{temp_dir}/upload/` from a previous run.
     /// `max_uploads`/`max_bytes` bound active uploads and their declared sizes;
     /// `0` disables each limit.

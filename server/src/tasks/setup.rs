@@ -320,9 +320,10 @@ pub fn install_default_jobs(
         }
     }));
 
-    // One pass for everything whose only record is an expiry date; one part
-    // failing does not hide the others, and a part that is switched off (a zero
-    // TTL) still says so.
+    // One pass for everything whose only record is an expiry date, plus the
+    // request-private scratch directories a killed request leaves behind; one
+    // part failing does not hide the others, and a part that is switched off (a
+    // zero TTL) still says so.
     let gc_enabled = gc_config.enabled;
     jobs.push(job(JobKey::ExpiredDataCleanup, {
         let db = db.clone();
@@ -336,6 +337,7 @@ pub fn install_default_jobs(
             let temp_file_manager = temp_file_manager.clone();
             async move {
                 let now = chrono::Utc::now().timestamp();
+                let temp_dir = temp_file_manager.temp_dir().to_path_buf();
                 let mut parts: Vec<String> = Vec::new();
                 let mut failures: Vec<String> = Vec::new();
                 // Process-local facts worth saying that removed nothing durable.
@@ -411,6 +413,19 @@ pub fn install_default_jobs(
                 } else {
                     parts.push("temporary uploads never expire".to_string());
                 }
+
+                // OCR stills, face-scan copies, media-thumbnail inputs and staged
+                // upload bodies are normally removed by their request guard. A
+                // killed request cannot run that guard, so sweep what has been
+                // sitting longer than the grace period; younger files may belong
+                // to a request still in flight and are left for the next pass.
+                let scratch_older_than = std::time::SystemTime::now()
+                    - Duration::from_secs(crate::tasks::scratch::SCRATCH_GRACE_SECS);
+                let scratch_removed =
+                    crate::tasks::scratch::purge_abandoned_scratch(&temp_dir, scratch_older_than)
+                        .await;
+                removed += scratch_removed;
+                parts.push(format!("{scratch_removed} abandoned scratch files"));
 
                 let expired_reservations = repos.quota_cache.expire_stale();
                 if expired_reservations > 0 {
