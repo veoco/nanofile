@@ -717,7 +717,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **破坏性变更。** 0.1.25：Nanofile 自有接口都位于 `/api/` 下；0.1.24 及更早版本混在 `/api2/`、`/api/v2.1/` 或根传输面上的旧拼写一律返回 404。重命名与移动改用 Seafile 文件/目录路由上的 `operation=`；版本下载在 `/api2/repos/{repo_id}/file/revision/`，恢复用文件端点的 `operation=revert`；下载 URL 改为签发 `/files/{token}/{filename}`；会话上传/更新表单、进度桩与旧版链接集合已删除（改用 `/api/v2.1/`）；块 URL 保持 Seafile 的两段形状 `/blks/{token}/{block_id}`，自包含拼写在 0.1.25 移到 `/api/transfers/blks/{token}/{file_id}/{block_id}`，自 0.1.26 起不再路由。头像的 `/avatars/user/{email}/resized/{size}/` 拼写曾永久重定向到 `/avatar/render_primary/{email}/{size}/`，自 0.1.26 起返回 `404`。Nanofile 的管理接口改为 `/api/v2.1/admin/users/`，路径段是账号邮箱。Seafile 兼容路由本身不变。
 - **凭据。** 除了账号令牌，Nanofile 还接受 API 密钥（按能力与资料库受限），`/seafhttp/` 上使用资料库同步令牌。Repo-Token 调用方请用绑定资料库的 API 密钥；不路由 `/via-repo-token/` 镜像。
 - **Authorization 头。** 所有 API 路由同时接受 `Bearer` 与旧式 `Token` 前缀，兼容 11 前后两个时代的客户端。
-- **错误。** 认证失败同时带 `detail` 与 `error_msg`；其他错误带 `error_msg`。登录失败用 DRF 的 `non_field_errors`。锁冲突在同步提交、加锁接口与版本恢复上是 `403` 纯文本 `File <path> is locked`；REST/WebDAV 删除他人锁定的文件返回 `423` 与 JSON `error_msg`。协议需要的地方使用 Seafile 的 440–446 与 520 状态码。超过接口上限的请求体返回 `413`（例如 32 MiB 的 `recv-fs` 包或 10 MiB 的 `pack-fs`/`check-fs`/`check-blocks` id 列表）；上游 fileserver 对其中一些返回 `500` 或 `400`。
+- **错误。** 认证失败同时带 `detail` 与 `error_msg`；其他错误带 `error_msg`。登录失败用 DRF 的 `non_field_errors`。锁冲突在同步提交、加锁接口与版本恢复上是 `403` 纯文本 `File <path> is locked`；REST/WebDAV 对他人锁定的文件执行操作返回 `423`（REST 带 JSON `error_msg`，WebDAV 为空体）。协议需要的地方使用 Seafile 的 440–446 与 520 状态码。超过接口上限的请求体返回 `413`（例如 32 MiB 的 `recv-fs` 包或 10 MiB 的 `pack-fs`/`check-fs`/`check-blocks` id 列表）；上游 fileserver 对其中一些返回 `500` 或 `400`。
 - **版本字符串。** `/api2/server-info/` 返回 `server.version`（默认 `8.0.0`），客户端据此裁剪功能；本页描述实际存在的路由，与该字符串无关。
 - **时间。** 多数是 Unix 秒。`search-file` 的 `mtime` 与 `file/detail/` 的 `last_modified` 用 RFC 3339，而 `file/detail/` 的 `mtime` 仍是 Unix 秒；`dir/detail/` 返回数字，而 seahub 返回字符串。
 - **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。递归形式（`?recursive=1`）及其 v2.1 对应接口最多返回 `server.max_propfind_entries` 项（默认 100,000；`0` 关闭上限），超过返回 `400`。`fileops/{delete,copy,move}` 与批量接口每个请求最多 1000 个名称，重复名称只执行一次。
@@ -726,7 +726,7 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。自包含拼写 `/blks/{token}/{file_id}/{block_id}` 自 0.1.26 起返回 `404`。
 - **头像。** 图片字节由 `/avatar/render_primary/{email}/{size}/` 提供，这是 seahub 公开的头像视图（seahub 会把该视图重定向到 `/media/avatars/…`，本服务未实现那个前缀，直接返回字节）。`/avatars/…` 拼写自 0.1.26 起返回 `404`。
 - **分享与上传页面。** 链接打开的页面是 `/f/{token}`、`/d/{token}`、`/d/{token}/files/{path}` 与 `/u/{token}`；seahub 用的是 `/u/d/{token}/` 与 `/d/{token}/files/?p=`。本服务签发的链接用前一组形状；从 Seafile 部署复制过来的链接不会自动转换。
-- **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性也不强制执行锁。
+- **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性，也不强制执行 WebDAV `LOCK` 令牌；通过同步或 REST 创建的 Seafile 文件锁会在 `PUT`/`DELETE`/`MOVE`/`COPY` 上生效。
 - **通知。** `/notification` 使用 Seafile 通知协议与按订阅签发的 JWT；它不属于 Web API 参考。
 - **管理员共享。** 资料库可以是私有、共享给指定用户或公开给所有账号；群组共享、目录级权限、评论、Wiki、邀请、快照标签、Seafile 的按库 OCR metadata API 与人脸识别均未实现。这些官方分组在上表中为 `未实现`；Nanofile 自有的可选 OCR 功能（[图片与 PDF 文字识别](/zh/guide/use/ocr)）是另一套功能，不实现那套 metadata API。
 

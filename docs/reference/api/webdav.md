@@ -46,11 +46,17 @@ encrypted — WebDAV has no way to carry the library password.
 | `MOVE` | Moves inside the library (`201` created, `204` replaced). |
 | `COPY` | Copies inside the library (`201` created, `204` replaced). |
 | `PROPPATCH` | Accepted and answered `207` with an empty result; no property is stored. |
-| `LOCK` | Accepted, answers `200` with a generated `opaquelocktoken`; locks are never enforced. |
+| `LOCK` | Accepted, answers `200` with a generated `opaquelocktoken`; WebDAV lock tokens are not stored and do not block requests. Seafile file locks are enforced separately (see below). |
 | `UNLOCK` | `204`. |
 
 Write methods require the key's `webdav.write` capability and `rw` permission on
 the library; they answer `403` otherwise.
+
+Errors distinguish the common failure modes instead of mapping everything to
+`500`: a path locked by another account is `423` on `PUT`/`DELETE`/`MOVE`/`COPY`,
+a missing source is `404`, a self/ancestor/subtree destination or a forbidden
+operation is `403`, an invalid `Depth`/request is `400`, a missing or non-directory
+parent (and a commit conflict) is `409`, and quota exhaustion is `507`.
 
 ## PROPFIND
 
@@ -92,27 +98,37 @@ the same headers without a body.
 
 The body is streamed into blocks as it arrives. The target's parent must exist
 (`409` otherwise); an existing file is replaced, and `201` vs `204` says whether
-the resource existed. There is no `If-Match`/`If-Unmodified-Since`
-implementation and no file-lock check: a concurrent write is last-writer-wins,
-even when another account has locked the file. A `DELETE` of a file locked by
-another account answers `423`.
+the resource existed. The write respects Seafile file locks: if another account
+holds a lock on the target, `PUT` answers `423` and the existing file is left
+unchanged. `DELETE` answers `423` for the same condition. WebDAV `LOCK` tokens
+are not part of this check (they are no-op compatibility tokens). There is no
+`If-Match`/`If-Unmodified-Since` implementation.
 
 ## MOVE and COPY
 
 `Destination` names the target (`/dav/{repo_id}/{path}`; an absolute URL is
 accepted). The destination must be inside the same library (`403` otherwise) and
 its parent must exist (`409`). `Overwrite: F` on an existing destination answers
-`412`; the default `T` replaces it. Moving a directory into its own subtree is a
-`403`. A same-directory rename, or a cross-directory move that keeps the entry's
-name, is one commit; a move that also renames the entry takes two, and
-overwriting an existing destination deletes it first (one more commit).
+`412`; the default `T` replaces it. The source must exist (`404`). A destination
+that is the source itself, an ancestor of the source, or inside a directory being
+moved/copied is refused with `403` before anything is changed. A lock on the
+source or on an existing target is refused with `423`.
+
+An overwrite is atomic from the client's point of view: the target is replaced
+as one operation, and if the source or target validation fails no delete of the
+target is committed. The current tree is unchanged on failure.
+
+MOVE and COPY operate on whole trees. `Depth` defaults to `infinity`; `Depth: 1`
+or an invalid value is refused with `400`, and `Depth: 0` is accepted only for a
+file (a shallow MOVE/COPY of a collection is `400`).
 
 A same-library `COPY` is a reference copy: the new dirent points at the source's
 `fs_id`, so blocks are shared, not duplicated.
 
 ## Known limitations
 
-No `PROPPATCH` storage, no enforced locks, no `If-Match`/`If-Modified-Since`, no
-`REPORT`, and no quotas or ACL properties. Encrypted libraries are not served at
-all. These are listed on the
+No `PROPPATCH` storage, no enforcement of WebDAV `LOCK` tokens, no
+`If-Match`/`If-Modified-Since`, no `REPORT`, and no ACL properties. Seafile file
+locks (created through sync or REST) are enforced on `PUT`/`DELETE`/`MOVE`/`COPY`.
+Encrypted libraries are not served at all. These are listed on the
 [compatibility page](/reference/api/compatibility#webdav).
