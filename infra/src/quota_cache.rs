@@ -41,6 +41,13 @@ const RESERVED_MAX_PER_USER: usize = 1024;
 /// until the process restarts. Refreshed on each block or chunk.
 const RESERVATION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Block reservations are rebuilt from the durable pending-block ledger after a
+/// restart, and that ledger is retained for 30 days when collection is disabled.
+/// Keeping the in-memory block reservation for at least that long prevents the
+/// same uncommitted bytes from being admitted a second time while they are still
+/// on disk.
+const BLOCK_RESERVATION_TTL: Duration = Duration::from_secs(31 * 24 * 60 * 60);
+
 /// Number of shards in the per-user commit lock.
 const LOCK_SHARDS: usize = 64;
 
@@ -101,10 +108,10 @@ impl Reservations {
                 .count()
     }
 
-    fn expire_before(&mut self, cutoff: Instant) -> usize {
+    fn expire_before(&mut self, upload_cutoff: Instant, block_cutoff: Instant) -> usize {
         let before = self.uploads.len() + self.blocks.len();
-        self.uploads.retain(|_, r| r.at >= cutoff);
-        self.blocks.retain(|_, r| r.at >= cutoff);
+        self.uploads.retain(|_, r| r.at >= upload_cutoff);
+        self.blocks.retain(|_, r| r.at >= block_cutoff);
         before - (self.uploads.len() + self.blocks.len())
     }
 }
@@ -224,7 +231,7 @@ impl QuotaCache {
         }
         let now = Instant::now();
         let mut reserved = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
-        reserved.expire_before(now - RESERVATION_TTL);
+        reserved.expire_before(now - RESERVATION_TTL, now - BLOCK_RESERVATION_TTL);
 
         let key = (user_id, repo_id.to_string(), upload_id.to_string());
         if reserved.uploads.contains_key(&key) {
@@ -268,7 +275,7 @@ impl QuotaCache {
         }
         let now = Instant::now();
         let mut reserved = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
-        reserved.expire_before(now - RESERVATION_TTL);
+        reserved.expire_before(now - RESERVATION_TTL, now - BLOCK_RESERVATION_TTL);
 
         let key = (user_id, repo_id.to_string());
         if reserved
@@ -303,6 +310,47 @@ impl QuotaCache {
             .blocks
             .insert(block_id.to_string(), BlockReservation { bytes: delta });
         Ok(())
+    }
+
+    /// Rebuild one block reservation from the durable pending-block ledger after
+    /// a restart.
+    ///
+    /// A client that wrote blocks before the crash and then retries the upload
+    /// must see those bytes as already reserved; otherwise a restart resets the
+    /// account's uncommitted usage to zero and another full quota's worth of
+    /// blocks can be written. The caller has already resolved the block's stored
+    /// size. Duplicate block ids are ignored, and this bypasses the quota check
+    /// because the bytes are already on disk.
+    pub fn seed_block_reservation(
+        &self,
+        user_id: i32,
+        repo_id: &str,
+        block_id: &str,
+        bytes: i64,
+    ) -> bool {
+        if bytes <= 0 {
+            return false;
+        }
+        let now = Instant::now();
+        let key = (user_id, repo_id.to_string());
+        let mut reserved = self.reserved.lock().unwrap_or_else(|e| e.into_inner());
+        let group = reserved
+            .blocks
+            .entry(key)
+            .or_insert_with(|| RepoBlockReservations {
+                total: 0,
+                at: now,
+                blocks: HashMap::new(),
+            });
+        if group.blocks.contains_key(block_id) {
+            return false;
+        }
+        group.total += bytes;
+        group.at = now;
+        group
+            .blocks
+            .insert(block_id.to_string(), BlockReservation { bytes });
+        true
     }
 
     /// Drop one temp upload's reservation. Returns the bytes released.
@@ -368,8 +416,11 @@ impl QuotaCache {
 
     /// Drop reservations past the fixed uncommitted-upload TTL.
     pub fn expire_stale(&self) -> usize {
-        let cutoff = Instant::now() - RESERVATION_TTL;
-        self.expire_before(cutoff)
+        let now = Instant::now();
+        self.reserved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .expire_before(now - RESERVATION_TTL, now - BLOCK_RESERVATION_TTL)
     }
 
     /// Drop reservations older than `cutoff`. Returns how many groups were removed.
@@ -377,7 +428,7 @@ impl QuotaCache {
         self.reserved
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .expire_before(cutoff)
+            .expire_before(cutoff, cutoff)
     }
 }
 

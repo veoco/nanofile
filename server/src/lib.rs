@@ -125,6 +125,10 @@ pub struct AppState {
     /// repositories through the service factory methods; the handle itself is not
     /// part of the public shape.
     pub services: Arc<crate::service::registry::Services>,
+    /// One-time rebuild of uncommitted block quota reservations from the durable
+    /// pending-block ledger in this process generation. Reset with the state on
+    /// an in-place restart.
+    quota_seed: Arc<tokio::sync::OnceCell<Result<(), String>>>,
     /// Aggregated authentication rate limiters: login, reset, registration, TOTP, 2FA-disable.
     pub auth_limiters: Arc<AuthRateLimiters>,
     /// One-time proof-of-work challenges for the anonymous web forms. Process-local:
@@ -523,6 +527,7 @@ impl AppState {
 
         Self {
             services: Arc::new(crate::service::registry::Services::new(repos)),
+            quota_seed: Arc::new(tokio::sync::OnceCell::new()),
             db,
             config: runtime,
             settings,

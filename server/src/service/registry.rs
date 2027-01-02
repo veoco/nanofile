@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use base::error::AppError;
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
 use crate::AppState;
 use crate::repository::Repositories;
@@ -37,6 +38,69 @@ impl Services {
 }
 
 impl AppState {
+    /// Rebuild uncommitted block quota reservations from the durable pending
+    /// ledger once per process generation.
+    ///
+    /// The in-memory reservation is what stops a client from uploading blocks
+    /// without ever committing. A restart would otherwise forget every
+    /// reservation while the blocks stay on disk, letting the same account
+    /// upload another full quota before the pending ledger expires. Runs lazily
+    /// before the first block write, so startup stays synchronous and a failed
+    /// read is reported only to that request.
+    pub async fn ensure_pending_quota_reservations(&self) -> Result<(), AppError> {
+        let result = self
+            .quota_seed
+            .get_or_init(|| async {
+                self.seed_pending_quota_reservations()
+                    .await
+                    .map_err(|error| error.to_string())
+            })
+            .await
+            .clone();
+        result.map_err(AppError::internal)
+    }
+
+    async fn seed_pending_quota_reservations(&self) -> Result<(), AppError> {
+        let repos = self.services.repos();
+        let rows = self
+            .db
+            .query_all_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT p.repo_id, p.block_id, r.owner_id FROM pending_blocks p \
+                 JOIN repos r ON r.id = p.repo_id",
+            ))
+            .await?;
+        let mut seeded = 0usize;
+        for row in rows {
+            let repo_id: String = row.try_get("", "repo_id")?;
+            let block_id: String = row.try_get("", "block_id")?;
+            let owner_id: i32 = row.try_get("", "owner_id")?;
+            match self.block_store.block_size(&repo_id, &block_id).await {
+                Ok(bytes) if bytes > 0 => {
+                    if repos
+                        .quota_cache
+                        .seed_block_reservation(owner_id, &repo_id, &block_id, bytes)
+                    {
+                        seeded += 1;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => tracing::debug!(
+                    repo_id = %repo_id,
+                    block_id = %block_id,
+                    "pending block has no readable block file; skipping quota rebuild: {error}"
+                ),
+            }
+        }
+        if seeded > 0 {
+            tracing::info!(
+                blocks = seeded,
+                "restored uncommitted block quota reservations from the pending ledger"
+            );
+        }
+        Ok(())
+    }
+
     pub fn file_service(&self) -> crate::service::fs::file::FileService {
         crate::service::fs::file::FileService::new(
             self.services.repos().clone(),

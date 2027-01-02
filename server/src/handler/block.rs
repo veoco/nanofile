@@ -26,6 +26,10 @@ pub async fn write_client_block(
     // Charge the block before writing it, so a client that only uploads blocks
     // (never a commit) cannot fill the disk while committed usage stays at zero.
     // 443 is what the Qt client and seaf-daemon map to "out of quota".
+    // Rebuild reservations from the durable pending ledger first: a restart must
+    // not reset uncommitted usage while the blocks from the previous process are
+    // still on disk.
+    state.ensure_pending_quota_reservations().await?;
     state
         .quota_service()
         .reserve_block_bytes_for_owner(

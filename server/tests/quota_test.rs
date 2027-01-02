@@ -381,6 +381,50 @@ async fn uncommitted_blocks_accumulate_against_quota() {
     );
 }
 
+/// A restart must not reset the unused-quota accounting for blocks that are
+/// already on disk. Simulate a previous process by writing a pending block and
+/// its ledger row directly, then let the first request in this server rebuild
+/// the reservation before it admits another block.
+#[tokio::test]
+async fn pending_blocks_are_reserved_again_after_a_server_restart() {
+    let f = TestFixture::new().await;
+    f.set_storage_quota(Some(2_000)).await;
+    let first = vec![4u8; 1_200];
+    let second = vec![5u8; 1_000];
+    let first_id = infra::crypto::fs_id::sha1_hex(&first);
+    let second_id = infra::crypto::fs_id::sha1_hex(&second);
+
+    // This is what a crash leaves behind: the block file and the durable
+    // pending-block row, but no in-memory reservation.
+    let (_, created) = f
+        .server
+        .state
+        .block_store
+        .write_block_with_id_tracked(&f.repo_id, &first_id, &first)
+        .await
+        .unwrap();
+    assert!(created, "the seeded block must be new");
+
+    let resp = f
+        .client
+        .put_sync(
+            &format!("/seafhttp/repo/{}/block/{}", f.repo_id, second_id),
+            &f.sync_token,
+            second,
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        443,
+        "the pending block from before the restart must still consume quota"
+    );
+    assert_eq!(
+        count_blocks_on_disk(&f.server.block_dir),
+        1,
+        "the over-quota block must not be written"
+    );
+}
+
 /// The reservation is not a permanent tax: committing a file moves its bytes
 /// into the repo's committed `size`, so the reservation for that repo is
 /// released and the remaining budget stays usable.
