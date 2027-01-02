@@ -57,6 +57,9 @@ a directory.
 Creates a directory, or renames one when `operation=rename`. The body may be
 JSON, URL-encoded form or multipart.
 
+Renaming a directory carries the path-keyed attachments of the directory and its
+contents to the new path.
+
 **Body** (JSON) — `{"p": "/new/folder"}` creates the directory; renaming sends
 `{"operation": "rename", "p": "/photos", "newname": "archive"}`.
 
@@ -214,6 +217,10 @@ and blocks. Because it is a state change on `GET`, a browser session must send
 
 The new library starts with one commit. Requires `library.create` and write
 permission on the source library.
+
+The source library must not be encrypted: blocks are copied into a new plaintext
+library, so an encrypted source answers `400` (`cannot create a sub-library from
+an encrypted library`).
 
 **Seafile** — `dir/`, `dir/detail/` and `dir/shared_items/` are the documented
 upstream routes. `dir/shared_items/` now manages administrator library sharing

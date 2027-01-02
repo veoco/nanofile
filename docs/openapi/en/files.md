@@ -63,6 +63,10 @@ Seafile's overloaded file endpoint. The body's shape selects the operation:
     commit and commits the change; the file is recreated if it was deleted. A
     file locked by another user answers `403` with `File <path> is locked`.
 
+Renaming or moving a file carries its path-keyed attachments — stars, tags,
+metadata records and people-tag scan state — to the new path and invalidates the
+old thumbnails.
+
 **Body** (multipart/form-data)
 
 ```json
@@ -278,6 +282,8 @@ Same request and response as copy, but moves. Moving inside one library is one
 commit. Requires `file.write`. The name list has the same cap: at most 1000
 names, repeated names applied once, and a longer list answers `400`.
 
+Path-keyed attachments follow the moved entries.
+
 **Body** (form) — `{"file_names": "one.txt:two.txt", "dst_repo": "…", "dst_dir": "/target"}`.
 
 **Response `200`** — an array of the new entries, the same shape as copy:
@@ -305,6 +311,9 @@ names, repeated names applied once, and a longer list answers `400`.
 `src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.
 `src_dirents` holds at most 1000 names; repeated names are applied once, and a
 longer list answers `400` (`too many dirents`).
+
+Path-keyed attachments (stars, tags, metadata records, people-tag scan state)
+follow the moved entries.
 
 **Response `200`** — `{"success": true}`. Requires `file.write`.
 

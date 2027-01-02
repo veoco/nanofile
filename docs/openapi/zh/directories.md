@@ -43,6 +43,8 @@
 
 创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。
 
+重命名目录会把该目录及其内容的按路径关联附属数据带到新路径。
+
 **请求体**（JSON）—— `{"p": "/new/folder"}` 创建目录；重命名发送
 `{"operation": "rename", "p": "/photos", "newname": "archive"}`。
 
@@ -177,5 +179,7 @@
 ```
 
 新资料库带一个提交。需要 `library.create` 与源资料库的写权限。
+
+源资料库不能是加密资料库：块会被原样复制进新的明文资料库，因此加密源返回 `400`（`cannot create a sub-library from an encrypted library`）。
 
 **Seafile** —— `dir/`、`dir/detail/`、`dir/shared_items/` 是官方记录的上游路由。`dir/shared_items/` 现在用于管理员共享库，见[分享](/zh/reference/api/sharing#get-api2-repos-repo-id-dir-shared-items)。目录重命名通过 `dir/` POST 的 `operation=rename`，移动通过 [`POST /api2/repos/{repo_id}/fileops/move/`](/zh/reference/api/files#post-api2-repos-repo-id-fileops-move)。

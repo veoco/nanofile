@@ -721,15 +721,16 @@ Seafile 的 per-repo OCR metadata 接口没有实现；官方功能标志报告�
 - **版本字符串。** `/api2/server-info/` 返回 `server.version`（默认 `8.0.0`），客户端据此裁剪功能；本页描述实际存在的路由，与该字符串无关。
 - **时间。** 多数是 Unix 秒。`search-file` 的 `mtime` 与 `file/detail/` 的 `last_modified` 用 RFC 3339，而 `file/detail/` 的 `mtime` 仍是 Unix 秒；`dir/detail/` 返回数字，而 seahub 返回字符串。
 - **列表。** 旧版目录列表隐藏 `_Internal`，目录在前并按小写名称排序，报告真实的 `dir_perm`/`permission`；未实现 `?oid=` 校验。递归形式（`?recursive=1`）及其 v2.1 对应接口最多返回 `server.max_propfind_entries` 项（默认 100,000；`0` 关闭上限），超过返回 `400`。`fileops/{delete,copy,move}` 与批量接口每个请求最多 1000 个名称，重复名称只执行一次。
+- **按路径关联的附属数据。** 星标、文件标签、元数据记录与人物标签扫描状态会跟随重命名或移动（包括批量移动与 WebDAV MOVE）。删除条目会清除它们。COPY 不携带源的附属数据，被替换的目标也不会把旧附属数据传给新条目；缩略图随路径失效。资料库移入回收站或被彻底删除时，其缩略图缓存目录会被删除。
 - **搜索。** `/api/v2.1/search-file/` 最多 200 条；`/api2/search/` 已实现 Pro 过滤与结果富化；`total` 受共用的 200 条预算限制。
 - **传输。** 上传/更新链接指向 `/upload-api/` 与 `/update-api/`（没有 `/seafhttp/` 前缀），客户端原样使用返回的 URL。下载 URL 是根路径的 fileserver 形状 `/files/{token}/{filename}`。`zip-task` 用 `POST`。
 - **块下载。** `GET /blks/{token}/{block_id}` 保持 fileserver 的两段形状：令牌记录文件，路径只带块 id。自包含拼写 `/blks/{token}/{file_id}/{block_id}` 自 0.1.26 起返回 `404`。
 - **头像。** 图片字节由 `/avatar/render_primary/{email}/{size}/` 提供，这是 seahub 公开的头像视图（seahub 会把该视图重定向到 `/media/avatars/…`，本服务未实现那个前缀，直接返回字节）。`/avatars/…` 拼写自 0.1.26 起返回 `404`。
 - **分享与上传页面。** 链接打开的页面是 `/f/{token}`、`/d/{token}`、`/d/{token}/files/{path}` 与 `/u/{token}`；seahub 用的是 `/u/d/{token}/` 与 `/d/{token}/files/?p=`。本服务签发的链接用前一组形状；从 Seafile 部署复制过来的链接不会自动转换。
-- **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性，也不强制执行 WebDAV `LOCK` 令牌；通过同步或 REST 创建的 Seafile 文件锁会在 `PUT`/`DELETE`/`MOVE`/`COPY` 上生效。
+- **WebDAV。** 位于 `/dav/{repo_id}/`（不是 `/seafdav`），Basic 凭据是邮箱加 WebDAV API 密钥，加密资料库返回 `403`，不保存属性，也不强制执行 WebDAV `LOCK` 令牌；通过同步或 REST 创建的 Seafile 文件锁会在 `PUT`/`DELETE`/`MOVE`/`COPY` 上生效。MOVE 与 COPY 在一个提交里覆盖，并按整棵树的 `Depth` 规则处理；被覆盖的目标不会进入文件回收站（其内容保留在历史中）。
 - **通知。** `/notification` 使用 Seafile 通知协议与按订阅签发的 JWT；它不属于 Web API 参考。
 - **管理员共享。** 资料库可以是私有、共享给指定用户或公开给所有账号；群组共享、目录级权限、评论、Wiki、邀请、快照标签、Seafile 的按库 OCR metadata API 与人脸识别均未实现。这些官方分组在上表中为 `未实现`；Nanofile 自有的可选 OCR 功能（[图片与 PDF 文字识别](/zh/guide/use/ocr)）是另一套功能，不实现那套 metadata API。
 
 ## WebDAV {#webdav}
 
-WebDAV 不在 Seafile 的 Web API 参考里。Nanofile 的接口面见 [WebDAV](/zh/reference/api/webdav)；刻意保留的差异是认证方式（WebDAV 密钥而不是账号密码）、`/dav/{repo_id}/` 路径、拒绝加密资料库，以及空实现的 `PROPPATCH`/`LOCK`。
+WebDAV 不在 Seafile 的 Web API 参考里。Nanofile 的接口面见 [WebDAV](/zh/reference/api/webdav)；刻意保留的差异是认证方式（WebDAV 密钥而不是账号密码）、`/dav/{repo_id}/` 路径、拒绝加密资料库、空实现的 `PROPPATCH`/`LOCK`、整棵树 `Depth` 规则下的原子覆盖，以及被覆盖目标不进入文件回收站。

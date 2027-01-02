@@ -5981,7 +5981,7 @@
     "/api/v2.1/repos/sync-batch-move-item/": {
       "post": {
         "summary": "Batch move (synchronous, v2.1)",
-        "description": "`src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\n`{\"success\": true}`. Requires `file.write`.",
+        "description": "`src_repo_id` must equal `dst_repo_id`; cross-library moves answer `400`.\n`src_dirents` holds at most 1000 names; repeated names are applied once, and a\nlonger list answers `400` (`too many dirents`).\n\nPath-keyed attachments (stars, tags, metadata records, people-tag scan state)\nfollow the moved entries.\n\n`{\"success\": true}`. Requires `file.write`.",
         "operationId": "post-api-v2-1-repos-sync-batch-move-item",
         "tags": [
           "Files and batch operations"
@@ -15654,7 +15654,7 @@
       },
       "post": {
         "summary": "Create or rename a directory",
-        "description": "Creates a directory, or renames one when `operation=rename`. The body may be\nJSON, URL-encoded form or multipart.\n\n`{\"p\": \"/new/folder\"}` creates the directory; renaming sends\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `p` | yes | The new directory's absolute path (may also be the `p` query parameter). |\n| `operation` | no | `rename` renames `p` to `newname` in place. |\n| `newname` | for rename | The new basename. |\n\nThe JSON string `\"success\"` and a `Location` header\npointing at the new directory. With `reloaddir=true` the response is instead the\nparent directory's listing (the bare array the iOS client expects), with the\nsame `oid`/`dir_perm` headers. Rename answers `\"success\"` with `200`.\n\n**Headers**\n\n| Header | Meaning |\n| --- | --- |\n| `Location` | URL of the created directory. |\n| `oid` | FS object id of the created directory. |\n| `dir_perm` | The caller's permission on it. |\n\nRenaming onto a name that already exists in the same directory answers `409` and\nchanges nothing.\n\nRequires write permission and `file.write`.",
+        "description": "Creates a directory, or renames one when `operation=rename`. The body may be\nJSON, URL-encoded form or multipart.\n\nRenaming a directory carries the path-keyed attachments of the directory and its\ncontents to the new path.\n\n`{\"p\": \"/new/folder\"}` creates the directory; renaming sends\n\n| Field | Required | Meaning |\n| --- | --- | --- |\n| `p` | yes | The new directory's absolute path (may also be the `p` query parameter). |\n| `operation` | no | `rename` renames `p` to `newname` in place. |\n| `newname` | for rename | The new basename. |\n\nThe JSON string `\"success\"` and a `Location` header\npointing at the new directory. With `reloaddir=true` the response is instead the\nparent directory's listing (the bare array the iOS client expects), with the\nsame `oid`/`dir_perm` headers. Rename answers `\"success\"` with `200`.\n\n**Headers**\n\n| Header | Meaning |\n| --- | --- |\n| `Location` | URL of the created directory. |\n| `oid` | FS object id of the created directory. |\n| `dir_perm` | The caller's permission on it. |\n\nRenaming onto a name that already exists in the same directory answers `409` and\nchanges nothing.\n\nRequires write permission and `file.write`.",
         "operationId": "post-api2-repos-repo-id-dir",
         "tags": [
           "Directories"
@@ -16507,7 +16507,7 @@
     "/api2/repos/{repo_id}/dir/sub_repo/": {
       "get": {
         "summary": "Create a library from a directory",
-        "description": "Promotes one directory into a new library owned by the caller, copying its tree\nand blocks. Because it is a state change on `GET`, a browser session must send\n`X-CSRFToken`; bearer credentials are unaffected.\n\nThe new library starts with one commit. Requires `library.create` and write\npermission on the source library.\n\n**Seafile** — `dir/`, `dir/detail/` and `dir/shared_items/` are the documented\nupstream routes. `dir/shared_items/` now manages administrator library sharing\nand is documented under [Sharing](/nanofile/reference/api/operations/get-api2-repos-repo-id-dir-shared-items).\nA directory is renamed through the `dir/` POST's `operation=rename` and moved\nthrough [`POST /api2/repos/{repo_id}/fileops/move/`](/nanofile/reference/api/operations/post-api2-repos-repo-id-fileops-move).",
+        "description": "Promotes one directory into a new library owned by the caller, copying its tree\nand blocks. Because it is a state change on `GET`, a browser session must send\n`X-CSRFToken`; bearer credentials are unaffected.\n\nThe new library starts with one commit. Requires `library.create` and write\npermission on the source library.\n\nThe source library must not be encrypted: blocks are copied into a new plaintext\nlibrary, so an encrypted source answers `400` (`cannot create a sub-library from\nan encrypted library`).\n\n**Seafile** — `dir/`, `dir/detail/` and `dir/shared_items/` are the documented\nupstream routes. `dir/shared_items/` now manages administrator library sharing\nand is documented under [Sharing](/nanofile/reference/api/operations/get-api2-repos-repo-id-dir-shared-items).\nA directory is renamed through the `dir/` POST's `operation=rename` and moved\nthrough [`POST /api2/repos/{repo_id}/fileops/move/`](/nanofile/reference/api/operations/post-api2-repos-repo-id-fileops-move).",
         "operationId": "get-api2-repos-repo-id-dir-sub-repo",
         "tags": [
           "Directories"
@@ -16607,6 +16607,12 @@
                   "mtime": 1760000000
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -16856,7 +16862,7 @@
       },
       "post": {
         "summary": "Create, upload, rename or move a file",
-        "description": "Seafile's overloaded file endpoint. The body's shape selects the operation:\n\n- **`multipart/form-data` with a `file` field** — uploads the file's bytes\n  directly (the web interface and the Android client). `parent_dir` names the\n  target directory, `replace=1` overwrites, and `operation=rename` with\n  `newname` renames `p` instead.\n- **URL-encoded form** — one of:\n  - `operation=create` — creates an empty file at `?p=`.\n  - `operation=rename` + `newname` — renames `?p=`.\n  - `operation=move` + `dst_repo` + `dst_dir` — moves `?p=` to another directory\n    (the same library only).\n  - `operation=revert` + `commit_id` — restores `?p=` to the version from that\n    commit and commits the change; the file is recreated if it was deleted. A\n    file locked by another user answers `403` with `File <path> is locked`.\n\n`reloaddir=true` answers with the affected directory's listing (the destination\ndirectory for a move) instead of `\"success\"`.\n\n`{\"success\": true}` or `\"success\"`, or the bare listing when\n`reloaddir=true`.\n\nRequires write permission and `file.write`.",
+        "description": "Seafile's overloaded file endpoint. The body's shape selects the operation:\n\n- **`multipart/form-data` with a `file` field** — uploads the file's bytes\n  directly (the web interface and the Android client). `parent_dir` names the\n  target directory, `replace=1` overwrites, and `operation=rename` with\n  `newname` renames `p` instead.\n- **URL-encoded form** — one of:\n  - `operation=create` — creates an empty file at `?p=`.\n  - `operation=rename` + `newname` — renames `?p=`.\n  - `operation=move` + `dst_repo` + `dst_dir` — moves `?p=` to another directory\n    (the same library only).\n  - `operation=revert` + `commit_id` — restores `?p=` to the version from that\n    commit and commits the change; the file is recreated if it was deleted. A\n    file locked by another user answers `403` with `File <path> is locked`.\n\nRenaming or moving a file carries its path-keyed attachments — stars, tags,\nmetadata records and people-tag scan state — to the new path and invalidates the\nold thumbnails.\n\n`reloaddir=true` answers with the affected directory's listing (the destination\ndirectory for a move) instead of `\"success\"`.\n\n`{\"success\": true}` or `\"success\"`, or the bare listing when\n`reloaddir=true`.\n\nRequires write permission and `file.write`.",
         "operationId": "post-api2-repos-repo-id-file",
         "tags": [
           "Files and batch operations"
@@ -17651,7 +17657,7 @@
     "/api2/repos/{repo_id}/fileops/move/": {
       "post": {
         "summary": "Move several files",
-        "description": "Same request and response as copy, but moves. Moving inside one library is one\ncommit. Requires `file.write`. The name list has the same cap: at most 1000\nnames, repeated names applied once, and a longer list answers `400`.\n\nAn array of the new entries, the same shape as copy:",
+        "description": "Same request and response as copy, but moves. Moving inside one library is one\ncommit. Requires `file.write`. The name list has the same cap: at most 1000\nnames, repeated names applied once, and a longer list answers `400`.\n\nPath-keyed attachments follow the moved entries.\n\nAn array of the new entries, the same shape as copy:",
         "operationId": "post-api2-repos-repo-id-fileops-move",
         "tags": [
           "Files and batch operations"

@@ -5981,7 +5981,7 @@
     "/api/v2.1/repos/sync-batch-move-item/": {
       "post": {
         "summary": "批量移动（同步，v2.1）",
-        "description": "`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n`{\"success\": true}`。需要 `file.write`。",
+        "description": "`src_repo_id` 必须等于 `dst_repo_id`；跨库移动返回 `400`。`src_dirents` 最多 1000 个名称；重复名称只执行一次，超过上限返回 `400`（`too many dirents`）。\n\n按路径关联的附属数据（星标、标签、元数据记录、人物标签扫描状态）随被移动的条目一起移动。\n\n`{\"success\": true}`。需要 `file.write`。",
         "operationId": "post-api-v2-1-repos-sync-batch-move-item",
         "tags": [
           "文件与批量操作"
@@ -15654,7 +15654,7 @@
       },
       "post": {
         "summary": "创建或重命名目录",
-        "description": "创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。\n\n`{\"p\": \"/new/folder\"}` 创建目录；重命名发送\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `p` | 是 | 新目录的绝对路径（也可作为查询参数 `p`）。 |\n| `operation` | 否 | `rename` 把 `p` 就地改名为 `newname`。 |\n| `newname` | rename 时 | 新基名。 |\n\n创建返回指向新目录的 `Location` 头与 JSON 字符串 `\"success\"`。带 `reloaddir=true` 时改为返回父目录的列表（iOS 客户端期望的裸数组），带同样的 `oid`/`dir_perm` 头。重命名返回 `200` 与 `\"success\"`。\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Location` | 新目录的 URL。 |\n| `oid` | 新目录的 FS 对象 id。 |\n| `dir_perm` | 调用者对新目录的权限。 |\n\n改名到同目录里已存在的名字返回 `409`，不做任何修改。\n\n需要写权限与 `file.write`。",
+        "description": "创建目录；`operation=rename` 时重命名。请求体可以是 JSON、URL 编码表单或 multipart。\n\n重命名目录会把该目录及其内容的按路径关联附属数据带到新路径。\n\n`{\"p\": \"/new/folder\"}` 创建目录；重命名发送\n\n| 字段 | 必填 | 含义 |\n| --- | --- | --- |\n| `p` | 是 | 新目录的绝对路径（也可作为查询参数 `p`）。 |\n| `operation` | 否 | `rename` 把 `p` 就地改名为 `newname`。 |\n| `newname` | rename 时 | 新基名。 |\n\n创建返回指向新目录的 `Location` 头与 JSON 字符串 `\"success\"`。带 `reloaddir=true` 时改为返回父目录的列表（iOS 客户端期望的裸数组），带同样的 `oid`/`dir_perm` 头。重命名返回 `200` 与 `\"success\"`。\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Location` | 新目录的 URL。 |\n| `oid` | 新目录的 FS 对象 id。 |\n| `dir_perm` | 调用者对新目录的权限。 |\n\n改名到同目录里已存在的名字返回 `409`，不做任何修改。\n\n需要写权限与 `file.write`。",
         "operationId": "post-api2-repos-repo-id-dir",
         "tags": [
           "目录"
@@ -16507,7 +16507,7 @@
     "/api2/repos/{repo_id}/dir/sub_repo/": {
       "get": {
         "summary": "从目录创建资料库",
-        "description": "把一个目录提升为调用者拥有的新资料库，复制其树与块。由于是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不受影响。\n\n新资料库带一个提交。需要 `library.create` 与源资料库的写权限。\n\n**Seafile** —— `dir/`、`dir/detail/`、`dir/shared_items/` 是官方记录的上游路由。`dir/shared_items/` 现在用于管理员共享库，见[分享](/nanofile/zh/reference/api/operations/get-api2-repos-repo-id-dir-shared-items)。目录重命名通过 `dir/` POST 的 `operation=rename`，移动通过 [`POST /api2/repos/{repo_id}/fileops/move/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-fileops-move)。",
+        "description": "把一个目录提升为调用者拥有的新资料库，复制其树与块。由于是 `GET` 上的状态变更，浏览器会话必须带 `X-CSRFToken`；bearer 凭据不受影响。\n\n新资料库带一个提交。需要 `library.create` 与源资料库的写权限。\n\n源资料库不能是加密资料库：块会被原样复制进新的明文资料库，因此加密源返回 `400`（`cannot create a sub-library from an encrypted library`）。\n\n**Seafile** —— `dir/`、`dir/detail/`、`dir/shared_items/` 是官方记录的上游路由。`dir/shared_items/` 现在用于管理员共享库，见[分享](/nanofile/zh/reference/api/operations/get-api2-repos-repo-id-dir-shared-items)。目录重命名通过 `dir/` POST 的 `operation=rename`，移动通过 [`POST /api2/repos/{repo_id}/fileops/move/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-fileops-move)。",
         "operationId": "get-api2-repos-repo-id-dir-sub-repo",
         "tags": [
           "目录"
@@ -16607,6 +16607,12 @@
                   "mtime": 1760000000
                 }
               }
+            }
+          },
+          "400": {
+            "description": "请求格式错误，或引用了服务器不接受的值。",
+            "content": {
+              "application/json": {}
             }
           },
           "401": {
@@ -16856,7 +16862,7 @@
       },
       "post": {
         "summary": "创建、上传、重命名或移动文件",
-        "description": "Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择操作：\n\n- **`multipart/form-data` 带 `file` 字段** —— 直接上传字节（网页界面与 Android）。`parent_dir` 指定目标目录，`replace=1` 覆盖，`operation=rename` 配 `newname` 则重命名 `p`。\n- **URL 编码表单** —— 以下几种之一：\n  - `operation=create` —— 在 `?p=` 创建空文件。\n  - `operation=rename` + `newname` —— 重命名 `?p=`。\n  - `operation=move` + `dst_repo` + `dst_dir` —— 把 `?p=` 移到另一个目录（仅同一资料库）。\n  - `operation=revert` + `commit_id` —— 把 `?p=` 恢复为该提交里的版本并提交这次变更；文件已删除时会重建。文件被其他账号锁定时返回 `403` 与 `File <path> is locked`。\n\n`reloaddir=true` 时返回受影响目录的列表（移动时是目标目录），而不是 `\"success\"`。\n\n`{\"success\": true}` 或 `\"success\"`，或 `reloaddir=true` 时的裸列表。\n\n需要写权限与 `file.write`。",
+        "description": "Seafile 把多个操作挂在同一个文件接口上，由请求体形状选择操作：\n\n- **`multipart/form-data` 带 `file` 字段** —— 直接上传字节（网页界面与 Android）。`parent_dir` 指定目标目录，`replace=1` 覆盖，`operation=rename` 配 `newname` 则重命名 `p`。\n- **URL 编码表单** —— 以下几种之一：\n  - `operation=create` —— 在 `?p=` 创建空文件。\n  - `operation=rename` + `newname` —— 重命名 `?p=`。\n  - `operation=move` + `dst_repo` + `dst_dir` —— 把 `?p=` 移到另一个目录（仅同一资料库）。\n  - `operation=revert` + `commit_id` —— 把 `?p=` 恢复为该提交里的版本并提交这次变更；文件已删除时会重建。文件被其他账号锁定时返回 `403` 与 `File <path> is locked`。\n\n重命名或移动文件会把按路径关联的附属数据——星标、标签、元数据记录与人物标签扫描状态——带到新路径，并使旧缩略图失效。\n\n`reloaddir=true` 时返回受影响目录的列表（移动时是目标目录），而不是 `\"success\"`。\n\n`{\"success\": true}` 或 `\"success\"`，或 `reloaddir=true` 时的裸列表。\n\n需要写权限与 `file.write`。",
         "operationId": "post-api2-repos-repo-id-file",
         "tags": [
           "文件与批量操作"
@@ -17651,7 +17657,7 @@
     "/api2/repos/{repo_id}/fileops/move/": {
       "post": {
         "summary": "移动多个文件",
-        "description": "请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。名称列表上限相同：最多 1000 个，重复名称只执行一次，超过上限返回 `400`。\n\n新条目数组，形状同复制：",
+        "description": "请求与响应同复制，但执行移动。同库内移动是一个提交。需要 `file.write`。名称列表上限相同：最多 1000 个，重复名称只执行一次，超过上限返回 `400`。\n\n按路径关联的附属数据随被移动的条目一起移动。\n\n新条目数组，形状同复制：",
         "operationId": "post-api2-repos-repo-id-fileops-move",
         "tags": [
           "文件与批量操作"

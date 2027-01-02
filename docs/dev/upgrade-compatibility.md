@@ -78,6 +78,17 @@ content archive is left intact. Restore the library from a backup, or recover it
 with operator tooling after verifying what the old entry contained; a library
 deleted after the upgrade gets a snapshot and restores normally.
 
+## Duplicate metadata and thumbnail rows
+
+The metadata and thumbnail tables used to allow duplicate business keys. The
+`m20270102_000002_metadata_unique_keys` migration keeps the newest row (the
+highest id) for each key — one `metadata_config` row per library, one
+`metadata_records` row per library, path and key, and one `thumbnails` row per
+library, path and size — and then adds unique indexes. No operator action is
+needed. Thumbnail rows written before the content-identity column was added have
+an empty `fs_id`; the first request for such a thumbnail regenerates it instead
+of serving it.
+
 ## What is not upgrade compatibility
 
 - **Seafile protocol compatibility.** The `/api2/` and `/api/v2.1/` surfaces, the

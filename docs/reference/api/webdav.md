@@ -100,11 +100,12 @@ the same headers without a body.
 
 The body is streamed into blocks as it arrives. The target's parent must exist
 (`409` otherwise); an existing file is replaced, and `201` vs `204` says whether
-the resource existed. The write respects Seafile file locks: if another account
-holds a lock on the target, `PUT` answers `423` and the existing file is left
-unchanged. `DELETE` answers `423` for the same condition. WebDAV `LOCK` tokens
-are not part of this check (they are no-op compatibility tokens). There is no
-`If-Match`/`If-Unmodified-Since` implementation.
+the resource existed. A replaced file is not added to the file trash; earlier
+versions remain in the library's history. The write respects Seafile file locks:
+if another account holds a lock on the target, `PUT` answers `423` and the
+existing file is left unchanged. `DELETE` answers `423` for the same condition.
+WebDAV `LOCK` tokens are not part of this check (they are no-op compatibility
+tokens). There is no `If-Match`/`If-Unmodified-Since` implementation.
 
 ## MOVE and COPY
 
@@ -116,13 +117,19 @@ that is the source itself, an ancestor of the source, or inside a directory bein
 moved/copied is refused with `403` before anything is changed. A lock on the
 source or on an existing target is refused with `423`.
 
-An overwrite is atomic from the client's point of view: the target is replaced
-as one operation, and if the source or target validation fails no delete of the
-target is committed. The current tree is unchanged on failure.
+An overwriting MOVE or COPY replaces the destination in one commit: the target is
+swapped atomically, and if source or target validation fails the current tree is
+unchanged. A replaced destination is not added to the file trash; its content
+stays in the library's commit history.
 
-MOVE and COPY operate on whole trees. `Depth` defaults to `infinity`; `Depth: 1`
-or an invalid value is refused with `400`, and `Depth: 0` is accepted only for a
-file (a shallow MOVE/COPY of a collection is `400`).
+MOVE and COPY operate on whole trees. For a collection only `Depth: infinity` is
+accepted; `Depth: 0`, `Depth: 1` and any other value answer `400`. For a file,
+`Depth: 0` and `Depth: infinity` are accepted and anything else answers `400`.
+
+A MOVE carries the source's path-keyed attachments — stars, tags, metadata
+records and people-tag scan state — to the destination. A COPY starts without
+them, and a replaced destination never passes its old attachments to the new
+entry. A PUT that replaces a file at the same path keeps that path's attachments.
 
 A same-library `COPY` is a reference copy: the new dirent points at the source's
 `fs_id`, so blocks are shared, not duplicated.

@@ -112,9 +112,10 @@ archive download tokens separately.
   `media_thumbs/`, `ocr/`, `face_scans/` and `staging/`. A start sweeps all four
   unconditionally, and the hourly cleanup removes any file there older than one
   hour (younger ones may belong to a request still in flight).
-- **Thumbnail cache** entries are not a cleanup task: they are removed with the
-  file they belong to, and a library moved to trash or purged loses its thumbnail
-  cache directory. The rest of `thumbnails/` is a rebuildable cache.
+- **Thumbnail cache** entries are not a cleanup task: they are keyed by the
+  source file object's `fs_id` and removed or invalidated with the entry they
+  belong to, and a library moved to trash or purged loses its thumbnail cache
+  directory. The rest of `thumbnails/` is a rebuildable cache.
 
 ## The search index
 

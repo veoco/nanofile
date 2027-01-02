@@ -54,6 +54,16 @@ of a fake preview, but their text is still indexed for search.
   extracted full-text index. It also carries the **Reindex** button for one file.
 - Deleting a file moves it to the trash; it does not free the block immediately. See
   [Maintenance](/guide/operate/maintenance) for garbage collection.
+- Renaming or moving an entry carries its stars, tags, metadata records and
+  people-tag scan state to the new path and invalidates the old thumbnails.
+  Deleting an entry clears those attachments; restoring it from the trash brings
+  back the content only.
+- A copy does not carry the source's stars, tags, metadata or people-tag state.
+  When a move or copy replaces an existing destination, the old destination's
+  attachments are not passed to the incoming entry.
+- Replacing a file by uploading over it, or replacing a destination by a move or
+  copy, does not put the old content in the trash: earlier versions remain in the
+  library's history. Only an explicit delete moves an entry to the trash.
 
 ## Versions and trash
 
@@ -67,6 +77,9 @@ of a fake preview, but their text is still indexed for search.
 Emptying the trash is final. Restore first, or download a copy before you empty it.
 Neither trash tab expires automatically, and history retention is applied only
 when garbage collection runs; see [Logs and maintenance](/guide/operate/maintenance).
+
+Deleting a library to the trash or purging it from **Deleted Libraries** removes
+its thumbnail cache directory; thumbnails regenerate from blocks after a restore.
 
 ## Shared libraries
 

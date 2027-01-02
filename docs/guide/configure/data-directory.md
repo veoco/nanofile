@@ -86,6 +86,14 @@ files; leftovers from a killed request are swept at the next start, and the hour
 cleanup removes anything older than an hour while the server runs. Nothing in
 `temp/` is needed to restore data.
 
+Thumbnail cache rows are keyed by the source file object's `fs_id` as well as its
+path and size: replacing a file at the same path regenerates its thumbnail even
+when the mtime is unchanged, and rows from an older build with an empty `fs_id`
+are regenerated on first request. Deleting or moving an entry clears or
+invalidates its thumbnails, and deleting a library or purging it from the trash
+removes that library's cache directory. The rest of `thumbnails/` is a
+rebuildable cache that can be deleted with the server stopped.
+
 ## Moving one
 
 ::: warning
