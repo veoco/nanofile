@@ -7,7 +7,8 @@
 
 use crate::common;
 
-use common::TestFixture;
+use common::{TestFixture, TestServer};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// What a browser sends.
 const BROWSER: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
@@ -229,4 +230,104 @@ async fn a_missing_static_asset_stays_plain_text() {
 
     assert_eq!(status, 404);
     assert_eq!(body, "404 Not Found");
+}
+
+/// Send a form POST whose body stops halfway through and read the complete
+/// response. The server's `request_timeout_secs` is 1 in these tests, so the
+/// server's own deadline — not the client — ends the exchange.
+async fn timed_out_response(
+    server: &TestServer,
+    path: &str,
+    accept: &str,
+) -> (u16, String, String) {
+    let addr = server.base_url.trim_start_matches("http://").to_string();
+    let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: {accept}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\nConnection: close\r\n\r\nemail=test%40example.com&password="
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+
+    let mut raw = Vec::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.read_to_end(&mut raw),
+    )
+    .await
+    .expect("a timed-out request must still be answered")
+    .expect("reading the timeout response");
+    let text = String::from_utf8(raw).expect("the HTTP response is UTF-8");
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .expect("response must have headers and a body");
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let content_type = head
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.trim().to_string())
+        .unwrap_or_default();
+    (status, content_type, body.to_string())
+}
+
+/// A timed-out API request gets a parseable wire error, not the empty body the
+/// bare `TimeoutLayer` used to produce.
+#[tokio::test]
+async fn a_timed_out_api_request_answers_parseable_json() {
+    let server =
+        TestServer::start_with_server_info_config(|cfg| cfg.request_timeout_secs = 1).await;
+    let (status, content_type, body) =
+        timed_out_response(&server, "/api2/auth-token/", "application/json").await;
+
+    assert_eq!(status, 408);
+    assert!(
+        content_type.starts_with("application/json"),
+        "API 408 must keep a JSON content type, got {content_type:?}"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .unwrap_or_else(|e| panic!("408 body must be valid JSON ({e}): {body:?}"));
+    assert!(
+        parsed["error_msg"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "408 JSON must carry error_msg: {parsed}"
+    );
+}
+
+/// A timed-out page request renders the 408 error page (and its copy), instead
+/// of bypassing the page error middleware with an empty 408.
+#[tokio::test]
+async fn a_timed_out_page_renders_the_408_page() {
+    let server =
+        TestServer::start_with_server_info_config(|cfg| cfg.request_timeout_secs = 1).await;
+    let (status, content_type, body) =
+        timed_out_response(&server, "/accounts/login/", BROWSER).await;
+
+    assert_eq!(status, 408, "the page timeout status must be 408: {body}");
+    assert!(
+        content_type.starts_with("text/html"),
+        "page 408 must be HTML, got {content_type:?}"
+    );
+    assert!(
+        body.contains("Request timed out"),
+        "the err.408 title must be reachable on the real timeout path: {body}"
+    );
+    assert!(
+        body.contains("did not finish in time"),
+        "the err.408 description must be reachable: {body}"
+    );
+    assert!(body.contains(">408<"), "the page shows the status: {body}");
+    assert!(
+        !body.contains("error_msg"),
+        "a page must not expose the wire body: {body}"
+    );
 }

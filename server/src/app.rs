@@ -5,14 +5,15 @@
 //!
 //! [`app_routes`] is the routing surface: every route, the per-group body
 //! limits, CORS, the HTML error pages and the fallback. [`build_app`] adds the
-//! operational layers (global body limits, tracing, the request timeout,
-//! security headers). Neither returns a stated router: the caller applies
-//! `.with_state(state)`.
+//! operational layers (global body limits, tracing, the per-group request
+//! timeout, security headers). Neither returns a stated router: the caller
+//! applies `.with_state(state)`.
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
-use axum::http::header;
-use axum::middleware::from_fn_with_state;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use std::sync::Arc;
 
@@ -39,18 +40,42 @@ pub async fn health_check() -> impl axum::response::IntoResponse {
 /// middleware wraps the page groups only, since the endpoints the frontend
 /// fetches itself must keep answering with the wire protocol.
 pub fn app_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
+    app_router(state, false)
+}
+
+/// Assemble the route tree.
+///
+/// With `with_timeout`, every group is wrapped in [`request_timeout`]. The page
+/// groups put their error-page middleware *outside* that deadline, so a timed-out
+/// page request still reaches the renderer and gets the HTML 408 page; an
+/// outer-layer timeout would bypass the renderer and leave the 408 copy reachable
+/// only from unit tests.
+fn app_router(state: &Arc<AppState>, with_timeout: bool) -> Router<Arc<AppState>> {
     // Upload-capable route groups accept bodies up to `max_upload_size_mb`; the
     // global default in `build_app` is the much smaller JSON/Form cap.
     let upload_body_limit = crate::body_limit::upload_limit();
+    let timed = |router: Router<Arc<AppState>>| -> Router<Arc<AppState>> {
+        if with_timeout {
+            router.layer(from_fn_with_state(state.clone(), request_timeout))
+        } else {
+            router
+        }
+    };
 
     Router::new()
-        .route("/health", get(health_check))
-        .merge(crate::routes::api_routes().layer(cors_layer(&state.config().server)))
+        .merge(timed(Router::new().route("/health", get(health_check))))
+        .merge(timed(
+            crate::routes::api_routes().layer(cors_layer(&state.config().server)),
+        ))
         // The Nanofile-only API (`/api/`) is not Seafile's, but browsers call it
         // from the same web interface, so it needs the same CORS treatment.
-        .merge(crate::routes::nanofile_routes().layer(cors_layer(&state.config().server)))
-        .merge(crate::handler::sync::sync_routes().layer(DefaultBodyLimit::max(upload_body_limit)))
-        .merge(
+        .merge(timed(
+            crate::routes::nanofile_routes().layer(cors_layer(&state.config().server)),
+        ))
+        .merge(timed(
+            crate::handler::sync::sync_routes().layer(DefaultBodyLimit::max(upload_body_limit)),
+        ))
+        .merge(timed(
             crate::handler::web::web_api_routes()
                 .layer(DefaultBodyLimit::max(upload_body_limit))
                 // The upload/download/zip endpoints are fetched directly by the
@@ -58,27 +83,31 @@ pub fn app_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
                 // same CORS handling as the API group: upstream's fileserver
                 // answers OPTIONS and sets `Access-Control-Allow-Origin`.
                 .layer(cors_layer(&state.config().server)),
-        )
+        ))
         .merge(
             // The page group has no upload endpoint: its only POSTs carry a password
             // form, so it keeps the small-body cap even though it shares the route
             // tree with the upload groups below. A page form buffered up to the
             // upload limit would be an unauthenticated memory exhaustion path.
-            crate::handler::web::web_page_routes()
-                .layer(DefaultBodyLimit::max(crate::handler::MAX_SMALL_BODY_BYTES))
-                .layer(from_fn_with_state(
-                    state.clone(),
-                    crate::ui::error_page::anonymous_pages,
-                )),
+            timed(
+                crate::handler::web::web_page_routes()
+                    .layer(DefaultBodyLimit::max(crate::handler::MAX_SMALL_BODY_BYTES)),
+            )
+            .layer(from_fn_with_state(
+                state.clone(),
+                crate::ui::error_page::anonymous_pages,
+            )),
         )
-        .merge(crate::ui::ui_routes().layer(from_fn_with_state(
+        .merge(timed(crate::ui::ui_routes()).layer(from_fn_with_state(
             state.clone(),
             crate::ui::error_page::session_pages,
         )))
-        .merge(crate::notification::notification_routes())
-        .merge(crate::webdav::webdav_routes().layer(DefaultBodyLimit::max(upload_body_limit)))
+        .merge(timed(crate::notification::notification_routes()))
+        .merge(timed(
+            crate::webdav::webdav_routes().layer(DefaultBodyLimit::max(upload_body_limit)),
+        ))
         // Avatar bytes live on seahub's public `render_primary` view.
-        .merge(crate::handler::avatar::render_primary_routes())
+        .merge(timed(crate::handler::avatar::render_primary_routes()))
         // Count work in flight, for the load gauge. Applied here rather than in
         // `build_app` so the static-asset route stays outside it: a page load
         // fetching a dozen assets is not a busy server.
@@ -92,15 +121,33 @@ pub fn app_routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
         .fallback(crate::ui::error_page::unknown_path)
 }
 
+/// Whole-request deadline for one route group.
+///
+/// The timeout answer carries the wire-protocol JSON shape (`{"error_msg":...}`)
+/// so API callers can parse it, with `Content-Type: application/json`. Page
+/// groups wrap this middleware in their error-page middleware, which turns the
+/// same 408 into the rendered HTML page carrying the `err.408` copy.
+async fn request_timeout(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
+    let deadline = std::time::Duration::from_secs(state.config().server.request_timeout_secs);
+    match tokio::time::timeout(deadline, next.run(req)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::REQUEST_TIMEOUT,
+            axum::Json(serde_json::json!({ "error_msg": "Request timed out" })),
+        )
+            .into_response(),
+    }
+}
+
 /// What the binary serves: [`app_routes`] plus the operational layers.
 /// These are what a *deployment* wants rather than a route needs: the global
-/// body limits, request tracing with the path redacted, the whole-request
-/// timeout and the security headers. Separable so a route test need not run
-/// under a tracer and a 10-minute timeout.
+/// body limits, request tracing with the path redacted, the per-group request
+/// timeout we enabled while assembling the routes, and the security headers.
+/// Separable so a route test need not run under a tracer and a 10-minute timeout.
 pub fn build_app(state: Arc<AppState>) -> Router {
     let config = &state.config().server;
 
-    let app = app_routes(&state)
+    let app = app_router(&state, true)
         // The default for every route; upload-capable groups raised their own.
         .layer(DefaultBodyLimit::max(
             (config.max_json_body_mb * 1024 * 1024) as usize,
@@ -116,10 +163,6 @@ pub fn build_app(state: Arc<AppState>) -> Router {
                 .on_response(TransferAwareOnResponse)
                 .on_failure(tower_http::trace::DefaultOnFailure::new().level(tracing::Level::WARN)),
         )
-        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
-            axum::http::StatusCode::REQUEST_TIMEOUT,
-            std::time::Duration::from_secs(config.request_timeout_secs),
-        ))
         .layer(from_fn_with_state(
             state.clone(),
             crate::middleware::security_headers,
