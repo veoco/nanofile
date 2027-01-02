@@ -13,7 +13,7 @@ use crate::repository::activity_log;
 use base::common::DirEntryData;
 use base::error::AppError;
 use infra::common::util::timestamp_rfc3339;
-use infra::entity::{deleted_repo, file_trash, repo, repo_member};
+use infra::entity::{commit, deleted_repo, file_trash, repo, repo_member};
 use infra::serialization::S_IFDIR;
 use infra::storage::DynBlockStorage;
 
@@ -837,58 +837,79 @@ pub async fn restore_deleted_repo(
 
     let now = chrono::Utc::now().timestamp();
 
-    // Re-insert repo (with INSERT OR IGNORE semantics — skip if already exists)
-    if repos.repo.find_by_id(&trashed.repo_id).await?.is_none() {
-        repos
-            .repo
-            .create(repo::ActiveModel {
-                id: Set(trashed.repo_id.clone()),
-                name: Set(trashed.repo_name.clone()),
-                description: Set(String::new()),
-                owner_id: Set(trashed.owner_id),
-                encrypted: Set(0i8),
-                enc_version: Set(0i8),
-                magic: Set(None),
-                random_key: Set(None),
-                salt: Set(String::new()),
-                pwd_hash: Set(None),
-                pwd_hash_algo: Set(None),
-                pwd_hash_params: Set(None),
-                head_commit_id: Set(None),
-                permission: Set("rw".to_string()),
-                created_at: Set(now),
-                updated_at: Set(now),
-                size: Set(trashed.size),
-                repo_version: Set(1i32),
-                history_limit: Set(0),
-                history_ttl_days: Set(0),
-                visibility: Set("private".to_string()),
-            })
-            .await?;
+    // Restoring touches the library row, archived content, HEAD, the owner
+    // membership, the archive and the trash entry. They all belong to one state
+    // transition: a failure at any point must leave the library in the trash so
+    // the restore can be retried, never half resurrected.
+    let txn = db.begin().await?;
+
+    // Re-insert the library if it is not already present (INSERT OR IGNORE
+    // semantics: a previous restore attempt may have stopped after writing it).
+    let repo_model = repo::ActiveModel {
+        id: Set(trashed.repo_id.clone()),
+        name: Set(trashed.repo_name.clone()),
+        description: Set(String::new()),
+        owner_id: Set(trashed.owner_id),
+        encrypted: Set(0i8),
+        enc_version: Set(0i8),
+        magic: Set(None),
+        random_key: Set(None),
+        salt: Set(String::new()),
+        pwd_hash: Set(None),
+        pwd_hash_algo: Set(None),
+        pwd_hash_params: Set(None),
+        head_commit_id: Set(None),
+        permission: Set("rw".to_string()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        size: Set(trashed.size),
+        repo_version: Set(1i32),
+        history_limit: Set(0),
+        history_ttl_days: Set(0),
+        visibility: Set("private".to_string()),
+    };
+    match repo::Entity::insert(repo_model)
+        .on_conflict(
+            sea_orm::sea_query::OnConflict::column(repo::Column::Id)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec(&txn)
+        .await
+    {
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+        Err(e) => return Err(e.into()),
     }
 
-    // The copy is one transaction and the archive is dropped only after the whole
-    // restore succeeds, so a failure leaves a state the user can retry.
-    let restored = {
-        let txn = db.begin().await?;
-        let copied = crate::fs::core::repo_archive::copy_from(&txn, &trashed.repo_id).await?;
-        txn.commit().await?;
-        copied
-    };
+    // The copy, HEAD update, owner membership and archive/trash cleanup all
+    // commit together. If the copy fails, the transaction rolls back the repo
+    // row too and the archive stays intact for a retry.
+    let restored = crate::fs::core::repo_archive::copy_from(&txn, &trashed.repo_id).await?;
 
     // The recorded head only works if the commit came back with the archive: a
     // library that had content always has one, so a missing commit is unrecoverable.
     if let Some(head) = trashed.head_id.as_deref() {
-        if let Some(commit) = repos
-            .commit
-            .find_by_repo_and_commit_id(&trashed.repo_id, head)
+        if let Some(archived) = commit::Entity::find()
+            .filter(commit::Column::RepoId.eq(&trashed.repo_id))
+            .filter(commit::Column::CommitId.eq(head))
+            .one(&txn)
             .await?
         {
             // Restoring is not a new modification: the library's time is the archived
             // head commit's, as upstream's RepoInfo restore records `commit->ctime`.
-            repos
-                .repo
-                .update_head_commit(&trashed.repo_id, Some(head.to_owned()), commit.ctime)
+            let updated_at = if archived.ctime == 0 {
+                now
+            } else {
+                archived.ctime
+            };
+            repo::Entity::update_many()
+                .filter(repo::Column::Id.eq(&trashed.repo_id))
+                .set(repo::ActiveModel {
+                    head_commit_id: Set(Some(head.to_owned())),
+                    updated_at: Set(updated_at),
+                    ..Default::default()
+                })
+                .exec(&txn)
                 .await?;
         } else {
             tracing::warn!(
@@ -906,28 +927,37 @@ pub async fn restore_deleted_repo(
         "restored a library from the trash"
     );
 
-    // Re-create owner membership (with INSERT OR IGNORE semantics)
-    if repos
-        .member
-        .find_by_repo_and_user(&trashed.repo_id, trashed.owner_id)
-        .await?
-        .is_none()
+    // Re-create owner membership. The primary key must come from AUTOINCREMENT:
+    // an explicit id=0 used to occupy the next generated row, making every later
+    // restore fail on the unique primary key.
+    match repo_member::Entity::insert(repo_member::ActiveModel {
+        id: sea_orm::NotSet,
+        repo_id: Set(trashed.repo_id.clone()),
+        user_id: Set(trashed.owner_id),
+        permission: Set("rw".to_string()),
+        created_at: Set(now),
+    })
+    .on_conflict(
+        sea_orm::sea_query::OnConflict::columns([
+            repo_member::Column::RepoId,
+            repo_member::Column::UserId,
+        ])
+        .do_nothing()
+        .to_owned(),
+    )
+    .exec(&txn)
+    .await
     {
-        repos
-            .member
-            .create(repo_member::ActiveModel {
-                id: Set(0i32),
-                repo_id: Set(trashed.repo_id.clone()),
-                user_id: Set(trashed.owner_id),
-                permission: Set("rw".to_string()),
-                created_at: Set(now),
-            })
-            .await?;
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+        Err(e) => return Err(e.into()),
     }
 
-    crate::fs::core::repo_archive::drop_archive(db, &trashed.repo_id).await?;
+    crate::fs::core::repo_archive::drop_archive(&txn, &trashed.repo_id).await?;
+    deleted_repo::Entity::delete_by_id(repo_id)
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
 
-    repos.deleted_repo.delete_by_id(repo_id).await?;
     repos.invalidate_quota(user_id);
     drop(scope);
 

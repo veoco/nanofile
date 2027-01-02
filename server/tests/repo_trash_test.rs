@@ -215,6 +215,106 @@ async fn restore_brings_the_library_content_back() {
     );
 }
 
+/// Restoring one library must not consume a primary key that every later
+/// restore needs. The owner membership used to be inserted with an explicit
+/// `id = 0`, so the second restore in the same installation always failed on
+/// `repo_members`' unique primary key and left the library half restored.
+#[tokio::test]
+async fn restoring_several_libraries_in_a_row_keeps_each_owner_membership() {
+    let f = TestFixture::new().await;
+    upload_and_head(&f, "first.txt", b"first").await;
+
+    let mut repo_ids = vec![f.repo_id.clone()];
+    for (name, path, body) in [
+        ("second-repo", "second.txt", b"second".as_slice()),
+        ("third-repo", "third.txt", b"third".as_slice()),
+    ] {
+        let resp = f.client.create_repo(&f.api_token, name).await;
+        assert!(resp.status().is_success(), "create {name} failed");
+        let created: Value = resp.json().await.unwrap();
+        let repo_id = created["repo_id"].as_str().unwrap().to_string();
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &repo_id, "/", path, body)
+            .await;
+        assert!(resp.status().is_success(), "upload to {name} failed");
+        repo_ids.push(repo_id);
+    }
+
+    for repo_id in &repo_ids {
+        let resp = f.client.delete_repo(&f.api_token, repo_id).await;
+        assert!(resp.status().is_success(), "delete {repo_id} failed");
+    }
+    assert_eq!(deleted_repos(&f).await.len(), repo_ids.len());
+
+    for repo_id in &repo_ids {
+        let resp = f
+            .client
+            .post_form(
+                "/api/v2.1/deleted-repos/",
+                Some(&f.api_token),
+                &[("repo_id", repo_id.as_str())],
+            )
+            .await;
+        assert_eq!(
+            resp.status(),
+            200,
+            "restoring {repo_id} failed: {}",
+            resp.text().await.unwrap_or_default()
+        );
+    }
+
+    assert!(
+        deleted_repos(&f).await.is_empty(),
+        "all restored libraries must leave the trash"
+    );
+    let first = f
+        .client
+        .download_file(&f.api_token, &repo_ids[0], "/first.txt")
+        .await;
+    assert_eq!(first.status(), 200);
+    assert_eq!(first.bytes().await.unwrap().to_vec(), b"first");
+    let second = f
+        .client
+        .download_file(&f.api_token, &repo_ids[1], "/second.txt")
+        .await;
+    assert_eq!(second.status(), 200);
+    assert_eq!(second.bytes().await.unwrap().to_vec(), b"second");
+
+    let zero_ids = f
+        .server
+        .db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT COUNT(*) FROM repo_members WHERE id = 0",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<i64>(0)
+        .unwrap();
+    assert_eq!(zero_ids, 0, "restore must not insert a fixed id=0 member");
+
+    let owner_rows = f
+        .server
+        .db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT COUNT(*) FROM repo_members m JOIN repos r ON r.id = m.repo_id \
+             WHERE m.user_id = r.owner_id",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<i64>(0)
+        .unwrap();
+    assert_eq!(
+        owner_rows,
+        repo_ids.len() as i64,
+        "every restored library needs its owner membership"
+    );
+}
+
 /// The old JSON body still works, the new form body is what seahub sends, and
 /// an empty repo id is rejected.
 #[tokio::test]
