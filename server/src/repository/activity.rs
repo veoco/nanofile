@@ -29,11 +29,10 @@ pub trait ActivityRepository: Send + Sync {
         repo_id: Option<&str>,
         direct_user_id: Option<i32>,
     ) -> Result<u64, AppError>;
-    async fn find_recent_by_user(
-        &self,
-        user_id: i32,
-        limit: u64,
-    ) -> Result<Vec<activity::Model>, AppError>;
+    /// Delete activity summaries older than `cutoff` (Unix seconds), returning how
+    /// many were removed. Their `activity_items` rows follow by foreign-key cascade.
+    /// The activity feed's retention policy is defined in `service::activity`.
+    async fn delete_older_than(&self, cutoff: i64) -> Result<u64, AppError>;
     /// Items for a page of activities, at most `per_activity_limit` rows each,
     /// ordered by activity and insertion order.
     async fn find_items_by_activity_ids(
@@ -181,18 +180,12 @@ impl ActivityRepository for DbActivityRepository {
         Ok(total)
     }
 
-    async fn find_recent_by_user(
-        &self,
-        user_id: i32,
-        limit: u64,
-    ) -> Result<Vec<activity::Model>, AppError> {
-        Ok(activity::Entity::find()
-            .filter(activity::Column::UserId.eq(user_id))
-            .order_by_desc(activity::Column::CreatedAt)
-            .order_by_desc(activity::Column::Id)
-            .limit(limit)
-            .all(self.db.as_ref())
-            .await?)
+    async fn delete_older_than(&self, cutoff: i64) -> Result<u64, AppError> {
+        let result = activity::Entity::delete_many()
+            .filter(activity::Column::CreatedAt.lt(cutoff))
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(result.rows_affected)
     }
 
     async fn find_items_by_activity_ids(

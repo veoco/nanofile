@@ -481,7 +481,7 @@ fb.what_is_link_for = "这个链接用于什么？"
 fb.will_upload_current_dir = "它们将上传到当前目录"
 
 # Data pages (from template agent)
-activity.desc = "你可以访问的资料库中最近的文件操作。"
+activity.desc = "你可以访问的资料库中最近的文件操作，保留 90 天。"
 activity.prev_page = "更新"
 activity.next_page = "更早"
 activity.from = "来自"
@@ -623,7 +623,7 @@ admin.job_index_backfill_desc = "在服务器空闲时为尚未索引的文件�
 admin.job_zip_task_cleanup = "打包下载清理"
 admin.job_zip_task_cleanup_desc = "清理已过期的打包下载令牌。"
 admin.job_expired_data_cleanup = "过期数据清理"
-admin.job_expired_data_cleanup_desc = "删除已过期的令牌、未验证邮箱的账号、分享与上传链接、陈旧文件锁、被放弃的临时上传，以及媒体、OCR 与人脸扫描遗留的临时文件。"
+admin.job_expired_data_cleanup_desc = "删除已过期的令牌、未验证邮箱的账号、分享与上传链接、陈旧文件锁、超过 90 天的活动记录、被放弃的临时上传，以及媒体、OCR 与人脸扫描遗留的临时文件。"
 admin.service_event_listener = "资料库更新监听"
 admin.service_mail_outbox = "发件箱投递"
 admin.service_mail_outbox_desc = "邮件入队即投递，并重试暂时失败的投递；进入终态 failed 的邮件需在发件箱中手动重试。"

@@ -2298,3 +2298,199 @@ async fn test_ui_activities_page_paginates_and_filters() {
         "pagination links keep the active filter"
     );
 }
+
+/// D-27: activities are a retention-bounded live feed. Rows older than the
+/// retention window are pruned with their detail rows; newer rows survive.
+#[tokio::test]
+async fn test_activity_retention_prunes_only_rows_past_the_window() {
+    let f = TestFixture::new().await;
+    let now = chrono::Utc::now().timestamp();
+    let day = 86_400i64;
+    let old = infra::entity::activity::ActiveModel {
+        id: sea_orm::NotSet,
+        repo_id: Set(f.repo_id.clone()),
+        commit_id: Set("0000000000000000000000000000000000000000".to_string()),
+        op_type: Set("create".to_string()),
+        obj_type: Set("file".to_string()),
+        path: Set("/expired.txt".to_string()),
+        old_path: Set(None),
+        user_id: Set(f.user_id),
+        created_at: Set(now - 91 * day),
+        detail: Set("{}".to_string()),
+        item_count: Set(1),
+        group_kind: Set("session".to_string()),
+    }
+    .insert(f.server.db.as_ref())
+    .await
+    .unwrap();
+    infra::entity::activity_item::ActiveModel {
+        id: sea_orm::NotSet,
+        activity_id: Set(old.id),
+        path: Set("/expired.txt".to_string()),
+        old_path: Set(None),
+        size: Set(Some(1)),
+        obj_id: Set(None),
+        merge: Set(false),
+        merge_kept: Set(false),
+    }
+    .insert(f.server.db.as_ref())
+    .await
+    .unwrap();
+    let recent = infra::entity::activity::ActiveModel {
+        id: sea_orm::NotSet,
+        repo_id: Set(f.repo_id.clone()),
+        commit_id: Set("0000000000000000000000000000000000000000".to_string()),
+        op_type: Set("create".to_string()),
+        obj_type: Set("file".to_string()),
+        path: Set("/recent.txt".to_string()),
+        old_path: Set(None),
+        user_id: Set(f.user_id),
+        created_at: Set(now - 89 * day),
+        detail: Set("{}".to_string()),
+        item_count: Set(0),
+        group_kind: Set("session".to_string()),
+    }
+    .insert(f.server.db.as_ref())
+    .await
+    .unwrap();
+
+    let removed = server::service::activity::prune_activities(&f.server.repos, now)
+        .await
+        .unwrap();
+    assert_eq!(removed, 1, "only the row past 90 days is pruned");
+    assert!(
+        infra::entity::activity::Entity::find_by_id(old.id)
+            .one(f.server.db.as_ref())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        infra::entity::activity_item::Entity::find()
+            .filter(infra::entity::activity_item::Column::ActivityId.eq(old.id))
+            .all(f.server.db.as_ref())
+            .await
+            .unwrap()
+            .is_empty(),
+        "detail rows cascade with their activity"
+    );
+    assert!(
+        infra::entity::activity::Entity::find_by_id(recent.id)
+            .one(f.server.db.as_ref())
+            .await
+            .unwrap()
+            .is_some(),
+        "a row inside the retention window is kept"
+    );
+}
+
+/// D-27: public libraries stay out of the activity feed. A library marked
+/// `public` is readable by every account, but its activity is only shown to
+/// owners and members; other accounts get no events or page rows for it.
+#[tokio::test]
+async fn test_public_library_activity_is_not_broadcast_to_every_account() {
+    let f = TestFixture::new().await;
+    let _reader_id = create_test_user(&f.server.db, "reader@test.com", "password3").await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "public-file.txt", b"public")
+        .await;
+    assert_eq!(resp.status(), 200);
+    f.server
+        .db
+        .execute_unprepared(&format!(
+            "UPDATE repos SET visibility = 'public' WHERE id = '{}'",
+            f.repo_id
+        ))
+        .await
+        .unwrap();
+
+    let login = f.client.login("reader@test.com", "password3").await;
+    assert_eq!(login.status(), 200);
+    let body: Value = login.json().await.unwrap();
+    let reader_token = body["token"].as_str().unwrap().to_string();
+    let resp = f
+        .client
+        .get("/api/v2.1/activities/", Some(&reader_token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    let events = body["events"].as_array().unwrap();
+    assert!(
+        !events.iter().any(|e| e["repo_id"] == f.repo_id),
+        "a non-member must not see a public library's activity: {events:?}"
+    );
+
+    let reader = ui_login(&f.server.base_url, "reader@test.com", "password3").await;
+    let html = reader
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!html.contains("public-file.txt"));
+
+    // The owner still sees the library's own activity.
+    let (events, _) = get_activities(&f, 1, 50).await;
+    assert!(events.iter().any(|e| e["path"] == "/public-file.txt"));
+}
+
+/// D-27: the feed is not an audit log. Deleting a user removes their activity
+/// from every library's feed, including libraries owned by other accounts;
+/// the library's own events and other members' events remain.
+#[tokio::test]
+async fn test_deleting_a_user_removes_their_activity_from_other_libraries() {
+    let f = TestFixture::new().await;
+    let (user2_id, api_token2) = create_second_user(&f).await;
+    common::add_repo_member(&f.server.db, &f.repo_id, user2_id, "rw").await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "owner-file.txt", b"o")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = f
+        .client
+        .upload_file(&api_token2, &f.repo_id, "/", "member-file.txt", b"m")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let (events, _) = get_activities(&f, 1, 50).await;
+    assert!(
+        events.iter().any(|e| e["path"] == "/member-file.txt"),
+        "the member's operation is in the shared feed before deletion"
+    );
+
+    common::create_test_admin(&f.server.db, "root@test.local", "password123").await;
+    let login = f.client.login("root@test.local", "password123").await;
+    assert_eq!(login.status(), 200);
+    let body: Value = login.json().await.unwrap();
+    let admin_token = body["token"].as_str().unwrap().to_string();
+    let resp = f
+        .client
+        .delete("/api/v2.1/admin/users/user2@test.com/", Some(&admin_token))
+        .await;
+    assert_eq!(resp.status(), 200, "delete user failed");
+
+    let (events, _) = get_activities(&f, 1, 50).await;
+    assert!(
+        !events.iter().any(|e| e["path"] == "/member-file.txt"),
+        "the deleted user's activity is removed from the other account's library: {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e["path"] == "/owner-file.txt"),
+        "the library's other activity remains"
+    );
+
+    let owner = ui_login(&f.server.base_url, &f.email, &f.password).await;
+    let html = owner
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!html.contains("member-file.txt"));
+    assert!(html.contains("owner-file.txt"));
+}

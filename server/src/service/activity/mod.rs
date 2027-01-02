@@ -1,4 +1,23 @@
 //! Activity and notification services.
+//!
+//! # Activity feed policy
+//!
+//! Activities are a **live library feed, not a compliance audit log**. The
+//! `/activities/` page and `/api/v2.1/activities/` show the same events: the
+//! libraries a user owns or belongs to (including the user's own operations in
+//! libraries they have since left), newest first.
+//!
+//! * **Public libraries are not included.** A library marked `public` is
+//!   readable by every active account, but its activity is not broadcast into
+//!   every account's feed; only owners and members see it.
+//! * **Deletion cascades.** Deleting a library removes its activities, and
+//!   deleting a user removes that user's activities from every library's feed.
+//!   That is deliberate for a live feed — there is no retained actor snapshot.
+//!   Deployments that need an auditable history need a separate, immutable audit
+//!   design; this feed must not be treated as one.
+//! * **Retention is bounded.** Activities older than
+//!   [`ACTIVITY_RETENTION_DAYS`] are pruned by `ExpiredDataCleanup`; detail rows
+//!   in `activity_items` follow by foreign-key cascade.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +29,18 @@ use infra::entity::{activity, activity_item};
 /// Largest page size the activity list accepts. The endpoint's own Web UI asks for 25; the ceiling
 /// exists so one authenticated request cannot ask the database for the entire activity table.
 pub const MAX_ACTIVITY_PER_PAGE: u32 = 100;
+
+/// How long an activity row is kept before `ExpiredDataCleanup` prunes it.
+/// Activity is recent history for the feed; it is not an archive or an audit log.
+pub const ACTIVITY_RETENTION_DAYS: i64 = 90;
+
+/// Delete activity rows older than [`ACTIVITY_RETENTION_DAYS`] relative to `now`,
+/// returning how many summaries were removed. The cleanup task calls this once
+/// per pass; older detail rows cascade with their summary.
+pub async fn prune_activities(repos: &Repositories, now: i64) -> Result<u64, AppError> {
+    let cutoff = now.saturating_sub(ACTIVITY_RETENTION_DAYS.saturating_mul(86_400));
+    repos.activity.delete_older_than(cutoff).await
+}
 
 /// Detail rows returned per activity. The summary's `item_count` remains exact
 /// for larger operations, matching seafevents' 200-item detail cap.

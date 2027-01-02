@@ -374,6 +374,13 @@ pub fn install_default_jobs(
                     "expired upload links",
                     repos.upload_link.delete_expired(now).await,
                 );
+                // The activity feed is recent history, not an audit log: rows past
+                // its retention window are dropped, and their detail rows follow by
+                // foreign-key cascade.
+                part(
+                    "expired activities",
+                    crate::service::activity::prune_activities(repos.as_ref(), now).await,
+                );
                 // The collector sweeps the upload ledger; with collection off it
                 // would keep its rows forever, and the rows protect nothing there.
                 // They are dropped on the collector's own horizon, so a later
@@ -402,7 +409,6 @@ pub fn install_default_jobs(
                     }
                     Err(e) => failures.push(format!("stale file locks ({e})")),
                 }
-
                 if temp_upload_ttl_hours > 0 {
                     let ttl = Duration::from_secs(temp_upload_ttl_hours.saturating_mul(3600));
                     let dropped = temp_file_manager
