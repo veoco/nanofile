@@ -204,8 +204,11 @@ pub fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
 /// RFC 9110 §13.1.5: the range applies only when the validator still names the
 /// current representation; otherwise the full body must be sent, because a
 /// spliced file (old prefix + new suffix) is what the client would assemble.
-/// Only entity-tags are compared: this server publishes no `Last-Modified`, so a
-/// date validator cannot be confirmed and falls back to the full body.
+/// `If-Range` requires a *strong* comparison, so a weak tag on either side never
+/// matches — a `W/"…"` request validator must fall back to the full body even
+/// when the opaque part equals the current ETag. Only entity-tags are compared:
+/// this server publishes no `Last-Modified`, so a date validator cannot be
+/// confirmed and also falls back to the full body.
 fn if_range_allows_range(headers: &HeaderMap, etag: &str) -> bool {
     let Some(value) = headers
         .get(header::IF_RANGE)
@@ -213,8 +216,11 @@ fn if_range_allows_range(headers: &HeaderMap, etag: &str) -> bool {
     else {
         return true;
     };
-    let value = value.trim().strip_prefix("W/").unwrap_or(value.trim());
-    let etag = etag.trim().strip_prefix("W/").unwrap_or(etag.trim());
+    let value = value.trim();
+    let etag = etag.trim();
+    if value.starts_with("W/") || etag.starts_with("W/") {
+        return false;
+    }
     value == etag
 }
 
@@ -692,6 +698,23 @@ mod tests {
         assert!(!super::if_range_allows_range(&headers, "\"etag\""));
         // No validator on the request keeps the range.
         assert!(super::if_range_allows_range(&HeaderMap::new(), "\"etag\""));
+    }
+
+    /// RFC 9110 §13.1.5 requires a strong comparison for `If-Range`: a weak tag
+    /// must never keep the range, whichever side carries the `W/` prefix.
+    #[test]
+    fn a_weak_if_range_tag_never_keeps_the_range() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_RANGE, HeaderValue::from_static("W/\"etag\""));
+        assert!(!super::if_range_allows_range(&headers, "\"etag\""));
+        // The current validator being weak is equally a non-match.
+        headers.insert(header::IF_RANGE, HeaderValue::from_static("\"etag\""));
+        assert!(!super::if_range_allows_range(&headers, "W/\"etag\""));
+        // A strong match still works, and a weak stale tag is still a non-match.
+        headers.insert(header::IF_RANGE, HeaderValue::from_static("\"etag\""));
+        assert!(super::if_range_allows_range(&headers, "\"etag\""));
+        headers.insert(header::IF_RANGE, HeaderValue::from_static("W/\"old\""));
+        assert!(!super::if_range_allows_range(&headers, "\"new\""));
     }
 
     /// A body the client stops consuming is cut off after the configured idle

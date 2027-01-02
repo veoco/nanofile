@@ -562,6 +562,111 @@ async fn test_stable_url_revalidates_before_range() {
     assert!(resp.bytes().await.unwrap().is_empty());
 }
 
+/// `If-Range` uses strong comparison (RFC 9110 §13.1.5): a weak ETag never keeps
+/// the Range, while a matching strong ETag does. `If-None-Match` keeps its weak
+/// comparison.
+#[tokio::test]
+async fn test_if_range_requires_a_strong_etag() {
+    let f = TestFixture::new().await;
+    let data: Vec<u8> = (0..10u8).collect();
+    upload(&f, "/", "ifrange.bin", &data).await;
+
+    let http = raw();
+    let url = format!(
+        "{}/repos/{}/files/ifrange.bin",
+        f.server.base_url, f.repo_id
+    );
+    let etag = http
+        .get(&url)
+        .bearer_auth(&f.api_token)
+        .send()
+        .await
+        .unwrap()
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .expect("ETag missing")
+        .to_string();
+    assert!(
+        etag.starts_with('"') && etag.ends_with('"'),
+        "the server publishes a strong ETag: {etag}"
+    );
+
+    // A matching strong validator keeps the Range.
+    let resp = http
+        .get(&url)
+        .bearer_auth(&f.api_token)
+        .header("range", "bytes=0-3")
+        .header("if-range", &etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 206);
+    assert_eq!(
+        resp.headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes 0-3/10")
+    );
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &data[..4]);
+
+    // The weak form of the same ETag must not match: full 200 body, no range.
+    let weak = format!("W/{etag}");
+    let resp = http
+        .get(&url)
+        .bearer_auth(&f.api_token)
+        .header("range", "bytes=0-3")
+        .header("if-range", &weak)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "a weak If-Range ETag must not keep the Range"
+    );
+    assert!(
+        resp.headers().get("content-range").is_none(),
+        "a downgraded request has no Content-Range"
+    );
+    assert_eq!(
+        resp.headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()),
+        Some("10")
+    );
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), &data[..]);
+
+    // Stale strong and date validators also fall back to the full body.
+    for validator in ["\"stale\"", "Wed, 21 Oct 2015 07:28:00 GMT"] {
+        let resp = http
+            .get(&url)
+            .bearer_auth(&f.api_token)
+            .header("range", "bytes=0-3")
+            .header("if-range", validator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            200,
+            "If-Range {validator} must not keep the Range"
+        );
+        assert!(resp.headers().get("content-range").is_none());
+        assert_eq!(resp.bytes().await.unwrap().as_ref(), &data[..]);
+    }
+
+    // `If-None-Match` still compares weakly, as RFC 9110 requires for that header.
+    let resp = http
+        .get(&url)
+        .bearer_auth(&f.api_token)
+        .header("if-none-match", &weak)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 304, "weak If-None-Match still matches");
+}
+
 /// The token URL carries a short cache window and answers conditional requests.
 #[tokio::test]
 async fn test_download_api_revalidates() {
