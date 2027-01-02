@@ -19,13 +19,28 @@ const SSO_COMPLETE_TIMEOUT_SECS: i64 = 300;
 pub struct SsoService {
     repos: Arc<Repositories>,
     api_token_ttl_days: u64,
+    /// `server.sso_enabled`: when false the whole local-browser SSO flow is a
+    /// kill switch — create, poll, entry page and completion all refuse, even
+    /// for links that were opened before the switch was turned off. The separate
+    /// `/client-login/` handoff is intentionally not governed by this flag.
+    sso_enabled: bool,
 }
 
 impl SsoService {
-    pub fn new(repos: Arc<Repositories>, api_token_ttl_days: u64) -> Self {
+    pub fn new(repos: Arc<Repositories>, api_token_ttl_days: u64, sso_enabled: bool) -> Self {
         Self {
             repos,
             api_token_ttl_days,
+            sso_enabled,
+        }
+    }
+
+    /// Refuse every SSO action while `server.sso_enabled` is off.
+    fn ensure_enabled(&self) -> Result<(), AppError> {
+        if self.sso_enabled {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
         }
     }
 
@@ -38,6 +53,7 @@ impl SsoService {
         device_name: Option<String>,
         client_version: Option<String>,
     ) -> Result<String, AppError> {
+        self.ensure_enabled()?;
         let token = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp();
 
@@ -63,6 +79,7 @@ impl SsoService {
     /// Record that the browser opened `/client-sso/{token}/`, starting the 300s
     /// completion window.
     pub async fn mark_accessed(&self, token: &str) -> Result<(), AppError> {
+        self.ensure_enabled()?;
         let now = chrono::Utc::now().timestamp();
         self.repos.sso_login_token.mark_accessed(token, now).await
     }
@@ -73,6 +90,7 @@ impl SsoService {
     /// means it was already opened and the page shows the seahub "already visited"
     /// error.
     pub async fn open_sso_link(&self, token: &str) -> Result<bool, AppError> {
+        self.ensure_enabled()?;
         let record = self
             .repos
             .sso_login_token
@@ -101,6 +119,7 @@ impl SsoService {
     /// Validate that an SSO link can still be completed (used by the GET confirm
     /// page): it must have been opened in the browser and be within the 300s window.
     pub async fn validate_sso_link_for_completion(&self, token: &str) -> Result<(), AppError> {
+        self.ensure_enabled()?;
         let record = self
             .repos
             .sso_login_token
@@ -117,6 +136,9 @@ impl SsoService {
     /// `shib_client_version`; the mobile clients send nothing, so the result is
     /// `None` and the page omits the line.
     pub async fn sso_link_requester(&self, token: &str) -> Option<String> {
+        if !self.sso_enabled {
+            return None;
+        }
         let record = self
             .repos
             .sso_login_token
@@ -146,6 +168,7 @@ impl SsoService {
     /// while not `success`, and only applies the `accessed_at` timeout to `success`
     /// rows. Unknown tokens surface as `AppError::NotFound` (404).
     pub async fn poll_sso_link(&self, token: &str) -> Result<PollResult, AppError> {
+        self.ensure_enabled()?;
         let record = self
             .repos
             .sso_login_token
@@ -188,6 +211,7 @@ impl SsoService {
     /// params the token is device-bound (seahub's `get_token_v2`), otherwise plain
     /// (`get_token_v1`). Idempotent for already-`success` rows.
     pub async fn complete_sso_link(&self, token: &str, email: &str) -> Result<(), AppError> {
+        self.ensure_enabled()?;
         let record = self
             .repos
             .sso_login_token

@@ -191,6 +191,7 @@ impl AppState {
         crate::service::auth::sso::SsoService::new(
             self.services.repos().clone(),
             self.config().auth.api_token_ttl_days,
+            self.config().server.sso_enabled,
         )
     }
 

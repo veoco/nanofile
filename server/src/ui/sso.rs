@@ -93,6 +93,10 @@ pub async fn client_sso_complete_page(
     headers: HeaderMap,
     Path(token): Path<String>,
 ) -> Response {
+    if !state.config().server.sso_enabled {
+        return sso_error(&state, &headers, "auth.sso_disabled").await;
+    }
+
     let svc = state.sso_service();
     if svc.validate_sso_link_for_completion(&token).await.is_err() {
         return sso_error(&state, &headers, "auth.sso_link_expired").await;
@@ -117,6 +121,10 @@ pub async fn client_sso_complete(
     Path(token): Path<String>,
     Form(form): Form<ClientSsoCompleteForm>,
 ) -> Response {
+    if !state.config().server.sso_enabled {
+        return sso_error(&state, &headers, "auth.sso_disabled").await;
+    }
+
     if csrf::check_form_csrf(&state, &user.session_token, form.csrf_token.as_deref()).is_err() {
         return sso_error(&state, &headers, "common.invalid_csrf").await;
     }

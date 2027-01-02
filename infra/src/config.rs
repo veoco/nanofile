@@ -493,9 +493,13 @@ pub struct ServerConfig {
     /// Whether the WebDAV endpoint (`/dav/...`) is enabled; false returns 403 for all.
     #[serde(default = "default_true")]
     pub webdav_enabled: bool,
-    /// Whether the SSO local-browser login flow is enabled. When false, its browser
-    /// pages error and `client-sso-via-local-browser` is not advertised in
-    /// `/api2/server-info/`. Env: NANOFILE_SERVER_SSO_ENABLED
+    /// Whether the SSO local-browser login flow is enabled. When false the whole
+    /// flow is a kill switch: link creation, status polling, the browser entry
+    /// page and completion all refuse (including links already opened before the
+    /// switch was turned off), and `client-sso-via-local-browser` is not
+    /// advertised in `/api2/server-info/`. The separate `/client-login/` "view
+    /// on website" handoff is not governed by this switch.
+    /// Env: NANOFILE_SERVER_SSO_ENABLED
     #[serde(default = "default_true")]
     pub sso_enabled: bool,
     /// Custom brand string shown by the desktop client in its title bar, advertised
