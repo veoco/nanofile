@@ -59,12 +59,16 @@ process applies them.
   nothing to do does not bury them. Filter by job and by success/failure.
 - **Registered tasks** lists every job and long-lived service, grouped by how it
   runs. Each row says when it runs and what it does, and carries the last run read
-  back from the history. Open a row for lifetime counters and the policies: priority,
+  back from the history. Open a row for the process-scoped totals counters and the policies: priority,
   concurrency cap, timeout, retry, whether it waits for a quiet server, how finely it
   can be interrupted, and what a crash leaves behind. The load-aware policies —
   waiting for a quiet server, stepping aside under load, throttling — apply only while
   `tasks.load_aware` is enabled, and it is off by default. A running job that declares a
   checkpoint can be cancelled from the task list.
+
+The **Totals** counters belong to the running process: a restart resets them to
+zero, while only the last run's time, state and message are restored from the
+journal. They are not a persistent history of the server.
 
 Upgrades do not appear here: database and block-layout migrations run at startup,
 before the server listens, and a failed one prevents startup. What an upgrade can

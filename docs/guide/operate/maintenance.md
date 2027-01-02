@@ -81,15 +81,40 @@ Library history retention (`history_limit` and `history_ttl_days`) is applied
 during GC passes. While collection is off, old commits and file versions are
 kept even when a library's retention policy would otherwise prune them, and
 deleting a file or library does not free disk until collection runs. Deleted
-files, deleted libraries and the activity feed have **no automatic expiry**:
-they remain until the trash is emptied, the library itself is purged, or an
-operator removes them explicitly after a backup.
+files and deleted libraries have **no automatic expiry**: they remain until the
+trash is emptied, the library itself is purged, or an operator removes them
+explicitly after a backup. The activity feed is different: it is pruned after 90
+days (see [Scheduled cleanup](#scheduled-cleanup)).
 
 All six are **"needs a restart"** rows: the **Restart server** button in the
 settings page header applies them at once, because it rebuilds the settings
 table, the caches and the background tasks in place. The rows that genuinely need
 a full process restart are a different set (log level, log caps, tray), see
 [Configuration](/guide/configure/configuration).
+
+## Scheduled cleanup {#scheduled-cleanup}
+
+Not everything is garbage collection. **Expired data cleanup** runs every hour as
+a registered task and removes records whose only purpose has an expiry date:
+expired account and handoff tokens, unverified accounts older than 14 days,
+expired share and upload links, stale file locks, activity older than 90 days,
+abandoned temporary uploads and leftover request scratch. Its run message names
+how many of each it removed. A **Zip download cleanup** task removes expired
+archive download tokens separately.
+
+- **Activity** is recent history, not an audit log: summaries older than 90 days
+  are deleted together with their detail rows, and deleting a user or a library
+  removes their events from every feed at once. See
+  [Web interface](/guide/use/web-interface).
+- **Temporary uploads** are reclaimed after `storage.temp_upload_ttl_hours`;
+  `0` disables that sweep, so in-flight resumable uploads never expire.
+- **Scratch files** are request-private working files under `storage.temp_dir`:
+  `media_thumbs/`, `ocr/`, `face_scans/` and `staging/`. A start sweeps all four
+  unconditionally, and the hourly cleanup removes any file there older than one
+  hour (younger ones may belong to a request still in flight).
+- **Thumbnail cache** entries are not a cleanup task: they are removed with the
+  file they belong to, and a library moved to trash or purged loses its thumbnail
+  cache directory. The rest of `thumbnails/` is a rebuildable cache.
 
 ## The search index
 

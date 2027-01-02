@@ -37,12 +37,17 @@ data/
 ├── nanofile.db        # database (WAL mode, mode 0600 on Unix)
 ├── nanofile.db-wal    # WAL journal
 ├── nanofile.log       # log file written by the first-run setup (rotated to .1, .2, …)
+├── .nanofile.lock     # single-instance lock held while the server runs
 ├── blocks/            # file blocks: repos/{sha1(repo_id)}/{2-hex prefix}/{40-hex SHA-1}
-├── temp/              # upload staging
+├── temp/              # upload staging and request scratch
 ├── thumbnails/        # thumbnail cache
 ├── avatars/           # avatars
 └── index/             # full-text search index
 ```
+
+While the server runs it holds an OS-level lock on `.nanofile.lock` beside the
+database; a second server process on the same data directory refuses to start.
+The lock file is recreated at start and needs no backup.
 
 The database file's `0600` mode is applied on Unix. Windows has no POSIX mode
 bits; the service account's ACLs protect the file instead, and the data directory
@@ -70,10 +75,16 @@ The parts are not alike, which matters when you back up or clean up:
 | `index/` | search matches names only | yes, by re-indexing |
 | `thumbnails/` | thumbnails regenerate from `blocks/` | yes |
 | `avatars/` | the uploaded avatar originals are gone; derived sizes rebuild from them while they exist, but the originals cannot be recovered | no |
-| `temp/` | nothing (upload staging) | does not need backing up |
+| `temp/` | nothing (upload staging and request scratch) | does not need backing up |
 
 They are set by `block_dir`, `temp_dir`, `thumbnail_dir` and `avatar_dir` under
 `[storage]`, `index_dir` under `[index]`, and `[database] url`.
+
+`temp/` holds in-flight upload staging and request-private scratch directories
+(`media_thumbs/`, `ocr/`, `face_scans/`, `staging/`). A request removes its own
+files; leftovers from a killed request are swept at the next start, and the hourly
+cleanup removes anything older than an hour while the server runs. Nothing in
+`temp/` is needed to restore data.
 
 ## Moving one
 

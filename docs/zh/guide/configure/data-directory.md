@@ -24,12 +24,15 @@ data/
 ├── nanofile.db        # 数据库（WAL 模式，Unix 下权限 0600）
 ├── nanofile.db-wal    # WAL 日志
 ├── nanofile.log       # 首次初始化写下的日志文件（轮转为 .1、.2 等）
+├── .nanofile.lock     # 服务运行期间持有的单实例锁
 ├── blocks/            # 文件块：repos/{库id的sha1}/{2位前缀}/{40位SHA-1}
-├── temp/              # 上传临时文件
+├── temp/              # 上传暂存与请求临时文件
 ├── thumbnails/        # 缩略图缓存
 ├── avatars/           # 头像
 └── index/             # 全文搜索索引
 ```
+
+服务运行期间会在数据库旁持有 `.nanofile.lock` 的操作系统级锁；同一数据目录上的第二个服务进程会拒绝启动。锁文件在启动时重建，不需要备份。
 
 数据库文件的 `0600` 权限只在 Unix 上设置。Windows 没有 POSIX 权限位，改由服务账号的 ACL 保护该文件；数据目录仍应只允许该账号写入。
 
@@ -46,9 +49,11 @@ data/
 | `index/` | 搜索只匹配文件名 | 可以，重建索引即可 |
 | `thumbnails/` | 缩略图可由 `blocks/` 重新生成 | 可以 |
 | `avatars/` | 用户上传的头像原图丢失；原图在时派生尺寸可重建，原图本身无法恢复 | 原图不能 |
-| `temp/` | 无影响（上传临时文件） | 不需要备份 |
+| `temp/` | 无影响（上传暂存与请求临时文件） | 不需要备份 |
 
 对应的设置：`[storage]` 的 `block_dir`、`temp_dir`、`thumbnail_dir`、`avatar_dir`，`[index]` 的 `index_dir`，以及 `[database] url`。
+
+`temp/` 保存进行中的上传暂存，以及按请求私有的 scratch 目录（`media_thumbs/`、`ocr/`、`face_scans/`、`staging/`）。请求结束时会删掉自己的文件；被终止的请求留下的文件会在下次启动时清扫，服务运行期间则由每小时的清理任务删除超过一小时的文件。`temp/` 里没有任何恢复数据所需的内容。
 
 ## 想换个位置
 

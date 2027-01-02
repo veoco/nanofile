@@ -15,7 +15,7 @@ description: Back up the database and blocks, restore them, and upgrade safely.
 | `index/` | Optional | The full-text index; it can be rebuilt from `blocks/`. |
 | `thumbnails/` | Optional | Thumbnail cache; it rebuilds from `blocks/`. |
 | `avatars/` | **Recommended** | Uploaded avatar originals — the only copy, held nowhere else (not in `blocks/` or the database). Derived sizes rebuild from them while they exist, but once this directory is lost the originals cannot be recovered; each user has to upload again. |
-| `temp/` | No | In-flight upload scratch space. |
+| `temp/` | No | Upload staging and request scratch; nothing here is needed to restore. |
 
 ::: danger
 **Losing or changing the master secret leaves the data it encrypted unreadable.**
