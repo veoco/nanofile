@@ -120,6 +120,13 @@ The link always uses the configured `server.site_url`, never the request's
 `Host` header. Creation is rate limited per client address
 (`auth.sso_link_max_per_hour`).
 
+`server.sso_enabled=false` is a kill switch for the whole local-browser SSO
+flow: creation and polling answer `403`, the entry and completion pages answer
+`400` with `Feature is not enabled.`, and `client-sso-via-local-browser` is no
+longer advertised in `server-info`. Links not yet completed remain unavailable
+until the switch is turned back on. The separate `/client-login/` handoff is not
+governed by this switch.
+
 ## Poll a client SSO link {#get-api2-client-sso-link-token}
 
 `GET /api2/client-sso-link/{token}/`

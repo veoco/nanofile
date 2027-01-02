@@ -95,6 +95,8 @@
 
 链接始终使用配置的 `server.site_url`，从不使用请求的 `Host` 头。创建按客户端地址限流（`auth.sso_link_max_per_hour`）。
 
+`server.sso_enabled=false` 是整个本地浏览器 SSO 流程的关闭开关：创建与轮询返回 `403`，入口页与完成页返回 `400` 和 `Feature is not enabled.`，`server-info` 也不再广告 `client-sso-via-local-browser`。尚未完成的链接在重新开启该开关前不可用。独立的 `/client-login/` 交接流程不受该开关控制。
+
 ## 轮询客户端 SSO 链接 {#get-api2-client-sso-link-token}
 
 `GET /api2/client-sso-link/{token}/`

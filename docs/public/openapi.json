@@ -13670,7 +13670,7 @@
     "/api2/client-sso-link/": {
       "post": {
         "summary": "Create a client SSO link",
-        "description": "Starts the browser-based single sign-on flow used by the official clients. This\nendpoint is anonymous by protocol: the mobile clients post no body and no\ncredential, the desktop client passes its device details as query parameters.\n\n| Query parameter | Meaning |\n| --- | --- |\n| `shib_platform` | Client platform, at most 128 characters. |\n| `shib_device_id` | Device id. |\n| `shib_device_name` | Display name shown on the confirmation page. |\n| `shib_client_version` | Client version. |\n\nThe link always uses the configured `server.site_url`, never the request's\n`Host` header. Creation is rate limited per client address\n(`auth.sso_link_max_per_hour`).",
+        "description": "Starts the browser-based single sign-on flow used by the official clients. This\nendpoint is anonymous by protocol: the mobile clients post no body and no\ncredential, the desktop client passes its device details as query parameters.\n\n| Query parameter | Meaning |\n| --- | --- |\n| `shib_platform` | Client platform, at most 128 characters. |\n| `shib_device_id` | Device id. |\n| `shib_device_name` | Display name shown on the confirmation page. |\n| `shib_client_version` | Client version. |\n\nThe link always uses the configured `server.site_url`, never the request's\n`Host` header. Creation is rate limited per client address\n(`auth.sso_link_max_per_hour`).\n\n`server.sso_enabled=false` is a kill switch for the whole local-browser SSO\nflow: creation and polling answer `403`, the entry and completion pages answer\n`400` with `Feature is not enabled.`, and `client-sso-via-local-browser` is no\nlonger advertised in `server-info`. Links not yet completed remain unavailable\nuntil the switch is turned back on. The separate `/client-login/` handoff is not\ngoverned by this switch.",
         "operationId": "post-api2-client-sso-link",
         "tags": [
           "Authentication"
@@ -13734,6 +13734,12 @@
                   "link": "https://files.example.com/client-sso/<token>/"
                 }
               }
+            }
+          },
+          "400": {
+            "description": "The request is malformed or names a value the server rejects.",
+            "content": {
+              "application/json": {}
             }
           },
           "403": {

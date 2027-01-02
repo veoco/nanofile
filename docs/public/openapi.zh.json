@@ -13670,7 +13670,7 @@
     "/api2/client-sso-link/": {
       "post": {
         "summary": "创建客户端 SSO 链接",
-        "description": "启动官方客户端使用的浏览器单点登录流程。该接口按协议匿名：移动端不带请求体和凭据，桌面端把设备信息放在查询参数里。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `shib_platform` | 客户端平台，最长 128 字符。 |\n| `shib_device_id` | 设备 id。 |\n| `shib_device_name` | 确认页显示的名称。 |\n| `shib_client_version` | 客户端版本。 |\n\n链接始终使用配置的 `server.site_url`，从不使用请求的 `Host` 头。创建按客户端地址限流（`auth.sso_link_max_per_hour`）。",
+        "description": "启动官方客户端使用的浏览器单点登录流程。该接口按协议匿名：移动端不带请求体和凭据，桌面端把设备信息放在查询参数里。\n\n| 查询参数 | 含义 |\n| --- | --- |\n| `shib_platform` | 客户端平台，最长 128 字符。 |\n| `shib_device_id` | 设备 id。 |\n| `shib_device_name` | 确认页显示的名称。 |\n| `shib_client_version` | 客户端版本。 |\n\n链接始终使用配置的 `server.site_url`，从不使用请求的 `Host` 头。创建按客户端地址限流（`auth.sso_link_max_per_hour`）。\n\n`server.sso_enabled=false` 是整个本地浏览器 SSO 流程的关闭开关：创建与轮询返回 `403`，入口页与完成页返回 `400` 和 `Feature is not enabled.`，`server-info` 也不再广告 `client-sso-via-local-browser`。尚未完成的链接在重新开启该开关前不可用。独立的 `/client-login/` 交接流程不受该开关控制。",
         "operationId": "post-api2-client-sso-link",
         "tags": [
           "认证"
@@ -13734,6 +13734,12 @@
                   "link": "https://files.example.com/client-sso/<token>/"
                 }
               }
+            }
+          },
+          "400": {
+            "description": "请求格式错误，或引用了服务器不接受的值。",
+            "content": {
+              "application/json": {}
             }
           },
           "403": {
