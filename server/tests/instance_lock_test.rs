@@ -215,3 +215,165 @@ async fn second_instance_refuses_start_and_lock_releases_on_exit() {
     );
     third.stop();
 }
+
+fn add_user_before_start(config: &Path, email: &str, password: &str) {
+    use std::io::Write as _;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanofile"))
+        .arg("--config")
+        .arg(config)
+        .arg("adduser")
+        .arg("--email")
+        .arg(email)
+        .arg("--password-stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn adduser");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(format!("{password}\n").as_bytes())
+        .expect("write password");
+    let output = child.wait_with_output().expect("wait for adduser");
+    assert!(
+        output.status.success(),
+        "adduser failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// AUD-SEC-06: the process-local authentication cache would let a second server
+/// process keep accepting a token revoked in the first for up to 5 minutes. The
+/// single-instance lock is the mitigation: a second process cannot start, so no
+/// second cache exists, while the owning process clears its cache immediately on
+/// the password change.
+#[tokio::test]
+async fn auth_cache_revocation_is_guarded_by_the_single_instance_lock() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let port = free_port();
+    let config = write_server_config(dir.path(), port);
+    add_user_before_start(&config, "root@example.com", "password123");
+
+    let base = format!("http://127.0.0.1:{port}");
+    let first_log = dir.path().join("auth-first.log");
+    let mut first = spawn_server(&config, &first_log);
+    assert!(
+        wait_healthy(&base, &mut first, Duration::from_secs(45)).await,
+        "the first server did not become healthy:\n{}",
+        log_text(&first_log)
+    );
+
+    // Log in and prime the owning process's auth cache with the token.
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("http client");
+    let login = http
+        .post(format!("{base}/api2/auth-token/"))
+        .form(&[
+            ("username", "root@example.com"),
+            ("password", "password123"),
+        ])
+        .send()
+        .await
+        .expect("login request");
+    assert_eq!(login.status(), 200, "login failed");
+    let token = login.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+    let ping = http
+        .get(format!("{base}/api2/account/info/"))
+        .header("Authorization", format!("Token {token}"))
+        .send()
+        .await
+        .expect("account info");
+    assert_eq!(ping.status(), 200);
+
+    // The second process is refused while the first owns the data directory:
+    // there is no second authentication cache that could hold the token stale.
+    let port2 = free_port();
+    let second_config = write_server_config(dir.path(), port2);
+    let second_log = dir.path().join("auth-second.log");
+    let mut second = spawn_server(&second_config, &second_log);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = second.child_mut().try_wait().expect("poll second server") {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let second_log_text = log_text(&second_log);
+    second.stop();
+    let status = status.unwrap_or_else(|| {
+        panic!("the second server did not refuse the locked data directory:\n{second_log_text}")
+    });
+    assert!(
+        !status.success(),
+        "the second server must fail:\n{second_log_text}"
+    );
+    assert!(
+        second_log_text.contains("another nanofile instance"),
+        "the second server must name the lock:\n{second_log_text}"
+    );
+
+    // Change the password in the owning process through the real Web form. The
+    // in-process auth cache is cleared, so the primed token is rejected at once.
+    let browser = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .cookie_store(true)
+        .build()
+        .expect("browser");
+    let login = browser
+        .post(format!("{base}/accounts/login/"))
+        .form(&[("email", "root@example.com"), ("password", "password123")])
+        .send()
+        .await
+        .expect("web login");
+    assert!(login.status().is_redirection(), "web login failed");
+    let settings = browser
+        .get(format!("{base}/settings/"))
+        .send()
+        .await
+        .expect("settings page")
+        .text()
+        .await
+        .unwrap();
+    let csrf = settings
+        .split(r#"name="csrf_token" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("csrf token on settings page")
+        .to_string();
+    let changed = browser
+        .post(format!("{base}/settings/password/"))
+        .form(&[
+            ("old_password", "password123"),
+            ("new_password", "newpassword123"),
+            ("csrf_token", csrf.as_str()),
+        ])
+        .send()
+        .await
+        .expect("password change");
+    assert_eq!(changed.status(), 302, "password change failed");
+    let stale = http
+        .get(format!("{base}/api2/account/info/"))
+        .header("Authorization", format!("Token {token}"))
+        .send()
+        .await
+        .expect("stale token request");
+    assert_eq!(
+        stale.status(),
+        401,
+        "the owning process must reject the revoked token immediately"
+    );
+
+    first.stop();
+}

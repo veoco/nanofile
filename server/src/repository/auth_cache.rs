@@ -9,6 +9,17 @@
 //! it, because the auth layer never reads peer fields from the cached model and the conditional
 //! UPDATE decides attribution; and the auth layer still checks user existence plus `is_active`
 //! against the DB on every request, so a stale token cannot authenticate a deleted account.
+//!
+//! Single-instance dependence (AUD-SEC-06): the cache and its invalidation epoch
+//! are process-local. A second server process sharing the database would not see
+//! a revocation performed here and could keep accepting the old token for up to
+//! the 5-minute TTL. The server therefore takes the data-directory
+//! [`crate::instance_lock::InstanceLock`] for its whole lifetime and refuses to
+//! start when another process already owns that directory, so a second cache
+//! cannot exist. Supporting multiple instances would require replacing this
+//! per-process cache with a shared invalidation mechanism (or checking the
+//! database on every authentication); until then the lock is a security
+//! dependency, not just an operational convenience.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

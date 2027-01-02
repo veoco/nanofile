@@ -13,6 +13,12 @@
 //! start. The lock file sits beside the SQLite database (the directory is what
 //! "the data directory" means for the database), and is empty apart from a
 //! best-effort PID note for operators.
+//!
+//! Short-lived maintenance commands (`adduser`, `gc`, ...) do not take this
+//! lock; they are serialized by SQLite and do not run the server's in-memory
+//! authentication cache. The lock is what makes the process-local cache in
+//! [`crate::repository::auth_cache`] safe: without it, a revocation in one
+//! server process would take up to the cache TTL to reach another (AUD-SEC-06).
 
 // The only way to take an OS-level file lock is a direct `flock` / `LockFileEx`
 // call; every unsafe block in this module is limited to that primitive.
