@@ -20,6 +20,8 @@ pub struct ClientState {
     pub sender: mpsc::Sender<Arc<[u8]>>,
     /// JWT expiration per repo (repo_id → unix timestamp), for the expiry checker.
     pub token_expirations: RwLock<HashMap<String, i64>>,
+    /// Credential epoch each subscription's JWT was issued under (repo_id → epoch).
+    pub token_epochs: RwLock<HashMap<String, i64>>,
     /// The client's effective IP (TCP peer, or X-Forwarded-For when behind a
     /// trusted proxy). Used for the per-IP connection cap and audit logging.
     pub peer_ip: String,
@@ -55,6 +57,16 @@ impl ClientState {
     }
     fn write_token_expirations(&self) -> RwLockWriteGuard<'_, HashMap<String, i64>> {
         self.token_expirations
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+    fn read_token_epochs(&self) -> RwLockReadGuard<'_, HashMap<String, i64>> {
+        self.token_epochs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+    fn write_token_epochs(&self) -> RwLockWriteGuard<'_, HashMap<String, i64>> {
+        self.token_epochs
             .write()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -127,17 +139,33 @@ impl NotificationManager {
         }
     }
 
-    /// Whether `username` may still read `repo_id`.
+    /// Whether the account still has usable credentials issued under `credential_epoch`.
+    async fn credentials_current(&self, username: &str, credential_epoch: i64) -> bool {
+        match self.repos.user.find_by_email(username).await {
+            Ok(Some(user)) => {
+                user.is_active && user.email_verified && user.credential_epoch == credential_epoch
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `username` may still read `repo_id` with a JWT of `credential_epoch`.
     ///
     /// A notification JWT lives three days; without this check a removed member
-    /// or a deactivated account keeps receiving repo-update/file-lock events.
-    pub async fn subscription_allowed(&self, username: &str, repo_id: &str) -> bool {
+    /// or a deactivated account keeps receiving repo-update/file-lock events, and
+    /// a password change/reset or device wipe would leave the old token valid.
+    pub async fn subscription_allowed(
+        &self,
+        username: &str,
+        repo_id: &str,
+        credential_epoch: i64,
+    ) -> bool {
+        if !self.credentials_current(username, credential_epoch).await {
+            return false;
+        }
         let Ok(Some(user)) = self.repos.user.find_by_email(username).await else {
             return false;
         };
-        if !user.is_active || !user.email_verified {
-            return false;
-        }
         crate::service::permission::check_repo_read_permission(
             self.repos.member.as_ref(),
             repo_id,
@@ -192,6 +220,7 @@ impl NotificationManager {
             subscribed_repos: RwLock::new(HashSet::new()),
             sender,
             token_expirations: RwLock::new(HashMap::new()),
+            token_epochs: RwLock::new(HashMap::new()),
             peer_ip,
         });
 
@@ -247,8 +276,8 @@ impl NotificationManager {
     }
 
     /// Subscribe a client; `username` comes from the validated JWT, `repos` are
-    /// (repo_id, jwt_exp) pairs.
-    pub async fn subscribe(&self, client_id: u64, username: &str, repos: &[(String, i64)]) {
+    /// (repo_id, jwt_exp, credential_epoch) triples.
+    pub async fn subscribe(&self, client_id: u64, username: &str, repos: &[(String, i64, i64)]) {
         let clients = self.read_clients();
         let client = match clients.get(&client_id) {
             Some(c) => c.clone(),
@@ -266,11 +295,13 @@ impl NotificationManager {
         let mut subs = self.write_subscriptions();
         let mut subscribed = client.write_subscribed_repos();
         let mut expirations = client.write_token_expirations();
+        let mut epochs = client.write_token_epochs();
 
-        for (repo_id, exp) in repos {
+        for (repo_id, exp, credential_epoch) in repos {
             subs.entry(repo_id.clone()).or_default().insert(client_id);
             subscribed.insert(repo_id.clone());
             expirations.insert(repo_id.clone(), *exp);
+            epochs.insert(repo_id.clone(), *credential_epoch);
         }
     }
 
@@ -280,13 +311,15 @@ impl NotificationManager {
         let clients = self.read_clients();
         let client = clients.get(&client_id);
 
-        let mut subscribed = match client {
-            Some(c) => c.write_subscribed_repos(),
-            None => return,
+        let Some(c) = client else {
+            return;
         };
+        let mut subscribed = c.write_subscribed_repos();
 
         for repo_id in repo_ids {
             subscribed.remove(repo_id);
+            c.write_token_expirations().remove(repo_id);
+            c.write_token_epochs().remove(repo_id);
             if let Some(ids) = subs.get_mut(repo_id) {
                 ids.remove(&client_id);
                 if ids.is_empty() {
@@ -300,20 +333,63 @@ impl NotificationManager {
     ///
     /// The message is serialized once and the bytes shared; a client whose
     /// bounded channel is full is skipped rather than buffered without bound.
+    /// Before delivering, each subscription's credential epoch is checked against
+    /// the account: a password change/reset, 2FA enablement, device wipe or
+    /// deactivation advances the epoch and the subscription is evicted on the
+    /// next event instead of receiving it.
     pub async fn notify_repo(&self, repo_id: &str, message: &NotificationMessage) {
         let bytes: Arc<[u8]> = Arc::from(serde_json::to_vec(message).unwrap_or_default());
 
-        let subs = self.read_subscriptions();
-        let client_ids = match subs.get(repo_id) {
-            Some(ids) => ids.clone(),
-            None => return,
+        let client_ids = {
+            let subs = self.read_subscriptions();
+            match subs.get(repo_id) {
+                Some(ids) => ids.clone(),
+                None => return,
+            }
         };
-        drop(subs);
-
-        let clients = self.read_clients();
-        for id in &client_ids {
-            if let Some(client) = clients.get(id) {
+        // Snapshot the clients so no std RwLock guard is held across the
+        // account lookup below (the future must stay Send).
+        let targets: Vec<(u64, Arc<ClientState>)> = {
+            let clients = self.read_clients();
+            client_ids
+                .iter()
+                .filter_map(|id| clients.get(id).map(|client| (*id, client.clone())))
+                .collect()
+        };
+        for (client_id, client) in targets {
+            let username = client.read_user().clone();
+            let credential_epoch = client.read_token_epochs().get(repo_id).copied();
+            let allowed = match credential_epoch {
+                Some(epoch) if !username.is_empty() => {
+                    self.credentials_current(&username, epoch).await
+                }
+                _ => false,
+            };
+            if allowed {
                 let _ = client.sender.try_send(bytes.clone());
+                continue;
+            }
+            // The account's credential generation moved on (password change/reset,
+            // 2FA, deactivation, device wipe): evict the subscription now and tell
+            // the client to fetch a fresh token, instead of waiting for the hourly
+            // TokenExpiryCheck.
+            {
+                let mut subs = self.write_subscriptions();
+                if let Some(ids) = subs.get_mut(repo_id) {
+                    ids.remove(&client_id);
+                    if ids.is_empty() {
+                        subs.remove(repo_id);
+                    }
+                }
+            }
+            client.write_subscribed_repos().remove(repo_id);
+            client.write_token_expirations().remove(repo_id);
+            client.write_token_epochs().remove(repo_id);
+            let event = JwtExpiredEvent {
+                repo_id: repo_id.to_string(),
+            };
+            if let Ok(payload) = serde_json::to_vec(&NotificationMessage::from(event)) {
+                let _ = client.sender.try_send(Arc::from(payload));
             }
         }
     }
@@ -406,7 +482,15 @@ impl NotificationManager {
                     if expired.contains(&repo_id) {
                         continue;
                     }
-                    if !self.subscription_allowed(&username, &repo_id).await {
+                    let credential_epoch = client
+                        .read_token_epochs()
+                        .get(&repo_id)
+                        .copied()
+                        .unwrap_or_default();
+                    if !self
+                        .subscription_allowed(&username, &repo_id, credential_epoch)
+                        .await
+                    {
                         expired.push(repo_id);
                     }
                 }
@@ -419,6 +503,12 @@ impl NotificationManager {
                 let mut exps = client.write_token_expirations();
                 for repo_id in &expired {
                     exps.remove(repo_id);
+                }
+            }
+            {
+                let mut epochs = client.write_token_epochs();
+                for repo_id in &expired {
+                    epochs.remove(repo_id);
                 }
             }
             {

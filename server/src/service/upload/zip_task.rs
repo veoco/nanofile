@@ -123,6 +123,22 @@ impl ZipTaskRegistry {
             .saturating_sub(ZipTaskInfo::entry_bytes(token, &removed));
         Some(removed)
     }
+
+    /// Drop every token minted by `user_id`, returning their bytes to the budget.
+    fn revoke_user(&mut self, user_id: i32) -> usize {
+        let mut dropped = 0usize;
+        let mut freed = 0usize;
+        self.tasks.retain(|token, task| {
+            let keep = task.user_id != user_id;
+            if !keep {
+                dropped += 1;
+                freed += ZipTaskInfo::entry_bytes(token, task);
+            }
+            keep
+        });
+        self.bytes = self.bytes.saturating_sub(freed);
+        dropped
+    }
 }
 
 static ZIP_TASKS: OnceLock<Mutex<ZipTaskRegistry>> = OnceLock::new();
@@ -167,6 +183,16 @@ pub(crate) fn take(token: &str) -> Result<Option<ZipTaskInfo>, String> {
         .lock()
         .map_err(|_| "zip task registry poisoned".to_string())?;
     Ok(registry.take(token))
+}
+
+/// Drop every outstanding zip token minted by `user_id`. The archive capability
+/// URLs must not outlive a revocation (password change/reset, 2FA enablement,
+/// deactivation, device wipe) just because they live in process memory.
+pub(crate) fn revoke_user(user_id: i32) -> usize {
+    match zip_tasks().lock() {
+        Ok(mut registry) => registry.revoke_user(user_id),
+        Err(poisoned) => poisoned.into_inner().revoke_user(user_id),
+    }
 }
 #[cfg(test)]
 mod registry_tests {
@@ -285,5 +311,27 @@ mod registry_tests {
             registry.bytes, fresh_bytes,
             "the expired token's bytes are freed"
         );
+    }
+
+    /// Revoking one account drops only its own tokens and frees their budget.
+    #[test]
+    fn revoke_user_drops_only_that_users_tokens_and_frees_bytes() {
+        let mut registry = ZipTaskRegistry::default();
+        let mut mine = info(vec![entry("a.txt", 4)], 1);
+        mine.user_id = 1;
+        let mut other = info(vec![entry("b.txt", 4)], 1);
+        other.user_id = 2;
+        registry.insert("mine".into(), mine, 0, 0);
+        registry.insert("other".into(), other, 0, 0);
+        let all_bytes = registry.bytes;
+
+        assert_eq!(registry.revoke_user(1), 1);
+        assert!(!registry.tasks.contains_key("mine"));
+        assert!(registry.tasks.contains_key("other"));
+        assert!(
+            registry.bytes < all_bytes,
+            "the revoked token's bytes must be returned to the budget"
+        );
+        assert_eq!(registry.revoke_user(1), 0, "revocation is idempotent");
     }
 }

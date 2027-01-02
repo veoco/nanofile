@@ -29,6 +29,11 @@ pub struct Model {
     pub display_name: Option<String>,
     /// Preferred UI language (e.g. "en", "zh"). None = use Accept-Language/default.
     pub language: Option<String>,
+    /// Monotonic credential generation; bumped by every account-level
+    /// revocation. Long-lived tokens that cannot be deleted by row (the
+    /// notification JWT) embed the epoch they were issued under.
+    #[sea_orm(not_null)]
+    pub credential_epoch: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

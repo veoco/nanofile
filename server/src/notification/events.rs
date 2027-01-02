@@ -58,12 +58,16 @@ pub struct RepoUnsubscription {
     pub id: String,
 }
 
-/// JWT claims in the subscription token (Seafile format: `{ repo_id, username, exp }`).
+/// JWT claims in the subscription token (Seafile format: `{ repo_id, username, exp }`,
+/// plus Nanofile's `credential_epoch`; tokens minted before that claim existed
+/// decode with epoch 0).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationJwtClaims {
     pub repo_id: String,
     pub username: String,
     pub exp: i64,
+    #[serde(default)]
+    pub credential_epoch: i64,
 }
 
 /// A JWT-expired event: the client must fetch a new token and resubscribe.

@@ -292,6 +292,11 @@ impl SsoService {
             .s2fa_token
             .delete_by_user_and_device(user_id, device_id)
             .await?;
+        // Account-level capabilities are not tied to a device id: drop every
+        // outstanding zip download and invalidate notification JWTs for the
+        // whole account. A wiped device must not retain a path into either.
+        crate::service::upload::zip_task::revoke_user(user_id);
+        self.repos.user.bump_credential_epoch(user_id).await?;
 
         tracing::info!("device wiped: user_id={}, device_id={}", user_id, device_id);
         Ok(())

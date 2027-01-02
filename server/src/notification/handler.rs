@@ -257,7 +257,7 @@ async fn process_client_message(
                 .filter(|repo| seen.insert(repo.id.as_str()))
                 .collect();
 
-            let mut valid_subs: Vec<(String, i64)> = Vec::new();
+            let mut valid_subs: Vec<(String, i64, i64)> = Vec::new();
             let mut username = String::new();
 
             for repo in repos {
@@ -266,7 +266,10 @@ async fn process_client_message(
                 {
                     // The JWT only proves it was issued for this repo; the user
                     // may have lost access or been deactivated since.
-                    if !mgr.subscription_allowed(&claims.username, &repo.id).await {
+                    if !mgr
+                        .subscription_allowed(&claims.username, &repo.id, claims.credential_epoch)
+                        .await
+                    {
                         let event = JwtExpiredEvent {
                             repo_id: repo.id.clone(),
                         };
@@ -276,7 +279,7 @@ async fn process_client_message(
                     if username.is_empty() {
                         username = claims.username;
                     }
-                    valid_subs.push((repo.id.clone(), claims.exp));
+                    valid_subs.push((repo.id.clone(), claims.exp, claims.credential_epoch));
                 } else {
                     // Tell the client to re-fetch a token and resubscribe
                     // (matches Seafile's behavior).

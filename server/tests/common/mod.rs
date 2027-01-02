@@ -912,6 +912,7 @@ pub async fn create_test_user(db: &DatabaseConnection, email: &str, password: &s
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,
         language: sea_orm::NotSet,
+        credential_epoch: sea_orm::NotSet,
     };
 
     user.insert(db).await.unwrap().id
@@ -970,6 +971,7 @@ pub async fn create_test_admin(db: &DatabaseConnection, email: &str, password: &
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,
         language: sea_orm::NotSet,
+        credential_epoch: sea_orm::NotSet,
     };
 
     user.insert(db).await.unwrap().id

@@ -1552,6 +1552,7 @@ async fn adduser(
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,
         language: sea_orm::NotSet,
+        credential_epoch: sea_orm::NotSet,
     };
 
     model.insert(&db).await?;

@@ -67,6 +67,7 @@ pub async fn create_first_admin(
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,
         language: sea_orm::NotSet,
+        credential_epoch: sea_orm::NotSet,
     };
     let created = model.insert(db).await?;
     Ok(created.id)

@@ -1062,6 +1062,20 @@ async fn password_reset_revokes_client_login_handoff_tokens() {
     let raw_reset = "cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe";
     seed_reset_token(&f, raw_reset).await;
     let handoff = mint_client_login_token(&f, &f.api_token).await;
+    let upload = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "reset-zip.txt", b"reset")
+        .await;
+    assert!(upload.status().is_success(), "upload failed");
+    let zip_resp = f
+        .client
+        .zip_task(&f.api_token, &f.repo_id, "/", &["reset-zip.txt"])
+        .await;
+    assert_eq!(zip_resp.status(), 200, "zip task minting failed");
+    let zip_token = zip_resp.json::<serde_json::Value>().await.unwrap()["zip_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let resp = reqwest::Client::builder()
         .no_proxy()
@@ -1083,6 +1097,11 @@ async fn password_reset_revokes_client_login_handoff_tokens() {
     assert!(
         !has_session_cookie(&resp),
         "a handoff token minted before the reset must not create a session"
+    );
+    assert_eq!(
+        f.client.zip_download(&zip_token).await.status(),
+        404,
+        "a zip token minted before the reset must be revoked"
     );
     assert_eq!(
         f.client.login(&f.email, "resetpass123").await.status(),
@@ -1178,5 +1197,113 @@ async fn recreated_email_does_not_accept_an_old_client_login_token() {
     assert!(
         !has_session_cookie(&resp),
         "an old handoff token must not sign in to the re-created account"
+    );
+}
+
+async fn seed_zip_file(f: &TestFixture) {
+    let upload = f
+        .client
+        .upload_file(
+            &f.api_token,
+            &f.repo_id,
+            "/",
+            "revoke-zip.txt",
+            b"zip-bytes",
+        )
+        .await;
+    assert!(upload.status().is_success(), "upload failed");
+}
+
+async fn mint_zip_token(f: &TestFixture, token: &str) -> String {
+    let resp = f
+        .client
+        .zip_task(token, &f.repo_id, "/", &["revoke-zip.txt"])
+        .await;
+    assert_eq!(resp.status(), 200, "zip task minting failed");
+    resp.json::<serde_json::Value>().await.unwrap()["zip_token"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// AUD-SEC-03: zip download tokens are one-hour bearer capabilities. A password
+/// change must drop every token minted before it; tokens minted afterwards by
+/// the new session keep working.
+#[tokio::test]
+async fn password_change_revokes_zip_download_tokens() {
+    let f = TestFixture::new().await;
+    seed_zip_file(&f).await;
+
+    let consumed = mint_zip_token(&f, &f.api_token).await;
+    assert_eq!(
+        f.client.zip_download(&consumed).await.status(),
+        200,
+        "the zip token must work before the change"
+    );
+    let stale = mint_zip_token(&f, &f.api_token).await;
+
+    let (browser, csrf) = web_session(&f).await;
+    let resp = browser
+        .post(format!("{}/settings/password/", f.server.base_url))
+        .form(&[
+            ("old_password", f.password.as_str()),
+            ("new_password", "rotatedpass1"),
+            ("csrf_token", csrf.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302, "password change failed");
+
+    assert_eq!(
+        f.client.zip_download(&stale).await.status(),
+        404,
+        "a zip token minted before the password change must be revoked"
+    );
+
+    let login = f.client.login(&f.email, "rotatedpass1").await;
+    assert_eq!(login.status(), 200, "new password login failed");
+    let new_token = login.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fresh = mint_zip_token(&f, &new_token).await;
+    assert_eq!(
+        f.client.zip_download(&fresh).await.status(),
+        200,
+        "a zip token minted after the change must work"
+    );
+}
+
+/// AUD-SEC-03: enabling 2FA runs the shared revocation path, so a zip token
+/// minted before the second factor was turned on must be dropped.
+#[tokio::test]
+async fn two_factor_enablement_revokes_zip_download_tokens() {
+    let f = TestFixture::new().await;
+    seed_zip_file(&f).await;
+    let stale = mint_zip_token(&f, &f.api_token).await;
+
+    let secret = server::service::auth::totp::TotpManager::generate_secret();
+    f.server
+        .repos
+        .user_2fa
+        .get_or_create(f.user_id, secret.clone())
+        .await
+        .expect("seed a pending 2FA setup");
+    let (browser, csrf) = web_session(&f).await;
+    let totp = server::service::auth::totp::TotpManager::create_totp(&secret, &f.email, "Nanofile")
+        .expect("build TOTP");
+    let code = totp.generate_current().to_string();
+    let resp = browser
+        .post(format!("{}/settings/two-factor/verify/", f.server.base_url))
+        .form(&[("code", code.as_str()), ("csrf_token", csrf.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "verifying the code enables 2FA");
+    assert_eq!(
+        f.client.zip_download(&stale).await.status(),
+        404,
+        "a zip token minted before 2FA enablement must be revoked"
     );
 }

@@ -289,9 +289,10 @@ pub fn hash_token(token: &str) -> String {
 ///
 /// Mirrors seahub's `clear_token()` on password change/reset: API tokens, unified
 /// API keys (WebDAV keys included), 2FA device-trust tokens, **all** repository
-/// sync tokens, one-time client-login handoff tokens and outstanding reset links
-/// are dropped, so a stolen credential cannot survive the remediation.
-/// `keep_session_token` preserves the acting session (seahub's
+/// sync tokens, one-time client-login handoff tokens, outstanding reset links,
+/// in-memory zip capabilities and the account's notification JWTs (via the
+/// credential epoch) are invalidated, so a stolen credential cannot survive the
+/// remediation. `keep_session_token` preserves the acting session (seahub's
 /// `update_session_auth_hash`).
 ///
 /// `token_manager` additionally drops this user's in-memory one-hour capability
@@ -321,6 +322,13 @@ pub async fn revoke_all_credentials(
     // A handoff token minted before the revocation could otherwise still be
     // exchanged for a fresh long-lived browser session inside its 30-second TTL.
     repos.client_login_token.delete_by_user(user_id).await?;
+    // Zip download tokens are one-hour bearer capabilities in process memory; a
+    // password change or deactivation must drop the account's outstanding ones.
+    crate::service::upload::zip_task::revoke_user(user_id);
+    // Notification JWTs live for three days and are not stored, so invalidate
+    // them by advancing the account's credential generation. The notification
+    // manager compares against it when subscribing and delivering events.
+    repos.user.bump_credential_epoch(user_id).await?;
 
     // Outstanding reset links are credentials too: one that survives a password
     // change keeps offering account takeover for the rest of its 3-day TTL.

@@ -391,6 +391,7 @@ async fn an_account_that_already_exists_is_kept_instead_of_replaced() {
         name: sea_orm::NotSet,
         display_name: sea_orm::NotSet,
         language: sea_orm::NotSet,
+        credential_epoch: sea_orm::NotSet,
     }
     .insert(&db)
     .await

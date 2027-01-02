@@ -36,11 +36,15 @@ pub async fn get_jwt_token(
         ));
     }
 
-    let user_email = state
+    let user = match state
         .account_state_service()
-        .account_email(auth.user_id)
+        .load_account_state(auth.user_id)
         .await?
-        .ok_or_else(|| AppError::NotFound("user not found".into()))?;
+    {
+        crate::service::auth::account_state::AccountState::Active(user) => user,
+        _ => return Err(AppError::NotFound("user not found".into())),
+    };
+    let user_email = user.email;
 
     let now = chrono::Utc::now().timestamp();
     // Seafile uses 3 days (259200 seconds) for the notification JWT expiration.
@@ -50,6 +54,10 @@ pub async fn get_jwt_token(
         "repo_id": repo_id,
         "username": user_email,
         "exp": exp,
+        // Binds the three-day token to the account's current credential
+        // generation: a password change/reset, 2FA enablement, deactivation or
+        // device wipe bumps it and the token stops validating.
+        "credential_epoch": user.credential_epoch,
     });
 
     // Sign with the subscription-specific subkey, never the raw notification key: the

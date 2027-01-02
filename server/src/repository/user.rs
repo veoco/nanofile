@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, ExprTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use std::sync::Arc;
 
@@ -72,6 +72,10 @@ pub trait UserRepository: Send + Sync {
         user_id: i32,
         update: UserAccountUpdate,
     ) -> Result<Option<user::Model>, AppError>;
+    /// Increment the account's credential generation; `None` when the account is gone.
+    /// Long-lived credentials that embed the epoch (notification JWTs) stop
+    /// validating as soon as it changes.
+    async fn bump_credential_epoch(&self, user_id: i32) -> Result<Option<i64>, AppError>;
 }
 
 pub struct DbUserRepository {
@@ -364,5 +368,22 @@ impl UserRepository for DbUserRepository {
             }
             sea_orm::TransactionError::Transaction(e) => AppError::from(e),
         })
+    }
+
+    async fn bump_credential_epoch(&self, user_id: i32) -> Result<Option<i64>, AppError> {
+        // Atomic increment: concurrent revocations both bump by one and never
+        // lose a generation.
+        user::Entity::update_many()
+            .filter(user::Column::Id.eq(user_id))
+            .col_expr(
+                user::Column::CredentialEpoch,
+                Expr::col(user::Column::CredentialEpoch).add(1),
+            )
+            .exec(self.db.as_ref())
+            .await?;
+        Ok(user::Entity::find_by_id(user_id)
+            .one(self.db.as_ref())
+            .await?
+            .map(|user| user.credential_epoch))
     }
 }
