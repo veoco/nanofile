@@ -117,8 +117,8 @@ form).
 | `repo_id` | yes | Library id. |
 | `path` | yes | Shared file or directory path. |
 | `password` | no | Access password. |
-| `expire_days` | no | Days until expiry. |
-| `expiration_time` | no | RFC 3339 expiry, used when `expire_days` is absent. |
+| `expire_days` | no | Days until expiry: an integer (or decimal-integer string) from 0 to 36500. `0` means never expires; negative, fractional, non-numeric or out-of-range values answer `400`. |
+| `expiration_time` | no | RFC 3339 expiry string, used when `expire_days` is absent; a non-string or malformed value answers `400`. |
 | `description` | no | Free text stored with the link. |
 
 **Body** (JSON) — the fields above; a form body uses the same names.
@@ -332,7 +332,10 @@ Same fields and encodings as the share-link creation.
 
 Requires `upload_link.write` and write permission on the library (a read-only
 member or a read-only API-key binding answers `403`). Encrypted libraries answer
-`400`, and the server-wide `server.share_upload_enabled` switch must be on.
+`400`, and the server-wide `server.share_upload_enabled` switch must be on. The
+target directory must already exist: a missing target answers `404` and a file
+target answers `400`. `expire_days` follows the share-link rules (`0` means no
+expiry); the response's `expire_date` and `is_expired` reflect the stored expiry.
 
 ## Get an upload link {#get-api-v2-1-upload-links-token}
 

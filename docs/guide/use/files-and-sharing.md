@@ -99,6 +99,9 @@ directory. Create it the same way as a share link, then send the link. The recip
 does not need a Nanofile account.
 
 - Upload links support a password and an expiry time.
+- The target directory must already exist; a missing or non-directory target is
+  refused. An expiry of `0` days means the link never expires; negative,
+  fractional or non-numeric day counts are rejected.
 - They cannot target an encrypted library: an anonymous visitor has no cached
   library key, so the server cannot write the uploaded content.
 - An upload link created before an administrator turned upload sharing off is refused

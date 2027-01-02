@@ -101,8 +101,8 @@
 | `repo_id` | 是 | 资料库 id。 |
 | `path` | 是 | 分享的文件或目录路径。 |
 | `password` | 否 | 访问密码。 |
-| `expire_days` | 否 | 多少天后过期。 |
-| `expiration_time` | 否 | RFC 3339 过期时间，`expire_days` 缺席时使用。 |
+| `expire_days` | 否 | 多少天后过期：整数（或十进制整数字符串），范围 0–36500。`0` 表示永不过期；负数、小数、非数字或超范围值返回 `400`。 |
+| `expiration_time` | 否 | RFC 3339 过期时间字符串，`expire_days` 缺席时使用；非字符串或格式错误返回 `400`。 |
 | `description` | 否 | 随链接保存的说明。 |
 
 **请求体**（JSON）—— 字段同上；表单体使用同样的字段名。
@@ -305,6 +305,7 @@
 ```
 
 需要 `upload_link.write` 与资料库写权限（只读成员或只读的 API 密钥绑定返回 `403`）。加密资料库返回 `400`，且服务器级的 `server.share_upload_enabled` 开关必须开启。
+目标目录必须已经存在：目标缺失返回 `404`，目标是文件返回 `400`。`expire_days` 遵循分享链接规则（`0` 表示永不过期）；响应中的 `expire_date` 与 `is_expired` 反映实际存储的过期时间。
 
 ## 获取上传链接 {#get-api-v2-1-upload-links-token}
 

@@ -394,7 +394,7 @@ Nanofile 没有邀请功能；注册走网页流程或由管理员创建。
 | 官方操作 | 状态 | Nanofile | 说明 |
 | --- | --- | --- | --- |
 | [List upload links](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links)<br>`GET /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/operations/get-api-v2-1-upload-links) | 条目缺少 `repo_name`、`obj_name`、`ctime`、`is_expired`；改用 `expire_at`/`has_password`。 |
-| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-upload-links) | 即使设置了过期时间，`expire_date` 与 `description` 也总是 null。 |
+| [Create upload link](https://seafile-api.readme.io/reference/post_api-v2-1-upload-links)<br>`POST /api/v2.1/upload-links/` | 有差异 | [本地接口](/zh/reference/api/operations/post-api-v2-1-upload-links) | `expire_date` 与 `is_expired` 反映实际存储的过期时间；目标目录必须已经存在。 |
 | [Delete upload links](https://seafile-api.readme.io/reference/delete_api-v2-1-upload-links-token)<br>`DELETE /api/v2.1/upload-links/{token}/` | 有差异 | [本地接口](/zh/reference/api/operations/delete-api-v2-1-upload-links-token) | 返回裸值 `true`（Android 客户端的形状），不是 `{success}`。 |
 | [Send upload link email](https://seafile-api.readme.io/reference/post_api2-send-upload-link)<br>`POST /api2/send-upload-link/` | 未实现 | — | 不会发送链接邮件；请自行分享链接。 |
 | [Get shared upload link](https://seafile-api.readme.io/reference/get_api-v2-1-upload-links-token-upload)<br>`GET /api/v2.1/upload-links/{token}/upload/` | 一致 | [本地接口](/zh/reference/api/operations/get-api-v2-1-upload-links-token-upload) |  |
