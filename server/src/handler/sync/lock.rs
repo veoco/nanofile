@@ -43,6 +43,9 @@ pub struct LockedFilesRes {
     pub locked_files: Vec<LockedFileEntry>,
 }
 
+/// Memoized answer for one `(repo_id, token)` pair: locked paths plus `lock_ts`.
+type LockedFilesByRequest = HashMap<(String, String), (Vec<(String, i32)>, i64)>;
+
 /// `PUT /seafhttp/repo/{repo_id}/lock-file?p=path`
 pub async fn lock_file(
     _auth: SyncRepoWrite,
@@ -99,7 +102,7 @@ pub async fn list_locked_files_post(
 
     let svc = state.file_service();
     // One lookup per distinct (repo, token) pair; duplicates only differ by ts.
-    let mut resolved: HashMap<(String, String), (Vec<(String, i32)>, i64)> = HashMap::new();
+    let mut resolved: LockedFilesByRequest = HashMap::new();
     let mut results = Vec::with_capacity(requests.len());
     for req in &requests {
         let key = (req.repo_id.clone(), req.token.clone());
