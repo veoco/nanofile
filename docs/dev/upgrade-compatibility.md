@@ -64,6 +64,20 @@ truncate or reject them from the declared width. A migration to a database that
 enforces lengths has to widen these columns first. The current application is
 unaffected because SQLite stores the full strings.
 
+## Deleted-library trash snapshots
+
+Deleting a library now writes a versioned snapshot of its restorable state
+(repository attributes including client-side encryption parameters, members,
+tags, stars, metadata and face-scan records) alongside the content archive. A
+trash entry created by a release that predates snapshots has no such row.
+
+Restoring such a legacy entry through the API is refused with `409`: the missing
+attributes include encryption material, and reconstructing the library with
+defaults could silently turn an encrypted library into unreadable plaintext. The
+content archive is left intact. Restore the library from a backup, or recover it
+with operator tooling after verifying what the old entry contained; a library
+deleted after the upgrade gets a snapshot and restores normally.
+
 ## What is not upgrade compatibility
 
 - **Seafile protocol compatibility.** The `/api2/` and `/api/v2.1/` surfaces, the
