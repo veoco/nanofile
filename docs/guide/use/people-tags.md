@@ -53,6 +53,11 @@ Or set `NANOFILE_FACE_TAGS_ENABLED`,
   ignored. Raising it is the quickest way to stop thumbnails of faces from
   producing tags.
 
+The thresholds are live for subsequent scans, but the backfill does not rescan
+photos that already have a successful scan for the same `fs_id`; there is no
+bulk "rescan all" control. A photo is evaluated again when its content changes,
+when no successful scan exists, or after an operator clears its scan record.
+
 After the restart, new uploads and syncs are scanned in the background. The
 low-load backfill scans images that existed before the feature was enabled,
 within a 20-second budget per pass.

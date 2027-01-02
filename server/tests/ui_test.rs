@@ -1670,6 +1670,26 @@ async fn test_search_advanced_filters_and_path_context() {
         "the filename must link straight to the file"
     );
 
+    // The API rejects a path filter without one explicit library. A hand-edited
+    // page URL must not silently apply that directory prefix across every
+    // accessible library; the page drops the path context instead.
+    let body = client
+        .get(format!(
+            "{}/search/?q=alpha&search_path=/docs",
+            fixture.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        body.contains("alpha.txt"),
+        "without a selected library the path filter must be ignored"
+    );
+    assert!(body.contains("alpha-note.txt"));
+
     // A stale/invalid filter value defaults instead of failing the page.
     let resp = client
         .get(format!(

@@ -292,6 +292,14 @@ pub async fn search_page(
         .map(|value| value.trim_end_matches('/').to_string())
         .filter(|value| !value.is_empty() && value != "/")
         .unwrap_or_default();
+    // A path filter needs one explicit library, exactly as the API requires.
+    // Ignore a hand-edited search_path when no library is selected instead of
+    // applying a directory prefix across every library the caller can read.
+    let search_path = if search_repo_id.is_empty() {
+        String::new()
+    } else {
+        search_path
+    };
     let suffixes = crate::service::fs::search_filters::parse_suffixes(
         Some(search_ftypes.as_str()),
         None,
