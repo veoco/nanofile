@@ -622,6 +622,13 @@ impl DirService {
         email: &str,
         user_id: i32,
     ) -> Result<serde_json::Value, AppError> {
+        // The new library is created as a plain one and receives copies of the
+        // source's blocks verbatim. Copying from a client-side-encrypted library
+        // would therefore create a library marked `encrypted=0` whose content is
+        // actually ciphertext. Reject before resolving the directory or creating
+        // any repo, member or block.
+        ensure_plain_source_repo(&self.repos, repo_id).await?;
+
         let head_root_id = crate::fs::core::repo_head(&self.repos, repo_id)
             .await?
             .require_root()?;
@@ -953,6 +960,7 @@ async fn copy_subtree_blocks(
     dst_repo_id: &str,
     root_fs_id: &str,
 ) -> Result<i64, AppError> {
+    ensure_plain_source_repo(repos, src_repo_id).await?;
     if root_fs_id == EMPTY_SHA1 {
         return Ok(0);
     }
@@ -1030,6 +1038,7 @@ async fn copy_fs_tree(
     dst_repo_id: &str,
     root_fs_id: &str,
 ) -> Result<(), AppError> {
+    ensure_plain_source_repo(repos, src_repo_id).await?;
     upload_activity::touch(dst_repo_id);
     // Level-frontier walk: batch-read each level, batch-skip existing objects, then batch-insert
     // the rest instead of three round-trips per object.
@@ -1084,6 +1093,27 @@ async fn copy_fs_tree(
         repos.fs_object.insert_many(models).await?;
 
         frontier = next;
+    }
+    Ok(())
+}
+
+/// Cross-library copies are only allowed from a plaintext library.
+///
+/// Sub-library creation copies block bytes and FS objects without re-encrypting
+/// them, so an encrypted source would hand out a plaintext-marked library full of
+/// ciphertext. Every other cross-repo copy/move endpoint already rejects a
+/// foreign repository; this guard is the service-layer backstop for the one
+/// operation that legitimately copies between libraries.
+async fn ensure_plain_source_repo(repos: &Repositories, repo_id: &str) -> Result<(), AppError> {
+    let repo = repos
+        .repo
+        .find_by_id(repo_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("repo not found".into()))?;
+    if repo.encrypted != 0 {
+        return Err(AppError::BadRequest(
+            "cannot create a sub-library from an encrypted library".into(),
+        ));
     }
     Ok(())
 }

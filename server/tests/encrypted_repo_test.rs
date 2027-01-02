@@ -2,6 +2,7 @@ use crate::common;
 
 use common::{TestFixture, create_test_user};
 use infra::crypto::{key_derivation, pwd_hash};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
 fn make_encrypted_params(repo_id: &str, password: &str) -> (String, String) {
     let magic = key_derivation::generate_magic(repo_id, password, 2, "").unwrap();
@@ -1507,4 +1508,129 @@ async fn pwd_hash_library_checkpassword_reports_missing_magic() {
         .check_repo_password_v2(&f.api_token, &repo_id, &"a".repeat(64))
         .await;
     assert_eq!(resp.status(), 400);
+}
+
+async fn table_row_count(f: &TestFixture, table: &str) -> i64 {
+    let row = f
+        .server
+        .db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!("SELECT COUNT(*) AS c FROM {table}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    row.try_get::<i64>("", "c").unwrap()
+}
+
+fn file_count_under(dir: &std::path::Path) -> usize {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+
+/// Creating a sub-library copies blocks and FS objects verbatim and marks the
+/// new library as plaintext. From an encrypted source that would hand out a
+/// library full of ciphertext, so the service refuses before creating any repo,
+/// member, object or block.
+#[tokio::test]
+async fn sub_repo_from_encrypted_source_is_rejected_without_writes() {
+    let f = TestFixture::new().await;
+    let enc_repo_id = create_encrypted_repo(&f, "enc-lib", "test-password").await;
+
+    let resp = f
+        .client
+        .set_repo_password_v21(&f.api_token, &enc_repo_id, "test-password")
+        .await;
+    assert_eq!(resp.status(), 200, "set-password failed");
+    let resp = f
+        .client
+        .create_dir(&f.api_token, &enc_repo_id, "/sub")
+        .await;
+    assert_eq!(resp.status(), 201);
+    let payload = b"secret plaintext in an encrypted library".repeat(4);
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &enc_repo_id, "/sub", "inside.txt", &payload)
+        .await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "upload to the encrypted source failed: {}",
+        resp.text().await.unwrap_or_default()
+    );
+    // The source itself is healthy: its download decrypts to the plaintext.
+    let resp = f
+        .client
+        .download_file(&f.api_token, &enc_repo_id, "/sub/inside.txt")
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
+
+    let repos_before = table_row_count(&f, "repos").await;
+    let members_before = table_row_count(&f, "repo_members").await;
+    let objects_before = table_row_count(&f, "fs_objects").await;
+    let blocks_before = file_count_under(&f.server.block_dir);
+
+    let resp = f
+        .client
+        .get(
+            &format!("/api2/repos/{enc_repo_id}/dir/sub_repo/?p=/sub"),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "creating a sub-library from an encrypted source must be refused"
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let message = body["error_msg"].as_str().unwrap_or_default();
+    assert!(
+        message.to_ascii_lowercase().contains("encrypted"),
+        "the refusal must name the encryption constraint: {body}"
+    );
+
+    assert_eq!(
+        table_row_count(&f, "repos").await,
+        repos_before,
+        "no new repository may be created"
+    );
+    assert_eq!(
+        table_row_count(&f, "repo_members").await,
+        members_before,
+        "no member row for a refused sub-library may be created"
+    );
+    assert_eq!(
+        table_row_count(&f, "fs_objects").await,
+        objects_before,
+        "no FS object may be copied"
+    );
+    assert_eq!(
+        file_count_under(&f.server.block_dir),
+        blocks_before,
+        "no block file may be copied"
+    );
+
+    // The source remains intact and readable.
+    let resp = f
+        .client
+        .download_file(&f.api_token, &enc_repo_id, "/sub/inside.txt")
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), payload.as_slice());
 }
