@@ -212,7 +212,13 @@ Pages under `/settings/`:
 Two-factor authentication and credentials are covered in
 [Account security](/guide/use/account-security).
 
-## Keyboard shortcuts
+Language follows your saved choice first. With no saved choice, signed-in pages
+use the server's `ui.default_language`; the sign-in and other anonymous pages use
+the browser's language when it is supported and `ui.default_language` otherwise.
+English and Chinese are supported, and an unrecognised preference falls back to
+the default.
+
+## Keyboard and accessibility
 
 | Shortcut | Action |
 |---|---|
@@ -222,6 +228,11 @@ Two-factor authentication and credentials are covered in
 | `g` then `t` | trash |
 | `g` then `a` | activity |
 | `g` then `p` | your settings |
+
+Dialogs are named and move focus inside when they open: Tab and Shift+Tab stay
+within the dialog, Escape closes it, and the page behind it is inert until it
+closes. Focus returns to the control that opened the dialog. On any page the
+first Tab offers **Skip to main content**, which jumps to the main area.
 
 ## Next steps
 

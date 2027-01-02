@@ -37,8 +37,11 @@ Node's `--test` runner; without a rendered challenge the entry does nothing.
 
 The UI translations live in `server/locales/` (`en.toml`, `zh.toml`, plus the email
 templates `email_en.toml` / `email_zh.toml`) and are compiled into the binary with
-`include_flate!`, DEFLATE-compressed. `[ui] default_language` selects the fallback
-when a visitor has no preference.
+`include_flate!`, DEFLATE-compressed. Anonymous pages resolve the browser's
+`Accept-Language` against English and Chinese and use `[ui] default_language`
+when none matches. A signed-in account uses its saved preference; with none, or
+an unsupported one, it follows `[ui] default_language` too rather than the
+browser's language.
 
 ## Tests
 

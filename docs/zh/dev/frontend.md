@@ -21,7 +21,7 @@ auth 页还会加载单独的 `pow.bundle.js`；只有服务端渲染了 proof-o
 
 ## 国际化
 
-界面翻译在 `server/locales/`（`en.toml`、`zh.toml`，以及邮件模板 `email_en.toml` / `email_zh.toml`），通过 `include_flate!` 以 DEFLATE 压缩编译进二进制。访客没有偏好时，`[ui] default_language` 决定回退语言。
+界面翻译在 `server/locales/`（`en.toml`、`zh.toml`，以及邮件模板 `email_en.toml` / `email_zh.toml`），通过 `include_flate!` 以 DEFLATE 压缩编译进二进制。匿名页面按浏览器 `Accept-Language` 在英文与中文之间选择，没有匹配时使用 `[ui] default_language`。已登录账号优先使用保存的偏好；没有偏好或偏好不受支持时，同样跟随 `[ui] default_language`，而不是浏览器语言。
 
 ## 测试
 
