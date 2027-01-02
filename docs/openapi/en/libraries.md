@@ -189,7 +189,8 @@ behavior matches Seafile.
 
 `DELETE /api2/repos/{repo_id}/`
 
-Deletes the library and its data.
+Moves the library to the trash. Its content is archived and can be restored from
+the deleted-libraries endpoints, or permanently deleted from there.
 
 **Response `200`** — `"success"`. Requires `library.delete`; owner only.
 

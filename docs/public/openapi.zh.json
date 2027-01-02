@@ -15367,7 +15367,7 @@
       },
       "delete": {
         "summary": "删除资料库",
-        "description": "删除资料库及其数据。\n\nJSON 字符串 `\"success\"`。需要 `library.delete`；仅所有者。",
+        "description": "把资料库移入回收站。内容会被归档，可从已删资料库接口恢复或永久删除。\n\nJSON 字符串 `\"success\"`。需要 `library.delete`；仅所有者。",
         "operationId": "delete-api2-repos-repo-id",
         "tags": [
           "资料库"

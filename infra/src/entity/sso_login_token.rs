@@ -2,8 +2,8 @@ use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// A one-time SSO / "view on website" login token. `token` is stored as a SHA-256 hash;
-/// `api_token` holds the plaintext API token minted on completion, which `poll_sso_link`
-/// must re-present (a documented limitation).
+/// `api_token` holds the API token minted on completion encrypted with the server's
+/// token cipher (`enc1:`), because `poll_sso_link` must re-present it to the client.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "sso_login_tokens")]
 pub struct Model {

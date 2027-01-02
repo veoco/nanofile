@@ -34,7 +34,7 @@ them is resolved against the binary's directory.
 
 ```
 data/
-├── nanofile.db        # database (WAL mode, mode 0600)
+├── nanofile.db        # database (WAL mode, mode 0600 on Unix)
 ├── nanofile.db-wal    # WAL journal
 ├── nanofile.log       # log file written by the first-run setup (rotated to .1, .2, …)
 ├── blocks/            # file blocks: repos/{sha1(repo_id)}/{2-hex prefix}/{40-hex SHA-1}
@@ -43,6 +43,10 @@ data/
 ├── avatars/           # avatars
 └── index/             # full-text search index
 ```
+
+The database file's `0600` mode is applied on Unix. Windows has no POSIX mode
+bits; the service account's ACLs protect the file instead, and the data directory
+must remain writable only by that account.
 
 The first-run setup puts the log file here too: it points `[logging] file` at
 `nanofile.log`, and rotated copies are kept as `nanofile.log.1`,

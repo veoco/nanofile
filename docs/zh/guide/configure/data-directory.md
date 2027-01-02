@@ -21,7 +21,7 @@ description: 数据库、块、索引与缓存放在哪里，以及如何搬移�
 
 ```
 data/
-├── nanofile.db        # 数据库（WAL 模式，权限 0600）
+├── nanofile.db        # 数据库（WAL 模式，Unix 下权限 0600）
 ├── nanofile.db-wal    # WAL 日志
 ├── nanofile.log       # 首次初始化写下的日志文件（轮转为 .1、.2 等）
 ├── blocks/            # 文件块：repos/{库id的sha1}/{2位前缀}/{40位SHA-1}
@@ -30,6 +30,8 @@ data/
 ├── avatars/           # 头像
 └── index/             # 全文搜索索引
 ```
+
+数据库文件的 `0600` 权限只在 Unix 上设置。Windows 没有 POSIX 权限位，改由服务账号的 ACL 保护该文件；数据目录仍应只允许该账号写入。
 
 首次初始化也会把日志放在这里：它让 `[logging] file` 指向 `nanofile.log`，并保留轮转副本 `nanofile.log.1`、`nanofile.log.2` 等，数量上限由 `logging.max_backups` 决定。自己写配置文件时，无头运行把日志留在 stdout；桌面（托盘）运行会把 `nanofile.log` 写到二进制旁，除非 `[logging] file` 另有指定。
 

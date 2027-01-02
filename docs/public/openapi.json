@@ -15367,7 +15367,7 @@
       },
       "delete": {
         "summary": "Delete a library",
-        "description": "Deletes the library and its data.\n\n`\"success\"`. Requires `library.delete`; owner only.",
+        "description": "Moves the library to the trash. Its content is archived and can be restored from\nthe deleted-libraries endpoints, or permanently deleted from there.\n\n`\"success\"`. Requires `library.delete`; owner only.",
         "operationId": "delete-api2-repos-repo-id",
         "tags": [
           "Libraries"
