@@ -44,7 +44,7 @@ cannot sign in until the link is opened. A user who did not receive the message
 can sign in with their password to send a new link (at most once every 5 minutes).
 While outbound mail is off, paused or incomplete, the registration page answers
 404 and the login page hides the **Create Account** link. Accounts that remain
-unverified for 7 days are removed by the cleanup task.
+unverified for 14 days are removed by the cleanup task.
 
 Administrators can still create accounts directly; those accounts, accounts
 created by `adduser`, the first-run administrator and invitation registrations
