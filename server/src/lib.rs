@@ -20,6 +20,7 @@ pub mod handler;
 pub mod http;
 pub mod i18n;
 pub mod indexer;
+pub mod instance_lock;
 pub mod middleware;
 pub mod notification;
 pub mod ocr;

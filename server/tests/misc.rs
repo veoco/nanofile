@@ -9,6 +9,7 @@ mod common;
 mod app_test;
 mod async_task_auth_test;
 mod compat_contract_test;
+mod instance_lock_test;
 mod integration_test;
 mod repo_surface_matrix_test;
 mod repos_test;

@@ -975,6 +975,17 @@ async fn run_server_flow(
     mut tray_cmd: Option<TrayCmdReceiver>,
     mut listener: Option<server::restart::BoundListener>,
 ) -> anyhow::Result<()> {
+    // One server process per data directory. The authentication caches,
+    // capability tokens, rate limiters, background tasks and index writer are
+    // process-local; a second process would quietly bypass revocations and
+    // fight over the rest. Acquire before any migration or DB write, and hold
+    // for the whole process lifetime (including an in-place restart).
+    let instance_lock = server::instance_lock::InstanceLock::acquire(&config)?;
+    tracing::info!(
+        lock_file = %instance_lock.path().display(),
+        "acquired the data-directory lock"
+    );
+
     // Built once, outside the generation loop, for the same reason the listener is: an
     // in-place restart rebuilds `AppState`, and a run submitted before it must still
     // be pollable after it.

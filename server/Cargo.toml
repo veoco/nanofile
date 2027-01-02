@@ -237,6 +237,8 @@ windows-sys = { version = "0.101", features = [
     # it compares against (the SDK keeps those in WindowsProgramming).
     "Win32_Storage_FileSystem",
     "Win32_System_WindowsProgramming",
+    # LockFileEx/UnlockFileEx: the data-directory single-instance lock.
+    "Win32_System_IO",
     # SID resolution for the access the service account needs, and the LSA call
     # that grants a named account "Log on as a service".
     "Win32_Security_Authorization",
