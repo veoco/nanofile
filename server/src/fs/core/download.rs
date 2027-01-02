@@ -179,7 +179,8 @@ pub fn stream_blocks(
 
 /// Parse a single-range `Range` header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`)
 /// against a known total size. `None` for malformed, multiple-range or unsatisfiable
-/// input — the caller then serves the full body with status 200 instead of 206.
+/// input; the HTTP layer answers `416` with a `bytes */<size>` `Content-Range` for a
+/// non-empty file rather than falling back to a full `200` body.
 pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
     let spec = header.trim().strip_prefix("bytes=")?;
     if spec.contains(',') {
@@ -202,7 +203,7 @@ pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
 
     let start: u64 = start_s.parse().ok()?;
     if start >= total {
-        return None; // unsatisfiable — serve full body.
+        return None; // unsatisfiable — the HTTP layer rejects it with 416.
     }
     let end = if end_s.is_empty() {
         total - 1
