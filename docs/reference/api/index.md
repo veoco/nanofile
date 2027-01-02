@@ -180,8 +180,10 @@ Two shapes are special:
 | `401` | Missing or invalid credential. |
 | `403` | Authenticated but not allowed: read-only library, missing capability, disabled account. |
 | `404` | The object does not exist or is not visible to the caller. |
+| `408` | The request exceeded `server.request_timeout_secs`. |
 | `409` | Conflict, e.g. the library HEAD moved while a change was being committed, replacing a directory with a file, or creating a user that already exists. |
 | `413` | The request body exceeds the configured limit. |
+| `423` | A REST or WebDAV deletion targets a file locked by another account (JSON `error_msg` on REST, empty body on WebDAV). |
 | `429` | Rate limited. |
 | `440` | Seafile: the library password is required. |
 | `441` | Seafile: the library password hash (`magic`) is required, or the write target does not exist. |
