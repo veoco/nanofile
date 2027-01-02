@@ -55,6 +55,8 @@ Besides the usual codes, the daemon depends on these:
 `GET /seafhttp/repo/{repo_id}/commit/HEAD`
 
 **Response `200`** — `{"is_corrupted": 0, "head_commit_id": "…"}`.
+`is_corrupted` is always the integer `0`; no corruption grade is computed for
+this field.
 
 A library with no commit yet answers the all-zero SHA-1 (`000…0`); a deleted
 library answers `444`, which the client maps to "library deleted on server"
@@ -93,7 +95,8 @@ Stores one commit object. The body is the JSON the client computed the id from.
 **Response `200`** — empty body. The server rejects `400` when the body's
 `repo_id` disagrees with the URL, the id is malformed, the id disagrees with the
 URL, or the id is not the hash of the commit's fields. The root id is not
-validated here; it is checked at branch update.
+validated here; it is checked at branch update. A commit body larger than 4 MiB
+also answers `400` (not `413`).
 
 ## Head commits for many libraries {#post-seafhttp-repo-head-commits-multi}
 
@@ -202,14 +205,21 @@ it, and a mismatch is a `500`.
 **Response `200`** — empty body. A read-only member asking for `upload` gets
 `403` with `{"reason": "no write permission"}`, which the daemon distinguishes
 from a generic access-denied. A deleted library is `444`; `op` must be
-`upload` or `download`, and `client_id`, when sent, must be 40 characters.
+`upload` or `download`, and `client_id`, when sent, must be 40 characters. This
+check consults library membership, not an API key's read/write ceiling: a
+read-only key asking for `op=upload` gets `200`, but every write endpoint still
+enforces `sync.write` and refuses that key.
 
 ## Quota check {#get-seafhttp-repo-repo-id-quota-check}
 
 `GET /seafhttp/repo/{repo_id}/quota-check/?delta=<bytes>`
 
 Called before an upload. **Response `200`** when the delta fits; `443` when it
-does not; `400` for a missing or invalid delta.
+does not; `400` for a missing or invalid delta. The preflight treats a full
+library (`usage + max(delta, 0) >= quota`) as over quota, including for a zero or
+negative delta, while the commit gate uses `usage + delta > quota`; a client at
+the exact limit can therefore see `443` here while a zero-growth commit still
+succeeds.
 
 ## Notification JWT {#get-seafhttp-repo-repo-id-jwt-token}
 

@@ -39,7 +39,7 @@
 
 `GET /seafhttp/repo/{repo_id}/commit/HEAD`
 
-**响应 `200`** —— `{"is_corrupted": 0, "head_commit_id": "…"}`。
+**响应 `200`** —— `{"is_corrupted": 0, "head_commit_id": "…"}`。`is_corrupted` 始终是整数 `0`；该字段没有计算真正的损坏等级。
 
 尚无提交的资料库返回全零 SHA-1（`000…0`）；已删除的资料库返回 `444`，客户端会映射为「服务器上已删除」，而不是无限重试 `404`。
 
@@ -63,7 +63,7 @@
 
 保存一个提交对象。请求体是客户端计算 id 时用的 JSON。
 
-**响应 `200`** —— 空正文。以下情况返回 `400`：请求体 `repo_id` 与 URL 不符、id 格式错误、id 与 URL 不符、id 不是提交字段的哈希。root id 不在这里校验，而在更新分支时校验。
+**响应 `200`** —— 空正文。以下情况返回 `400`：请求体 `repo_id` 与 URL 不符、id 格式错误、id 与 URL 不符、id 不是提交字段的哈希。root id 不在这里校验，而在更新分支时校验。提交请求体超过 4 MiB 也返回 `400`（不是 `413`）。
 
 ## 多个资料库的头提交 {#post-seafhttp-repo-head-commits-multi}
 
@@ -133,13 +133,13 @@
 
 `GET /seafhttp/repo/{repo_id}/permission-check/?op=<upload|download>&client_id=<id>`
 
-**响应 `200`** —— 空正文。只读成员请求 `upload` 得到 `403` 与 `{"reason": "no write permission"}`，守护进程能把它与普通拒绝区分开。已删除资料库返回 `444`；`op` 必须是 `upload` 或 `download`，`client_id` 发送时必须是 40 字符。
+**响应 `200`** —— 空正文。只读成员请求 `upload` 得到 `403` 与 `{"reason": "no write permission"}`，守护进程能把它与普通拒绝区分开。已删除资料库返回 `444`；`op` 必须是 `upload` 或 `download`，`client_id` 发送时必须是 40 字符。该检查依据资料库成员身份，而不是 API 密钥的读写上限：只读密钥请求 `op=upload` 会得到 `200`，但所有写端点仍会执行 `sync.write` 检查并拒绝该密钥。
 
 ## 配额检查 {#get-seafhttp-repo-repo-id-quota-check}
 
 `GET /seafhttp/repo/{repo_id}/quota-check/?delta=<bytes>`
 
-上传前调用。**响应 `200`** 表示增量放得下；放不下返回 `443`；缺少或非法的 delta 返回 `400`。
+上传前调用。**响应 `200`** 表示增量放得下；放不下返回 `443`；缺少或非法的 delta 返回 `400`。预检按 `usage + max(delta, 0) >= quota` 判定，达到或超过配额（包括 delta 为 0 或负数）也返回 `443`；提交时的门槛则是 `usage + delta > quota`，所以恰好满额的客户端可能在这里收到 `443`，而零增长的提交仍能成功。
 
 ## 通知 JWT {#get-seafhttp-repo-repo-id-jwt-token}
 

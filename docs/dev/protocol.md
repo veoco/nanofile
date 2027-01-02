@@ -207,9 +207,11 @@ These differ from upstream on purpose:
   implemented.
 - **WebDAV answers 403 for an encrypted library**; seafdav simply omits it from the
   repo list (the request would be a 404).
-- **`encoded_thumbnail_src` is always empty.** iOS and Android only use it as a
-  capability signal and build the old `/api2/repos/{id}/thumbnail/` URL themselves
-  for a server version below 14.0, which is what nanofile reports.
+- **`encoded_thumbnail_src` is present only with `with_thumbnail`.** In the v2.1
+  listing it is an empty string when the request asked for thumbnails
+  (`with_thumbnail` truthy) and omitted otherwise. iOS and Android use its
+  presence as a capability signal and build the old `/api2/repos/{id}/thumbnail/`
+  URL themselves for a server version below 14.0, which is what nanofile reports.
 
 ## Client quirks preserved
 

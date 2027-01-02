@@ -121,7 +121,7 @@ NUL 终止符是哈希的一部分：每个字符串都按 C 字符串（`strlen
 - **未实现 `?oid=` 复用校验**（seahub 回 `"uptodate"`）：官方客户端不发它。
 - **未实现 `If-Match`/`If-Unmodified-Since`/`If-Modified-Since` 与 `PROPPATCH`**。
 - **WebDAV 对加密资料库返回 403**；seafdav 直接从列表里略过它（请求会变 404）。
-- **`encoded_thumbnail_src` 恒为空**。iOS 与 Android 只把它当能力信号，并按服务端版本（低于 14.0，nanofile 即如此）自行拼旧的 `/api2/repos/{id}/thumbnail/` 地址。
+- **`encoded_thumbnail_src` 只在带 `with_thumbnail` 时出现**。v2.1 列表请求要求缩略图（`with_thumbnail` 为真）时它是空串，否则字段不出现。iOS 与 Android 用它的存在作为能力信号，并按服务端版本（低于 14.0，nanofile 即如此）自行拼旧的 `/api2/repos/{id}/thumbnail/` 地址。
 
 ## 保留的客户端怪癖
 
