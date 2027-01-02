@@ -399,16 +399,22 @@ pub async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -> Respo
         "no-cache"
     };
 
-    if headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        == Some(etag)
-    {
-        return (
-            StatusCode::NOT_MODIFIED,
-            [(header::CACHE_CONTROL, cache_control)],
-        )
-            .into_response();
+    // RFC 9110 §13.1.2: `If-None-Match` is a list with weak comparison, and `*`
+    // matches any current representation. The download path uses the same helper,
+    // so conditional semantics cannot drift between files and embedded assets.
+    if crate::http::download::if_none_match(&headers, etag) {
+        let mut resp = Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::CACHE_CONTROL, cache_control)
+            // A 304 has to carry the validators the 200 would have sent, so the
+            // client can refresh its stored ETag/Last-Modified and reuse them.
+            .header(header::ETAG, etag);
+        if !last_modified.is_empty() {
+            resp = resp.header(header::LAST_MODIFIED, last_modified);
+        }
+        return resp
+            .body(Body::empty())
+            .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "500").into_response());
     }
 
     let mut resp = Response::builder()
@@ -490,6 +496,14 @@ mod tests {
             .to_str()
             .expect("ASCII ETag")
             .to_string();
+        let last_modified = resp
+            .headers()
+            .get(header::LAST_MODIFIED)
+            .expect("Last-Modified header")
+            .to_str()
+            .expect("ASCII Last-Modified")
+            .to_string();
+        assert!(!last_modified.is_empty());
         let body = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
             .await
             .expect("read body");
@@ -503,5 +517,102 @@ mod tests {
         );
         let resp = serve_static(Path("css/app.css".to_string()), headers).await;
         assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+        // RFC 9110 §15.4.5: the 304 carries the validators the 200 would have sent.
+        assert_eq!(
+            resp.headers()
+                .get(header::ETAG)
+                .and_then(|v| v.to_str().ok()),
+            Some(etag.as_str()),
+            "304 must repeat the ETag"
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::LAST_MODIFIED)
+                .and_then(|v| v.to_str().ok()),
+            Some(last_modified.as_str()),
+            "304 must repeat Last-Modified"
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache"),
+            "a stable URL revalidates with no-cache"
+        );
+    }
+
+    /// `If-None-Match` is evaluated as an entity-tag list with weak comparison;
+    /// only a matching list entry (or `*`) answers 304, and a 304 never has a body.
+    #[tokio::test]
+    async fn revalidation_accepts_lists_weak_tags_and_wildcard() {
+        let fingerprint = format!("/{}", *FP_CSS);
+        let etag = (*ETAG_CSS).clone();
+
+        let full = serve_static(Path("css/app.css".to_string()), HeaderMap::new()).await;
+        let expected = axum::body::to_bytes(full.into_body(), 8 * 1024 * 1024)
+            .await
+            .expect("read body");
+
+        for (condition, should_match) in [
+            (etag.clone(), true),
+            (format!("W/{etag}"), true),
+            (format!("\"other\", {etag}"), true),
+            (format!("\"other\", W/{etag}"), true),
+            (format!(" \"other\" ,  {etag} "), true),
+            ("*".to_string(), true),
+            ("\"other\"".to_string(), false),
+            (format!("\"{}0\"", &etag[1..etag.len() - 1]), false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::IF_NONE_MATCH,
+                condition.parse().expect("valid If-None-Match value"),
+            );
+            let resp = serve_static(Path(fingerprint.clone()), headers).await;
+            if should_match {
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::NOT_MODIFIED,
+                    "condition {condition:?} should revalidate"
+                );
+                assert!(
+                    resp.headers().get(header::ETAG).is_some(),
+                    "the 304 for {condition:?} repeats ETag"
+                );
+                assert!(
+                    resp.headers().get(header::LAST_MODIFIED).is_some(),
+                    "the 304 for {condition:?} repeats Last-Modified"
+                );
+                assert_eq!(
+                    resp.headers()
+                        .get(header::CACHE_CONTROL)
+                        .and_then(|v| v.to_str().ok()),
+                    Some("public, max-age=31536000, immutable")
+                );
+                assert!(
+                    axum::body::to_bytes(resp.into_body(), 1024)
+                        .await
+                        .expect("read body")
+                        .is_empty(),
+                    "a 304 must not carry a body"
+                );
+            } else {
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::OK,
+                    "condition {condition:?} must not revalidate"
+                );
+                assert_eq!(
+                    resp.headers()
+                        .get(header::ETAG)
+                        .and_then(|v| v.to_str().ok()),
+                    Some(etag.as_str())
+                );
+                let body = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
+                    .await
+                    .expect("read body");
+                assert_eq!(&body[..], &expected[..]);
+            }
+        }
     }
 }
