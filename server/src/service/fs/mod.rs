@@ -12,6 +12,7 @@ pub mod search;
 pub mod search_filters;
 pub mod starred;
 pub mod thumbnail;
+pub(crate) mod transfer;
 pub mod trash;
 pub mod tree;
 

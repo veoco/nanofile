@@ -178,7 +178,7 @@ pub(crate) async fn rename_entry(
 ///
 /// A file needs its old document dropped and a new one at the new path; a directory stands for
 /// every file underneath it, so it needs a subtree walk. No-op when indexing is disabled.
-async fn update_index_on_path_change(
+pub(crate) async fn update_index_on_path_change(
     repos: &Repositories,
     indexer: Option<&crate::indexer::TextIndexer>,
     scheduler: &crate::service::index::IndexScheduler,

@@ -4,7 +4,7 @@ use crate::common;
 
 use common::{TestFixture, TestServer, create_test_repo, create_test_user};
 use reqwest::Method;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, Set, Statement};
 use server::repository::member::CreateMemberParams;
 
 /// A plain HTTP client for WebDAV requests (Basic auth not handled by
@@ -125,6 +125,69 @@ async fn dav_get(
     key: &str,
 ) -> reqwest::Response {
     dav(client, "GET", &dav_url(base, repo_id, path), email, key).await
+}
+
+/// Send a WebDAV MOVE or COPY with a `Destination` header and an optional
+/// `Overwrite` header.
+#[allow(clippy::too_many_arguments)]
+async fn dav_move_copy(
+    client: &reqwest::Client,
+    base: &str,
+    repo_id: &str,
+    method: &str,
+    src: &str,
+    dst: &str,
+    email: &str,
+    key: &str,
+    overwrite: Option<&str>,
+) -> reqwest::Response {
+    let m = Method::from_bytes(method.as_bytes()).unwrap();
+    let mut request = client
+        .request(m, dav_url(base, repo_id, src))
+        .basic_auth(email, Some(key))
+        .header("Destination", dav_url(base, repo_id, dst));
+    if let Some(overwrite) = overwrite {
+        request = request.header("Overwrite", overwrite);
+    }
+    request.send().await.unwrap()
+}
+
+/// Add a second library member with rw permission and return their API token.
+async fn add_rw_member(f: &TestFixture, email: &str) -> String {
+    let user_id = common::create_test_user(f.server.db.as_ref(), email, "password").await;
+    common::add_repo_member(f.server.db.as_ref(), &f.repo_id, user_id, "rw").await;
+    let client = f.server.client();
+    let resp = client.login(email, "password").await;
+    assert_eq!(resp.status(), 200, "login failed for {email}");
+    let body: serde_json::Value = resp.json().await.unwrap();
+    body["token"].as_str().unwrap().to_string()
+}
+
+/// Make every commit for this library fail at the INSERT, leaving the previous
+/// HEAD in place. Used to inject a failure after the tree objects are written.
+async fn fail_commits_for_repo(f: &TestFixture, trigger: &str) {
+    let sql = format!(
+        "CREATE TRIGGER {trigger} BEFORE INSERT ON commits \
+         WHEN NEW.repo_id = '{}' AND NEW.description NOT LIKE 'Deleted%' \
+         BEGIN SELECT RAISE(ABORT, 'injected commit failure'); END",
+        f.repo_id
+    );
+    f.server
+        .db
+        .execute_raw(Statement::from_string(DatabaseBackend::Sqlite, sql))
+        .await
+        .unwrap();
+}
+
+async fn drop_fail_commits_trigger(f: &TestFixture, trigger: &str) {
+    f.server
+        .db
+        .execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!("DROP TRIGGER {trigger}"),
+        ))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1565,5 +1628,691 @@ async fn test_propfind_over_limit_refuses_finite_depth() {
     assert!(
         body.contains("propfind-finite-depth"),
         "expected the RFC 4918 precondition, got {body}"
+    );
+}
+
+/// A failed overwrite (commit failure) must leave the current tree exactly as it
+/// was: target, source and HEAD all unchanged. Before the fix the target was
+/// deleted before the source operation, so the failed request still removed it.
+#[tokio::test]
+async fn test_overwrite_failure_keeps_target_and_source() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let key = gen_key(&client, base, &f.api_token, &f.repo_id, "dev").await;
+
+    dav_put(
+        &client, base, &f.repo_id, "/a.txt", &f.email, &key, b"new-a",
+    )
+    .await;
+    dav_put(
+        &client, base, &f.repo_id, "/b.txt", &f.email, &key, b"old-b",
+    )
+    .await;
+    let head_before = f.head_commit_id().await;
+
+    fail_commits_for_repo(&f, "fail_overwrite_move").await;
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "MOVE", "/a.txt", "/b.txt", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        500,
+        "the injected commit failure must surface"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/b.txt", &f.email, &key)
+            .await
+            .status(),
+        200,
+        "the overwritten target must survive a failed move"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/b.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"old-b"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/a.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new-a"
+    );
+    assert_eq!(
+        f.head_commit_id().await,
+        head_before,
+        "a failed overwrite must not advance HEAD"
+    );
+    drop_fail_commits_trigger(&f, "fail_overwrite_move").await;
+
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "MOVE", "/a.txt", "/b.txt", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        204,
+        "retry after the fault clears replaces the target"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/a.txt", &f.email, &key)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/b.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new-a"
+    );
+
+    // Same failure matrix for COPY: the source stays in place and the target
+    // keeps its old bytes when the commit fails.
+    dav_put(
+        &client, base, &f.repo_id, "/c.txt", &f.email, &key, b"new-c",
+    )
+    .await;
+    dav_put(
+        &client, base, &f.repo_id, "/d.txt", &f.email, &key, b"old-d",
+    )
+    .await;
+    let head_before = f.head_commit_id().await;
+    fail_commits_for_repo(&f, "fail_overwrite_copy").await;
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "COPY", "/c.txt", "/d.txt", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(resp.status(), 500);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/d.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"old-d"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/c.txt", &f.email, &key)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(f.head_commit_id().await, head_before);
+    drop_fail_commits_trigger(&f, "fail_overwrite_copy").await;
+
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "COPY", "/c.txt", "/d.txt", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/d.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new-c"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/c.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new-c"
+    );
+}
+
+/// A missing source is 404 and must not remove an existing destination.
+#[tokio::test]
+async fn test_missing_source_does_not_delete_target() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let key = gen_key(&client, base, &f.api_token, &f.repo_id, "dev").await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/victim.txt",
+        &f.email,
+        &key,
+        b"victim",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/victim2.txt",
+        &f.email,
+        &key,
+        b"victim2",
+    )
+    .await;
+
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/does-not-exist.txt",
+        "/victim.txt",
+        &f.email,
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 404);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/victim.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"victim"
+    );
+
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "COPY",
+        "/does-not-exist.txt",
+        "/victim2.txt",
+        &f.email,
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 404);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/victim2.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"victim2"
+    );
+}
+
+/// Another user's lock on the source (MOVE) or target (MOVE/COPY) is 423 and
+/// leaves both sides untouched; the lock owner can still overwrite their own.
+#[tokio::test]
+async fn test_overwrite_respects_source_and_target_locks() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let owner_key = gen_key(&client, base, &f.api_token, &f.repo_id, "owner").await;
+    let writer_token = add_rw_member(&f, "writer@example.com").await;
+    let writer_key = gen_key(&client, base, &writer_token, &f.repo_id, "writer").await;
+
+    for (name, data) in [
+        ("locked-src.txt", &b"source"[..]),
+        ("target.txt", &b"target"[..]),
+        ("other.txt", &b"other"[..]),
+        ("locked-target.txt", &b"protected"[..]),
+    ] {
+        dav_put(
+            &client,
+            base,
+            &f.repo_id,
+            &format!("/{name}"),
+            &f.email,
+            &owner_key,
+            data,
+        )
+        .await;
+    }
+    for locked in ["/locked-src.txt", "/locked-target.txt"] {
+        let resp = f
+            .client
+            .put_sync(
+                &format!("/seafhttp/repo/{}/lock-file?p={locked}", f.repo_id),
+                &f.sync_token,
+                vec![],
+            )
+            .await;
+        assert_eq!(resp.status(), 200, "locking {locked} failed");
+    }
+
+    // Another user cannot move a locked source onto an existing target.
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/locked-src.txt",
+        "/target.txt",
+        "writer@example.com",
+        &writer_key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 423);
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/target.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"target"
+    );
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/locked-src.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"source"
+    );
+
+    // Another user cannot replace a locked target by MOVE or COPY.
+    for method in ["MOVE", "COPY"] {
+        let resp = dav_move_copy(
+            &client,
+            base,
+            &f.repo_id,
+            method,
+            "/other.txt",
+            "/locked-target.txt",
+            "writer@example.com",
+            &writer_key,
+            None,
+        )
+        .await;
+        assert_eq!(resp.status(), 423, "{method} onto a locked target");
+    }
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/locked-target.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"protected"
+    );
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/other.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"other"
+    );
+
+    // The lock owner's own move is still allowed.
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/locked-src.txt",
+        "/target.txt",
+        &f.email,
+        &owner_key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(
+            &client,
+            base,
+            &f.repo_id,
+            "/target.txt",
+            &f.email,
+            &owner_key
+        )
+        .await
+        .bytes()
+        .await
+        .unwrap()
+        .as_ref(),
+        b"source"
+    );
+}
+
+/// A destination that is the source itself, an ancestor of the source, or a
+/// descendant of a source directory is refused before anything is written.
+#[tokio::test]
+async fn test_ancestor_and_self_destinations_are_rejected() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let key = gen_key(&client, base, &f.api_token, &f.repo_id, "dev").await;
+
+    for dir in ["/nest", "/nest2", "/box"] {
+        assert_eq!(
+            dav(
+                &client,
+                "MKCOL",
+                &dav_url(base, &f.repo_id, dir),
+                &f.email,
+                &key
+            )
+            .await
+            .status(),
+            201
+        );
+    }
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/nest/child.txt",
+        &f.email,
+        &key,
+        b"child",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/nest2/child.txt",
+        &f.email,
+        &key,
+        b"child2",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/box/f.txt",
+        &f.email,
+        &key,
+        b"boxf",
+    )
+    .await;
+
+    // Destination is an ancestor of the source.
+    for (method, target) in [("MOVE", "/nest"), ("COPY", "/nest2")] {
+        let src = if method == "MOVE" {
+            "/nest/child.txt"
+        } else {
+            "/nest2/child.txt"
+        };
+        let resp = dav_move_copy(
+            &client, base, &f.repo_id, method, src, target, &f.email, &key, None,
+        )
+        .await;
+        assert_eq!(resp.status(), 403, "{method} onto the source's ancestor");
+        assert_eq!(
+            dav_get(&client, base, &f.repo_id, src, &f.email, &key)
+                .await
+                .status(),
+            200,
+            "the source must survive an ancestor target"
+        );
+        assert_eq!(
+            dav_get(&client, base, &f.repo_id, target, &f.email, &key)
+                .await
+                .status(),
+            405,
+            "the ancestor directory itself must survive"
+        );
+    }
+
+    // Destination is the source.
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/nest/child.txt",
+        "/nest/child.txt",
+        &f.email,
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 403);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/nest/child.txt", &f.email, &key)
+            .await
+            .status(),
+        200
+    );
+
+    // Destination lies inside the source directory.
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "MOVE", "/box", "/box/sub", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(resp.status(), 403);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/box/f.txt", &f.email, &key)
+            .await
+            .status(),
+        200
+    );
+}
+
+/// Successful overwrites replace whole targets: files over files, trees over
+/// trees and a file over a directory, with 204 and the old target content gone.
+#[tokio::test]
+async fn test_overwrite_replaces_files_and_directories_atomically() {
+    let f = TestFixture::new().await;
+    let base = &f.server.base_url;
+    let client = http();
+    let key = gen_key(&client, base, &f.api_token, &f.repo_id, "dev").await;
+
+    // File COPY over a file.
+    dav_put(
+        &client, base, &f.repo_id, "/new.txt", &f.email, &key, b"new",
+    )
+    .await;
+    dav_put(
+        &client, base, &f.repo_id, "/old.txt", &f.email, &key, b"old",
+    )
+    .await;
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "COPY", "/new.txt", "/old.txt", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/old.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/new.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"new"
+    );
+
+    // Directory COPY over an existing directory replaces its subtree.
+    for dir in ["/src-dir", "/dst-dir"] {
+        assert_eq!(
+            dav(
+                &client,
+                "MKCOL",
+                &dav_url(base, &f.repo_id, dir),
+                &f.email,
+                &key
+            )
+            .await
+            .status(),
+            201
+        );
+    }
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/src-dir/a.txt",
+        &f.email,
+        &key,
+        b"A",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/dst-dir/b.txt",
+        &f.email,
+        &key,
+        b"B",
+    )
+    .await;
+    let resp = dav_move_copy(
+        &client, base, &f.repo_id, "COPY", "/src-dir", "/dst-dir", &f.email, &key, None,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/dst-dir/a.txt", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"A"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/dst-dir/b.txt", &f.email, &key)
+            .await
+            .status(),
+        404,
+        "the replaced directory's old entries must be gone"
+    );
+
+    // A file MOVE over an existing directory replaces the directory with the file.
+    assert_eq!(
+        dav(
+            &client,
+            "MKCOL",
+            &dav_url(base, &f.repo_id, "/dir-target"),
+            &f.email,
+            &key
+        )
+        .await
+        .status(),
+        201
+    );
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/dir-target/x.txt",
+        &f.email,
+        &key,
+        b"x",
+    )
+    .await;
+    dav_put(
+        &client,
+        base,
+        &f.repo_id,
+        "/file-new.txt",
+        &f.email,
+        &key,
+        b"file",
+    )
+    .await;
+    let resp = dav_move_copy(
+        &client,
+        base,
+        &f.repo_id,
+        "MOVE",
+        "/file-new.txt",
+        "/dir-target",
+        &f.email,
+        &key,
+        None,
+    )
+    .await;
+    assert_eq!(resp.status(), 204);
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/dir-target", &f.email, &key)
+            .await
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        b"file"
+    );
+    // The replaced directory's child is no longer in the tree (PROPFIND over
+    // the path that is now a file must not report it).
+    let propfind = Method::from_bytes(b"PROPFIND").unwrap();
+    let body = client
+        .request(propfind, dav_url(base, &f.repo_id, "/dir-target"))
+        .basic_auth(&f.email, Some(&key))
+        .header("Depth", "1")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !body.contains("x.txt"),
+        "the replaced directory's old child must be gone: {body}"
+    );
+    assert_eq!(
+        dav_get(&client, base, &f.repo_id, "/file-new.txt", &f.email, &key)
+            .await
+            .status(),
+        404
     );
 }

@@ -3,7 +3,6 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures::TryStreamExt;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use base::error::AppError;
@@ -11,9 +10,10 @@ use infra::common::util::{basename, parent_path_from};
 
 use crate::AppState;
 use crate::fs::core::FileOps;
-use crate::service::fs::tree::{EntryMeta, HeadContext, RepoTree};
+use crate::service::fs::transfer::is_strict_ancestor;
+use crate::service::fs::tree::{HeadContext, RepoTree};
 use crate::webdav::auth::WebDavAuth;
-use crate::webdav::util::{join_path, normalize_webdav_path, parse_destination, parse_overwrite};
+use crate::webdav::util::{normalize_webdav_path, parse_destination, parse_overwrite};
 use crate::webdav::xml::{build_empty_multistatus, build_lock_body};
 
 /// Entry point for `/dav/{repo_id}` and `/dav/{repo_id}/` (library root).
@@ -49,6 +49,8 @@ fn webdav_status(error: &AppError) -> StatusCode {
         // A concurrent writer advanced HEAD between this operation's base and its
         // commit; the service refused rather than reverting that change.
         AppError::Conflict(_) => StatusCode::CONFLICT,
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::LockedDelete(_) => StatusCode::LOCKED,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -356,22 +358,6 @@ async fn delete_handler(
     }
 }
 
-/// Memoized [`RepoTree::metadata`]; MOVE/COPY probes src and dst twice.
-async fn cached_entry_metadata(
-    cache: &mut HashMap<String, Option<EntryMeta>>,
-    tree: &RepoTree,
-    repo_id: &str,
-    head: &HeadContext,
-    path: &str,
-) -> Option<Option<EntryMeta>> {
-    if let Some(v) = cache.get(path) {
-        return Some(v.clone());
-    }
-    let v = tree.metadata(repo_id, head, path).await.ok()?;
-    cache.insert(path.to_string(), v.clone());
-    Some(v)
-}
-
 async fn move_copy_handler(
     state: &Arc<AppState>,
     auth: &WebDavAuth,
@@ -381,9 +367,6 @@ async fn move_copy_handler(
     head: &HeadContext,
     tree: &RepoTree,
 ) -> Response {
-    // Per-path metadata cache: repeated src/dst probes skip the tree walk.
-    let mut meta_cache: HashMap<String, Option<EntryMeta>> = HashMap::new();
-
     if auth.permission != "rw" {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -410,58 +393,64 @@ async fn move_copy_handler(
     if base::sanitize::validate_filename(basename(&dst_path)).is_err() {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    // Moving/copying a directory into its own subtree is invalid.
-    if let Some(Some(meta)) =
-        cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, src_path).await
-        && meta.is_dir
-    {
-        let prefix = format!("{}/", src_path);
-        if dst_path.starts_with(&prefix) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
-    }
 
     let overwrite = match parse_overwrite(headers) {
         Ok(overwrite) => overwrite,
         Err(status) => return status.into_response(),
     };
 
-    // Destination parent must exist.
-    let dst_parent = parent_path_from(&dst_path);
-    match cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, dst_parent).await {
-        Some(Some(meta)) if meta.is_dir => {}
-        _ => return StatusCode::CONFLICT.into_response(),
+    // These probes only fail fast with a precise status; the service revalidates
+    // everything (source, target, parents, locks, quota) under the repository
+    // lock before writing, and performs the whole replacement in one commit.
+    let src_meta = match tree.metadata(&auth.repo_id, head, src_path).await {
+        Ok(Some(meta)) => meta,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    // A destination that is a strict ancestor of the source would replace a
+    // directory holding the source itself: reject it before anything is written.
+    if is_strict_ancestor(&dst_path, src_path) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // Moving/copying a directory into its own subtree is invalid.
+    if src_meta.is_dir && crate::domain::fs::is_self_or_subpath(src_path, &dst_path) {
+        return StatusCode::FORBIDDEN.into_response();
     }
 
-    let dst_meta =
-        cached_entry_metadata(&mut meta_cache, tree, &auth.repo_id, head, &dst_path).await;
-    let dst_existed = matches!(dst_meta, Some(Some(_)));
+    // Destination parent must exist.
+    let dst_parent = parent_path_from(&dst_path);
+    match tree.metadata(&auth.repo_id, head, dst_parent).await {
+        Ok(Some(meta)) if meta.is_dir => {}
+        Ok(_) => return StatusCode::CONFLICT.into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+
+    let dst_existed = match tree.metadata(&auth.repo_id, head, &dst_path).await {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
     if dst_existed {
         if !overwrite {
             return StatusCode::PRECONDITION_FAILED.into_response();
         }
-        // Remove the target first, else batch_copy/move auto-renames it (Overwrite).
-        if let Some(Some(dst)) = dst_meta {
-            let obj = if dst.is_dir { "dir" } else { "file" };
-            if state
-                .dir_service()
-                .delete_dirent(&auth.repo_id, obj, &dst_path, &auth.email, auth.user_id)
-                .await
-                .is_err()
-            {
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        }
     }
 
-    let result = if is_move {
-        do_move(state, auth, src_path, &dst_path, head, tree).await
-    } else {
-        do_copy(state, auth, src_path, &dst_path, head, tree).await
-    };
-    match result {
-        Ok(()) => {
-            if dst_existed {
+    match state
+        .fileops_service()
+        .transfer_entry(
+            &auth.repo_id,
+            src_path,
+            &dst_path,
+            is_move,
+            overwrite,
+            &auth.email,
+            auth.user_id,
+        )
+        .await
+    {
+        Ok(replaced) => {
+            if replaced {
                 StatusCode::NO_CONTENT.into_response()
             } else {
                 StatusCode::CREATED.into_response()
@@ -472,141 +461,6 @@ async fn move_copy_handler(
             webdav_status(&e).into_response()
         }
     }
-}
-
-async fn do_move(
-    state: &Arc<AppState>,
-    auth: &WebDavAuth,
-    src: &str,
-    dst: &str,
-    head: &HeadContext,
-    tree: &RepoTree,
-) -> Result<(), AppError> {
-    let src_parent = parent_path_from(src);
-    let src_name = basename(src);
-    let dst_parent = parent_path_from(dst);
-    let dst_name = basename(dst);
-
-    let is_dir = tree
-        .metadata(&auth.repo_id, head, src)
-        .await?
-        .map(|m| m.is_dir)
-        .unwrap_or(false);
-
-    if src_parent == dst_parent {
-        if is_dir {
-            state
-                .dir_service()
-                .rename_dir_entry(&auth.repo_id, src, dst_name, &auth.email, auth.user_id)
-                .await?;
-        } else {
-            state
-                .file_service()
-                .rename_file(&auth.repo_id, src, dst_name, &auth.email, auth.user_id)
-                .await?;
-        }
-        return Ok(());
-    }
-
-    // Move to the destination parent, keeping the name, then rename if needed.
-    if is_dir {
-        state
-            .dir_service()
-            .move_dir(&auth.repo_id, src, dst_parent, &auth.email, auth.user_id)
-            .await?;
-    } else {
-        state
-            .file_service()
-            .move_file(&auth.repo_id, src, dst_parent, &auth.email, auth.user_id)
-            .await?;
-    }
-    if dst_name != src_name {
-        let moved_path = join_path(dst_parent, src_name);
-        if is_dir {
-            state
-                .dir_service()
-                .rename_dir_entry(
-                    &auth.repo_id,
-                    &moved_path,
-                    dst_name,
-                    &auth.email,
-                    auth.user_id,
-                )
-                .await?;
-        } else {
-            state
-                .file_service()
-                .rename_file(
-                    &auth.repo_id,
-                    &moved_path,
-                    dst_name,
-                    &auth.email,
-                    auth.user_id,
-                )
-                .await?;
-        }
-    }
-    Ok(())
-}
-
-async fn do_copy(
-    state: &Arc<AppState>,
-    auth: &WebDavAuth,
-    src: &str,
-    dst: &str,
-    head: &HeadContext,
-    tree: &RepoTree,
-) -> Result<(), AppError> {
-    let src_parent = parent_path_from(src);
-    let src_name = basename(src);
-    let dst_parent = parent_path_from(dst);
-    let dst_name = basename(dst);
-
-    let names = vec![src_name.to_string()];
-    state
-        .fileops_service()
-        .batch_copy(
-            &auth.repo_id,
-            src_parent,
-            dst_parent,
-            &names,
-            &auth.email,
-            auth.user_id,
-        )
-        .await?;
-
-    if dst_name != src_name {
-        let copied_path = join_path(dst_parent, src_name);
-        let is_dir = tree
-            .metadata(&auth.repo_id, head, &copied_path)
-            .await?
-            .map(|m| m.is_dir)
-            .unwrap_or(false);
-        if is_dir {
-            state
-                .dir_service()
-                .rename_dir_entry(
-                    &auth.repo_id,
-                    &copied_path,
-                    dst_name,
-                    &auth.email,
-                    auth.user_id,
-                )
-                .await?;
-        } else {
-            state
-                .file_service()
-                .rename_file(
-                    &auth.repo_id,
-                    &copied_path,
-                    dst_name,
-                    &auth.email,
-                    auth.user_id,
-                )
-                .await?;
-        }
-    }
-    Ok(())
 }
 
 fn options_response() -> Response {

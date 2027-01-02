@@ -64,6 +64,43 @@ impl FileOpsService {
         self
     }
 
+    /// Move or copy one entry for the WebDAV surface in a single commit.
+    ///
+    /// Returns `true` when an existing destination was replaced. See
+    /// [`crate::service::fs::transfer`] for the atomicity and lock rules.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn transfer_entry(
+        &self,
+        repo_id: &str,
+        src_path: &str,
+        dst_path: &str,
+        is_move: bool,
+        overwrite: bool,
+        email: &str,
+        user_id: i32,
+    ) -> Result<bool, AppError> {
+        let ctx = crate::service::fs::transfer::TransferContext {
+            db: self.db(),
+            repos: &self.repos,
+            indexer: self.indexer.as_ref(),
+            scheduler: &self.scheduler,
+            default_quota: self.config.get().storage.default_user_quota_bytes,
+        };
+        crate::service::fs::transfer::transfer_entry(
+            &ctx,
+            &crate::service::fs::transfer::TransferRequest {
+                repo_id,
+                src_path,
+                dst_path,
+                is_move,
+                overwrite,
+                email,
+                user_id,
+            },
+        )
+        .await
+    }
+
     fn committed(&self) {
         if let Some(hook) = &self.commit_hook {
             hook();
