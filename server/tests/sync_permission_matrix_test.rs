@@ -2,9 +2,10 @@
 //! requires, and how a read-only, removed, or cross-library token behaves.
 //!
 //! Upstream seafile-server (`fileserver/sync_api.go`) classifies endpoints as
-//! `download` (read) or `upload` (write); this matrix pins that mapping. The
-//! `check-blocks` row currently records the pre-fix write check and is flipped
-//! to 200 by the sync-extractor phase.
+//! `download` (read) or `upload` (write); this matrix pins that mapping for a
+//! read-only member's repository token. `api_key_auth_test` repeats the
+//! read-only half with a `sync.read` API key, whose read-only POST set lives in
+//! `requires_sync_write`.
 
 use crate::common;
 

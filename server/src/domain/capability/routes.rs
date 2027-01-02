@@ -840,14 +840,30 @@ pub(crate) fn specificity(pattern: &str) -> usize {
 /// prefix-stripped form), so this classifies by method plus an explicit list of
 /// read-only POSTs; anything unrecognised is a write, so a read-only key fails
 /// closed on a new endpoint.
+///
+/// The read-only list must mirror the handler extractors: `pack-fs`, `check-fs`
+/// and `check-blocks` only read the object store (`SyncRepoRead`), so refusing
+/// them to a `sync.read` key breaks read-only sync even though the key carries
+/// every capability it needs. `recv-fs` and block/file writes stay unlisted and
+/// therefore require `sync.write`.
 pub fn requires_sync_write(method: &str, path: &str) -> bool {
     if method == "GET" || method == "HEAD" {
         return false;
     }
     // `folder-perm` and the batch `locked-files` query carry their token in the
-    // body and only read; `head-commits-multi` is a batch metadata read.
-    const READ_ONLY_POST_SUFFIXES: [&str; 3] =
-        ["/head-commits-multi", "/folder-perm", "/locked-files"];
+    // body and only read; `head-commits-multi` is a batch metadata read; the
+    // three object-store probes only check existence and pack what is present.
+    const READ_ONLY_POST_SUFFIXES: [&str; 6] = [
+        "/head-commits-multi",
+        "/folder-perm",
+        "/locked-files",
+        "/pack-fs",
+        "/check-fs",
+        "/check-blocks",
+    ];
+    if method != "POST" {
+        return true;
+    }
     let trimmed = path.trim_end_matches('/');
     !READ_ONLY_POST_SUFFIXES
         .iter()
@@ -860,4 +876,67 @@ pub fn requires_sync_write(method: &str, path: &str) -> bool {
 /// ones, counts as a write so a read-only key fails closed.
 pub fn webdav_requires_write(method: &str) -> bool {
     !matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::requires_sync_write;
+
+    /// The three object-store probes read only; a `sync.read` key must be able
+    /// to call them with or without the trailing slash clients use.
+    #[test]
+    fn read_only_sync_posts_are_classified_as_reads() {
+        for path in [
+            "/seafhttp/repo/head-commits-multi",
+            "/seafhttp/repo/head-commits-multi/",
+            "/seafhttp/repo/folder-perm",
+            "/seafhttp/repo/folder-perm/",
+            "/seafhttp/repo/locked-files",
+            "/seafhttp/repo/locked-files/",
+            "/seafhttp/repo/abc/pack-fs",
+            "/seafhttp/repo/abc/pack-fs/",
+            "/seafhttp/repo/abc/check-fs",
+            "/seafhttp/repo/abc/check-fs/",
+            "/seafhttp/repo/abc/check-blocks",
+            "/seafhttp/repo/abc/check-blocks/",
+        ] {
+            assert!(!requires_sync_write("POST", path), "{path} only reads");
+        }
+    }
+
+    /// A read-only key must still be refused every mutating sync call, including
+    /// methods and paths that are not part of today's protocol.
+    #[test]
+    fn sync_writes_stay_writes_for_a_read_only_key() {
+        for (method, path) in [
+            ("POST", "/seafhttp/repo/abc/recv-fs"),
+            ("POST", "/seafhttp/repo/abc/recv-fs/"),
+            ("PUT", "/seafhttp/repo/abc/block/0000"),
+            ("PUT", "/seafhttp/repo/abc/commit/0000"),
+            ("PUT", "/seafhttp/repo/abc/commit/HEAD"),
+            ("PUT", "/seafhttp/repo/abc/lock-file"),
+            ("PUT", "/seafhttp/repo/abc/unlock-file"),
+            ("POST", "/seafhttp/repo/abc/unknown-write"),
+            ("DELETE", "/seafhttp/repo/abc/pack-fs"),
+        ] {
+            assert!(
+                requires_sync_write(method, path),
+                "{method} {path} mutates repository state"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_reads_by_get_or_head_never_need_write() {
+        for method in ["GET", "HEAD"] {
+            assert!(!requires_sync_write(
+                method,
+                "/seafhttp/repo/abc/fs-id-list/"
+            ));
+            assert!(!requires_sync_write(
+                method,
+                "/seafhttp/repo/abc/block/0000"
+            ));
+        }
+    }
 }

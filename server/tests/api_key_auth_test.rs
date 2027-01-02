@@ -1367,6 +1367,7 @@ async fn account_tokens_keep_seafile_sync_and_password_parity() {
 #[tokio::test]
 async fn a_read_only_key_syncs_reads_through_the_key_itself() {
     let f = TestFixture::new().await;
+    let empty = "0".repeat(40);
     let key = create_key(
         &f,
         &key_body(
@@ -1381,11 +1382,99 @@ async fn a_read_only_key_syncs_reads_through_the_key_itself() {
         f.client.get_head_commit(&key, &f.repo_id).await.status(),
         200
     );
+
+    // The object-store probes are read-only endpoints (`SyncRepoRead`), so the
+    // same key must be able to finish a read-only sync with them.
+    assert_eq!(
+        f.client.fs_id_list(&key, &f.repo_id, &empty).await.status(),
+        200,
+        "fs-id-list is read-only"
+    );
+    for (label, response) in [
+        (
+            "pack-fs",
+            f.client.pack_fs(&key, &f.repo_id, &[empty.as_str()]).await,
+        ),
+        (
+            "check-fs",
+            f.client.check_fs(&key, &f.repo_id, &[empty.as_str()]).await,
+        ),
+        (
+            "check-blocks",
+            f.client
+                .check_blocks(&key, &f.repo_id, &[empty.as_str()])
+                .await,
+        ),
+    ] {
+        assert_eq!(
+            response.status(),
+            200,
+            "{label} is a read-only sync endpoint and must accept a sync.read key"
+        );
+    }
+
+    // A key scoped to one library keeps the same boundary on those endpoints.
+    let other = second_repo(&f).await;
+    assert_eq!(
+        f.client
+            .pack_fs(&key, &other, &[empty.as_str()])
+            .await
+            .status(),
+        403,
+        "pack-fs must not escape the key's repo scope"
+    );
+    assert_eq!(
+        f.client
+            .check_blocks(&key, &other, &[empty.as_str()])
+            .await
+            .status(),
+        403,
+        "check-blocks must not escape the key's repo scope"
+    );
+
+    // Every write endpoint still refuses the key.
     assert_eq!(
         f.client
             .put_block(&key, &f.repo_id, &"b".repeat(40), vec![2])
             .await
             .status(),
-        403
+        403,
+        "put-block requires sync.write"
+    );
+    assert_eq!(
+        f.client
+            .recv_fs(&key, &f.repo_id, b"x".to_vec())
+            .await
+            .status(),
+        403,
+        "recv-fs requires sync.write"
+    );
+    assert_eq!(
+        f.client
+            .put_commit(&key, &f.repo_id, &empty, b"{}".to_vec())
+            .await
+            .status(),
+        403,
+        "put-commit requires sync.write"
+    );
+    assert_eq!(
+        f.client
+            .update_branch(&key, &f.repo_id, &empty)
+            .await
+            .status(),
+        403,
+        "update-branch requires sync.write"
+    );
+    assert_eq!(
+        f.client
+            .put_sync(
+                &format!("/seafhttp/repo/{}/lock-file?p=/seed.txt", f.repo_id),
+                &key,
+                Vec::new(),
+            )
+            .await
+            .status(),
+        403,
+        "lock-file requires sync.write"
     );
 }
