@@ -117,6 +117,7 @@ migrations!(
     m20261130_000002_drop_write_only_columns,
     m20261130_000003_strip_retired_capabilities,
     m20261204_000001_add_pending_since_to_user_2fa,
+    m20270102_000001_create_deleted_repo_snapshots,
 );
 
 #[cfg(test)]

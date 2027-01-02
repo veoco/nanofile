@@ -133,6 +133,7 @@ pub async fn archive_and_delete(
     ))
     .await?;
     let archived = copy_to(&txn, repo_id).await?;
+    crate::fs::core::repo_snapshot::capture_and_save(&txn, repo_id, deleted.del_time).await?;
     for sql in [
         "DELETE FROM commits WHERE repo_id = $1",
         "DELETE FROM fs_objects WHERE repo_id = $1",

@@ -804,13 +804,17 @@ pub async fn list_deleted_repos(
     Ok(rows)
 }
 
-/// Restore a repo from trash: re-insert it, copy the archived content (commit
-/// graph and FS objects) back, restore the recorded head, recreate owner
-/// membership, drop the archive and the trash entry.
+/// Restore a repo from trash: re-insert it from the deletion snapshot, copy the
+/// archived content (commit graph and FS objects) back, restore the recorded
+/// head, recreate owner membership, drop the snapshot/archive and the trash
+/// entry.
 ///
-/// A library deleted before its content was archived still restores, but comes
-/// back empty (logged, not silent). Not being in the trash is a 400 with seahub's
-/// `Library does not exist in trash.` message, as [`purge_deleted_repo`] reports 404.
+/// A trash entry without a snapshot was deleted by a version that did not
+/// preserve the library's attributes (including client-side encryption
+/// parameters) and cannot be restored safely; it is rejected instead of coming
+/// back as a defaulted, possibly unreadable library. Not being in the trash is
+/// a 400 with seahub's `Library does not exist in trash.` message, as
+/// [`purge_deleted_repo`] reports 404.
 pub async fn restore_deleted_repo(
     db: &DatabaseConnection,
     repos: &Repositories,
@@ -838,57 +842,36 @@ pub async fn restore_deleted_repo(
     let now = chrono::Utc::now().timestamp();
 
     // Restoring touches the library row, archived content, HEAD, the owner
-    // membership, the archive and the trash entry. They all belong to one state
-    // transition: a failure at any point must leave the library in the trash so
-    // the restore can be retried, never half resurrected.
+    // membership, the snapshot, the archive and the trash entry. They all belong
+    // to one state transition: a failure at any point must leave the library in
+    // the trash so the restore can be retried, never half resurrected.
     let txn = db.begin().await?;
 
-    // Re-insert the library if it is not already present (INSERT OR IGNORE
-    // semantics: a previous restore attempt may have stopped after writing it).
-    let repo_model = repo::ActiveModel {
-        id: Set(trashed.repo_id.clone()),
-        name: Set(trashed.repo_name.clone()),
-        description: Set(String::new()),
-        owner_id: Set(trashed.owner_id),
-        encrypted: Set(0i8),
-        enc_version: Set(0i8),
-        magic: Set(None),
-        random_key: Set(None),
-        salt: Set(String::new()),
-        pwd_hash: Set(None),
-        pwd_hash_algo: Set(None),
-        pwd_hash_params: Set(None),
-        head_commit_id: Set(None),
-        permission: Set("rw".to_string()),
-        created_at: Set(now),
-        updated_at: Set(now),
-        size: Set(trashed.size),
-        repo_version: Set(1i32),
-        history_limit: Set(0),
-        history_ttl_days: Set(0),
-        visibility: Set("private".to_string()),
+    let Some(snapshot) = crate::fs::core::repo_snapshot::load(&txn, &trashed.repo_id).await? else {
+        txn.rollback().await?;
+        return Err(AppError::Conflict(
+            "This library was deleted by an older version and has no restorable snapshot. \
+             Restore it from a backup or use the offline repair tool."
+                .into(),
+        ));
     };
-    match repo::Entity::insert(repo_model)
-        .on_conflict(
-            sea_orm::sea_query::OnConflict::column(repo::Column::Id)
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec(&txn)
-        .await
-    {
-        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
-        Err(e) => return Err(e.into()),
-    }
+
+    // Re-insert the library attributes (encryption material, description,
+    // visibility, history policy...) and its restore-scoped rows. INSERT OR
+    // IGNORE keeps this idempotent if a previous attempt already wrote the repo
+    // row; the transaction still rolls the whole restore back on failure.
+    crate::fs::core::repo_snapshot::restore(&txn, &snapshot).await?;
 
     // The copy, HEAD update, owner membership and archive/trash cleanup all
     // commit together. If the copy fails, the transaction rolls back the repo
     // row too and the archive stays intact for a retry.
     let restored = crate::fs::core::repo_archive::copy_from(&txn, &trashed.repo_id).await?;
 
-    // The recorded head only works if the commit came back with the archive: a
-    // library that had content always has one, so a missing commit is unrecoverable.
-    if let Some(head) = trashed.head_id.as_deref() {
+    // The archived head only works if the commit came back with the content
+    // archive: a library that had content always has one, so a missing commit
+    // means the archive is incomplete and the library must come back empty
+    // rather than point at a commit that does not exist.
+    if let Some(head) = snapshot.head_commit_id() {
         if let Some(archived) = commit::Entity::find()
             .filter(commit::Column::RepoId.eq(&trashed.repo_id))
             .filter(commit::Column::CommitId.eq(head))
@@ -912,6 +895,14 @@ pub async fn restore_deleted_repo(
                 .exec(&txn)
                 .await?;
         } else {
+            repo::Entity::update_many()
+                .filter(repo::Column::Id.eq(&trashed.repo_id))
+                .set(repo::ActiveModel {
+                    head_commit_id: Set(None),
+                    ..Default::default()
+                })
+                .exec(&txn)
+                .await?;
             tracing::warn!(
                 repo_id = %trashed.repo_id,
                 head_commit_id = %head,
@@ -919,6 +910,15 @@ pub async fn restore_deleted_repo(
                  before its content was archived, so it is restored empty"
             );
         }
+    } else {
+        repo::Entity::update_many()
+            .filter(repo::Column::Id.eq(&trashed.repo_id))
+            .set(repo::ActiveModel {
+                head_commit_id: Set(None),
+                ..Default::default()
+            })
+            .exec(&txn)
+            .await?;
     }
 
     tracing::debug!(
@@ -953,6 +953,7 @@ pub async fn restore_deleted_repo(
     }
 
     crate::fs::core::repo_archive::drop_archive(&txn, &trashed.repo_id).await?;
+    crate::fs::core::repo_snapshot::drop_snapshot(&txn, &trashed.repo_id).await?;
     deleted_repo::Entity::delete_by_id(repo_id)
         .exec(&txn)
         .await?;
@@ -995,6 +996,7 @@ pub async fn purge_deleted_repo(
 
     // The archive is the last copy of the library's content.
     crate::fs::core::repo_archive::drop_archive(db, repo_id).await?;
+    crate::fs::core::repo_snapshot::drop_snapshot(db, repo_id).await?;
 
     // File-level trash entries of a library that is gone for good: their table
     // has no foreign key to `repos`, so they would otherwise outlive it.
