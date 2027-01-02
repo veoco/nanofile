@@ -116,6 +116,12 @@ pub async fn attempt(
     row: &email_message::Model,
     now: i64,
 ) -> Result<bool, AppError> {
+    // Defensive gate in front of every caller: a paused, switched-off or incomplete
+    // mail subsystem must not put a message on the wire. Without this a manual retry
+    // or a future caller could bypass the readiness check the drainer applies.
+    if !settings.ready() {
+        return Ok(false);
+    }
     // Claiming is what makes a crash mid-send safe, and the lease is what stops a second drain (or a
     // manual retry) from sending the same body twice: the attempt counter alone is not exclusive,
     // because a drain that reads the row after the first claim commits sees the incremented value
@@ -559,7 +565,10 @@ mod tests {
 
         // The row decrypts with the same secret it was encrypted with; a
         // different secret is what an operator sees after rotating it.
-        let settings = super::super::settings::EmailSettings::from_config(&Default::default());
+        let mut settings = super::super::settings::EmailSettings::from_config(&Default::default());
+        settings.enabled = true;
+        settings.host = "127.0.0.1".to_string();
+        settings.from_address = "nanofile@example.com".to_string();
         let delivered = attempt(
             &repos,
             &TokenCipher::from_master_key(b"another-secret"),
@@ -585,6 +594,75 @@ mod tests {
             "the reason has to name the actual problem: {:?}",
             after.last_error
         );
+    }
+
+    /// The attempt gate: a paused or switched-off subsystem must not claim a row or open an
+    /// SMTP connection, even when a caller reaches `attempt` directly. Once ready, the same row
+    /// is claimed and attempted normally.
+    #[tokio::test]
+    async fn a_paused_or_disabled_attempt_does_not_claim_or_send() {
+        let repos = repos().await;
+        let row = enqueue(
+            &repos,
+            &cipher(),
+            "test",
+            "a@example.com",
+            None,
+            "s",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+
+        let mut settings = super::super::settings::EmailSettings::from_config(&Default::default());
+        settings.enabled = true;
+        settings.host = "127.0.0.1".to_string();
+        settings.port = 1;
+        settings.from_address = "nanofile@example.com".to_string();
+        settings.max_attempts = 1;
+        settings.timeout_secs = 1;
+        settings.tls = super::super::settings::TlsMode::None;
+
+        for (label, paused, enabled) in [("paused", true, true), ("disabled", false, false)] {
+            settings.paused = paused;
+            settings.enabled = enabled;
+            assert!(
+                !attempt(&repos, &cipher(), &settings, "localhost", &row, 100)
+                    .await
+                    .unwrap(),
+                "{label} mail must not deliver"
+            );
+            let after = repos
+                .email_message
+                .find_by_id(row.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(after.status, Status::Pending.id(), "{label}");
+            assert_eq!(after.attempts, 0, "{label} must not claim the row");
+            assert_eq!(after.lease_until, None, "{label}");
+            assert!(after.body_enc.is_some(), "{label}");
+            assert_eq!(after.last_error, None, "{label}");
+        }
+
+        // Ready again: the gate lets the attempt through, which claims and then fails
+        // against the closed port.
+        settings.paused = false;
+        settings.enabled = true;
+        assert!(
+            !attempt(&repos, &cipher(), &settings, "localhost", &row, 100)
+                .await
+                .unwrap()
+        );
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.attempts, 1, "a ready attempt claims the row");
+        assert_eq!(after.status, Status::Failed.id());
     }
 
     #[tokio::test]

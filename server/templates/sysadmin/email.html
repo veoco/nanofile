@@ -215,6 +215,7 @@
         </div>
         <div class="nf-prow-act">
             {% if m.can_retry %}
+            {% if ready %}
             <form action="/sysadmin/email/{{ m.id }}/retry/" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="status" value="{{ status_filter }}">
@@ -224,6 +225,16 @@
                     <span class="hidden sm:inline">{{ t.tr("admin.email_retry") }}</span>
                 </button>
             </form>
+            {% else %}
+            {# Delivery is paused, off or incomplete: a retry is refused, so the
+               control is shown disabled with the reason instead of pretending. #}
+            <button type="button" class="btn btn-line btn-sm" disabled
+                    title="{{ t.tr("admin.email_retry_blocked") }}"
+                    aria-label="{{ t.tr("admin.email_retry_blocked") }}">
+                {{ icons::icon_refresh("w-3.5 h-3.5") }}
+                <span class="hidden sm:inline">{{ t.tr("admin.email_retry") }}</span>
+            </button>
+            {% endif %}
             {% endif %}
             <form action="/sysadmin/email/{{ m.id }}/delete/" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

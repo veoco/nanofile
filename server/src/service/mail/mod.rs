@@ -7,10 +7,17 @@
 //! * [`transport`] — SMTP with mandatory certificate validation.
 //! * [`detect`] — whether a login is from an unused device or browser.
 //!
-//! Nothing here can fail a request: notifications are queued and sent in the
-//! background, and a delivery failure is recorded on the queue row and in the log.
-//! While [`Mailer::ready`] is false nothing is minted, queued or sent, which keeps
-//! the password-reset flow honest; a reset link is never stored in the clear.
+//! Notifications are queued and sent in the background, and a delivery failure is
+//! recorded on the queue row and in the log. The two explicit operations can fail
+//! the request that calls them: open registration reports a queueing failure so it
+//! can roll back, and the admin test message returns the first attempt's result.
+//! While [`Mailer::ready`] is false nothing is minted, queued, sent or retried,
+//! which keeps the password-reset flow honest; a reset link is never stored in
+//! the clear.
+//!
+//! Delivery is SMTP only: there is no file/`.eml` transport, no HTTP send mode and
+//! no outbound webhook. The admin test message goes through the same SMTP path as
+//! every other message.
 
 pub mod admin;
 pub mod detect;
@@ -193,22 +200,8 @@ impl Mailer {
     /// answer, while notifications are queued because a login must not wait on SMTP.
     pub async fn send_test(&self, to: &str, language: Option<&str>) -> Result<(), AppError> {
         let settings = self.settings();
-        if !settings.enabled {
-            return Err(AppError::BadRequest(
-                "outbound mail is switched off ([email] enabled)".to_string(),
-            ));
-        }
-        if settings.paused {
-            return Err(AppError::BadRequest(
-                "delivery is paused in the email settings".to_string(),
-            ));
-        }
-        let missing = settings.missing();
-        if !missing.is_empty() {
-            return Err(AppError::BadRequest(format!(
-                "the email settings are incomplete: {}",
-                missing.join(", ")
-            )));
+        if !settings.ready() {
+            return Err(AppError::BadRequest(not_ready_reason(&settings)));
         }
         if !settings::is_valid_address(to) {
             return Err(AppError::BadRequest(format!(
@@ -507,8 +500,20 @@ impl Mailer {
     }
 
     /// Put a failed message back in the queue and try it once.
+    ///
+    /// Refused while outbound mail is not ready — switched off, paused, or missing
+    /// SMTP settings — with the row left exactly as it was. The pause switch is a
+    /// delivery kill switch, so a manual retry must not bypass it; resume delivery
+    /// first and then retry. A requeued row is attempted immediately under the same
+    /// readiness check as any other delivery.
     pub async fn retry(&self, id: i32) -> Result<bool, AppError> {
         let settings = self.settings();
+        if !settings.ready() {
+            return Err(AppError::BadRequest(format!(
+                "cannot retry outbound mail: {}",
+                not_ready_reason(&settings)
+            )));
+        }
         let now = chrono::Utc::now().timestamp();
         if !self.repos.email_message.requeue(id, now).await? {
             return Ok(false);
@@ -568,6 +573,19 @@ impl Mailer {
         )
         .await
     }
+}
+
+/// Why outbound mail is not ready right now, as an actionable sentence for the
+/// admin UI and the startup diagnostics.
+fn not_ready_reason(settings: &EmailSettings) -> String {
+    if !settings.enabled {
+        return "outbound mail is switched off ([email] enabled)".to_string();
+    }
+    if settings.paused {
+        return "delivery is paused in the email settings".to_string();
+    }
+    let missing = settings.missing();
+    format!("the email settings are incomplete: {}", missing.join(", "))
 }
 
 #[cfg(test)]
@@ -712,6 +730,138 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A paused subsystem refuses the admin probe before it writes a queue row.
+    #[tokio::test]
+    async fn a_paused_test_message_is_refused_without_queueing() {
+        let mut config = ready_config();
+        config.email.paused = true;
+        let (repos, mailer) = mailer_with(config).await;
+        let error = mailer
+            .send_test("admin@example.com", Some("en"))
+            .await
+            .expect_err("paused mail cannot send a test");
+        assert!(error.to_string().contains("paused"), "{error}");
+        assert!(
+            repos
+                .email_message
+                .list_recent(10, None)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a refused test message leaves no queue row"
+        );
+    }
+
+    /// AUD-OPS-02: a manual retry from the outbox is a delivery action and must obey the same
+    /// readiness gate as new mail. Paused, switched off and incomplete settings each refuse the
+    /// retry with an actionable reason and leave the failed row untouched; once delivery is
+    /// ready again the same retry requeues and attempts the row.
+    #[tokio::test]
+    async fn retry_is_refused_while_mail_is_paused_disabled_or_incomplete() {
+        let mut config = ready_config();
+        config.email.max_attempts = 1;
+        let (repos, mailer, runtime) = mailer_with_handle(config).await;
+
+        // Port 1 refuses the connection: the probe fails on its first attempt and, with a
+        // single allowed attempt, is a terminal failed row with its body retained.
+        let error = mailer
+            .send_test("admin@example.com", Some("en"))
+            .await
+            .expect_err("nothing listens on port 1");
+        assert!(!error.to_string().is_empty());
+        let row = repos
+            .email_message
+            .list_recent(10, None)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(row.status, Status::Failed.id());
+        assert_eq!(row.attempts, 1);
+        assert!(row.body_enc.is_some());
+
+        // Paused: refused, row untouched.
+        let mut paused = ready_config();
+        paused.email.max_attempts = 1;
+        paused.email.paused = true;
+        runtime.replace(paused);
+        let error = mailer
+            .retry(row.id)
+            .await
+            .expect_err("paused delivery must refuse a manual retry");
+        assert!(error.to_string().contains("paused"), "{error}");
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Failed.id());
+        assert_eq!(after.attempts, 1);
+        assert!(after.body_enc.is_some());
+        assert!(after.last_error.is_some());
+
+        // Switched off with complete SMTP settings: the pause switch is not the only gate.
+        let mut disabled = ready_config();
+        disabled.email.max_attempts = 1;
+        disabled.email.enabled = false;
+        runtime.replace(disabled);
+        let error = mailer
+            .retry(row.id)
+            .await
+            .expect_err("disabled delivery must refuse a manual retry");
+        assert!(error.to_string().contains("switched off"), "{error}");
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Failed.id());
+        assert_eq!(after.attempts, 1);
+
+        // Missing settings: also a refusal rather than an attempted connection.
+        let mut incomplete = ready_config();
+        incomplete.email.max_attempts = 1;
+        incomplete.email.host.clear();
+        runtime.replace(incomplete);
+        let error = mailer
+            .retry(row.id)
+            .await
+            .expect_err("incomplete delivery must refuse a manual retry");
+        assert!(error.to_string().contains("incomplete"), "{error}");
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Failed.id());
+        assert_eq!(after.attempts, 1);
+
+        // Resume delivery: the same retry requeues and attempts the row again.
+        let mut resumed = ready_config();
+        resumed.email.max_attempts = 1;
+        runtime.replace(resumed);
+        assert!(
+            mailer
+                .retry(row.id)
+                .await
+                .expect("a ready subsystem accepts the retry"),
+            "a failed row is requeued and attempted once delivery is ready"
+        );
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after.attempts, 2,
+            "the resumed retry was actually attempted"
+        );
+        assert_eq!(after.status, Status::Failed.id());
     }
 
     /// Queueing a message wakes the outbox worker, so a notification is delivered

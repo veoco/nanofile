@@ -310,12 +310,21 @@ pub async fn retry_message(
     crate::ui::require_admin_csrf(&state, &user, &form)?;
     let query = query_from(&form);
 
-    if state.mail.retry(id).await? {
-        return Ok((
-            StatusCode::FOUND,
-            [("Location", "/sysadmin/email/?action=retried")],
-        )
-            .into_response());
+    match state.mail.retry(id).await {
+        Ok(true) => {
+            return Ok((
+                StatusCode::FOUND,
+                [("Location", "/sysadmin/email/?action=retried")],
+            )
+                .into_response());
+        }
+        Ok(false) => {}
+        Err(e) => {
+            // Paused/disabled/incomplete delivery is a refusal, not a server error:
+            // show the reason on the page and leave the row untouched.
+            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            return render_page(&state, &user, &query, Some(msg), None, None).await;
+        }
     }
     let msg = I18n::get(user.language.as_deref())
         .tr("admin.email_not_retryable")
