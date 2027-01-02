@@ -111,12 +111,17 @@ once the helper is available.
 
 ## Email
 
-**Mail is not going out.** Check that `email.enabled` is on and the SMTP fields are
-right, then send a test message from **Email Management**. See
-[Email notifications](/guide/configure/email).
+**Mail is not going out.** Check that `email.enabled` is on, `email.paused` is off
+and the SMTP fields are complete, then send a test message from **Email
+Management**. While any of these is not ready nothing is queued or sent; test
+messages and manual retries are refused, and messages already in the outbox wait.
+See [Email notifications](/guide/configure/email).
 
-**Messages stay failed.** Read the failure in the email queue; a message is retried
-up to `email.max_attempts` and then stays failed until you retry or delete it.
+**Messages stay failed.** Read the failure in the email queue. A notification is
+retried with a growing delay up to `email.max_attempts` and then stays failed
+until you retry or delete it; a test message is attempted once and is `failed`
+immediately. A manual retry is refused while delivery is switched off, paused or
+incomplete — resume delivery first.
 
 **Open registration returns 404.** Open registration requires working mail. While
 outbound mail is off, paused or incomplete, the registration page answers 404 and the
