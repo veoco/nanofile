@@ -81,6 +81,11 @@ enum Command {
         /// Create a regular (non-admin) user
         #[arg(long, default_value_t = false)]
         regular: bool,
+        /// Bypass the configured password policy (auth.password_min_length /
+        /// auth.require_strong_password) for this account. Not recommended: a weak
+        /// administrator password is a security risk.
+        #[arg(long, default_value_t = false)]
+        ignore_password_policy: bool,
     },
     /// Migrate the legacy flat block layout (`blocks/<2hex>/<id>`) to the
     /// per-library layout (automatic at startup; `--dry-run` pre-flights the copy).
@@ -741,6 +746,7 @@ fn main() -> anyhow::Result<()> {
             password_stdin,
             password_file,
             regular,
+            ignore_password_policy,
         } => {
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async move {
@@ -754,6 +760,7 @@ fn main() -> anyhow::Result<()> {
                     password_stdin,
                     password_file,
                     regular,
+                    ignore_password_policy,
                 )
                 .await
             })
@@ -1462,6 +1469,7 @@ async fn adduser(
     password_stdin: bool,
     password_file: Option<PathBuf>,
     regular: bool,
+    ignore_password_policy: bool,
 ) -> anyhow::Result<()> {
     use infra::entity::user;
 
@@ -1496,6 +1504,24 @@ async fn adduser(
         }
         (None, false, None) => rpassword::prompt_password("password: ")?,
     };
+
+    // The CLI is not a password-policy back door: creating an administrator with
+    // a one-character password must be a deliberate, visible exception.
+    if ignore_password_policy {
+        eprintln!(
+            "warning: --ignore-password-policy bypasses auth.password_min_length and \
+             auth.require_strong_password; this account may be easier to compromise"
+        );
+    } else if let Err(message) = server::service::auth::password::validate_password(
+        &password,
+        config.auth.password_min_length,
+        config.auth.require_strong_password,
+    ) {
+        anyhow::bail!(
+            "password rejected by the configured password policy: {message}\nPass \
+             --ignore-password-policy to create this account anyway (not recommended)."
+        );
+    }
 
     let exists = user::Entity::find()
         .filter(user::Column::Email.eq(&email))

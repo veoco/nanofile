@@ -1,9 +1,24 @@
 use std::sync::Arc;
 
+use tokio::sync::Mutex;
+
 use crate::repository::Repositories;
 use crate::repository::user::UserAccountUpdate;
 use base::error::AppError;
 use infra::entity::user;
+
+/// Serializes administrator account mutations so the "at least one active
+/// administrator remains" check and the write it guards cannot interleave.
+///
+/// The server is single-instance (see the data-directory lock); this closes the
+/// race between two concurrent demotions/deletions inside that process.
+static ADMIN_MUTATION_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// An account that can actually administer the server: administrator, active
+/// and email-verified. An unverified or deactivated administrator cannot sign in.
+fn is_active_admin(user: &user::Model) -> bool {
+    user.is_admin && user.is_active && user.email_verified
+}
 
 #[derive(serde::Serialize)]
 pub struct UserAdminInfo {
@@ -243,6 +258,7 @@ impl AdminUserService {
         user_id: i32,
         update: AdminUserUpdate,
     ) -> Result<UserAdminInfo, AppError> {
+        let _guard = ADMIN_MUTATION_LOCK.lock().await;
         let old = self
             .repos
             .user
@@ -260,11 +276,25 @@ impl AdminUserService {
             ));
         }
 
+        // Never let the last usable administrator demote or deactivate itself
+        // (or be demoted/deactivated by anyone): with zero active admins there is
+        // no way back in through the application.
+        let was_admin = is_active_admin(&old);
+        let stays_admin = update.is_admin && update.is_active && old.email_verified;
+        if was_admin && !stays_admin && self.active_admin_count().await? <= 1 {
+            return Err(AppError::BadRequest(
+                "cannot remove the last active administrator; promote or activate another \
+                 administrator first"
+                    .into(),
+            ));
+        }
+
         // Deactivating an account is a revocation, not just a flag: keeping the
         // rows would let every old session, sync token and API key work again as
         // soon as the account is re-enabled, and an unused reset link would keep
         // offering account takeover for the rest of its TTL.
         let was_active = old.is_active;
+        let password_changed = update.password_hash.is_some();
 
         let updated = self
             .repos
@@ -284,15 +314,12 @@ impl AdminUserService {
 
         // Deactivating an account must revoke the anonymous links it created immediately.
         crate::service::sharing::share::invalidate_link_creator_cache(user_id, None);
-        // The token-only endpoints (`/blks/`, `/upload-blks-api/`) authenticate
-        // with an in-memory capability rather than a session; without this an
-        // already-minted URL would keep working for its remaining TTL.
-        if !updated.is_active
-            && let Some(manager) = &self.token_manager
-        {
-            manager.revoke_user(user_id);
-        }
-        if was_active && !updated.is_active {
+        // An administrator changing (or resetting) a password must invalidate every
+        // old credential of that account, just like a self-service password change
+        // or a reset link does: otherwise a stolen session, API key or sync token
+        // outlives the remediation. Deactivation is a revocation too. Both run only
+        // after the transaction committed, so a rejected update never revokes anything.
+        if password_changed || (was_active && !updated.is_active) {
             crate::service::auth::token::revoke_all_credentials(
                 &self.repos,
                 self.token_manager.as_ref(),
@@ -307,6 +334,20 @@ impl AdminUserService {
     }
 
     pub async fn delete_user(&self, user_id: i32) -> Result<(), AppError> {
+        let _guard = ADMIN_MUTATION_LOCK.lock().await;
+        let target = self
+            .repos
+            .user
+            .find_by_id(user_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("user not found".into()))?;
+        if is_active_admin(&target) && self.active_admin_count().await? <= 1 {
+            return Err(AppError::BadRequest(
+                "cannot delete the last active administrator; promote or activate another \
+                 administrator first"
+                    .into(),
+            ));
+        }
         // Deleting the owner of a shared/public library would cascade the rows
         // away and silently revoke every recipient. Require the administrator to
         // revoke the sharing first, which also makes the intent explicit.
@@ -315,10 +356,33 @@ impl AdminUserService {
                 "revoke the library sharing before deleting this account".into(),
             ));
         }
+        // Revoke explicitly before the account row and its foreign-key children
+        // disappear: the database cascade covers the token tables, but the shared
+        // revocation entry point also clears in-memory capabilities and the other
+        // credential families that are not keyed by user id in SQL.
+        crate::service::auth::token::revoke_all_credentials(
+            &self.repos,
+            self.token_manager.as_ref(),
+            user_id,
+            None,
+        )
+        .await?;
         // Drop cached link-authorization decisions before this account's rows disappear.
         crate::service::sharing::share::invalidate_link_creator_cache(user_id, None);
         self.repos.user.delete_user(user_id).await?;
         Ok(())
+    }
+
+    /// Number of accounts that can currently sign in as an administrator.
+    async fn active_admin_count(&self) -> Result<usize, AppError> {
+        Ok(self
+            .repos
+            .user
+            .find_all()
+            .await?
+            .iter()
+            .filter(|user| is_active_admin(user))
+            .count())
     }
 
     /// Whether the account owns at least one library whose visibility is not
