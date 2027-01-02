@@ -139,6 +139,7 @@ REST 接口只描述一次，形式是一份 OpenAPI 3.1 契约。[交互式参�
 - 搜索按用户每分钟限流（`auth.search_max_per_minute`）；登录失败触发按地址的锁定（`auth.max_login_attempts`）。
 - 分页默认值与上限见各接口。`search` 默认每页 10 条、最多 100；`search-file` 总共最多 200 条；动态默认 25 条；回收站默认 50 条。
 - API 与传输路由按 `server.cors_allowed_origins`（默认站点 URL）应答 CORS。WebDAV 刻意不套 CORS 层。
+- 跨源浏览器调用使用 bearer 账号令牌或 API key 认证；服务端不发送 `Access-Control-Allow-Credentials`，预检也不允许 `X-CSRFToken`，且会话 Cookie 为 `SameSite=Lax`，因此跨源页面不能使用“会话 Cookie + CSRF”模式。
 
 ## 与 Seafile 的关系
 

@@ -215,7 +215,11 @@ Two shapes are special:
   in total; the activity feed defaults to 25; the trash defaults to 50.
 - CORS is answered for the origins in `server.cors_allowed_origins` (the site
   URL by default) on the API and transfer routes. WebDAV deliberately does not
-  get the CORS layer.
+  get the CORS layer. Cross-origin browser calls authenticate with a bearer
+  account token or API key; the server does not send
+  `Access-Control-Allow-Credentials`, does not allow `X-CSRFToken` in
+  preflight, and the session cookie is `SameSite=Lax`, so a cross-origin page
+  cannot use a cookie session together with CSRF protection.
 
 ## Compatibility with Seafile
 
