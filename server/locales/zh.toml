@@ -1223,7 +1223,7 @@ admin.email_clear_confirm = "从日志中删除所有已送达和已失败的邮
 admin.email_smtp_title = "SMTP 设置"
 
 admin.email_queue_title = "邮件日志"
-admin.email_queue_desc = "最新的在前。持续失败的邮件会按递增间隔重试，超过次数后标记为失败。"
+admin.email_queue_desc = "最新的在前。通知类邮件失败后会按递增间隔重试，超过次数后标记为失败；测试邮件只尝试一次，修复投递后可在此手动重试。"
 admin.email_queue_empty = "暂无邮件"
 admin.email_queue_empty_hint = "还没有发送过邮件，或日志已被清空与清理。"
 admin.email_filter_all = "全部"

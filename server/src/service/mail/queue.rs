@@ -211,8 +211,18 @@ pub async fn attempt(
             Ok(true)
         }
         Some(error) => {
-            let next = (attempt_no < settings.max_attempts as i32)
-                .then(|| next_attempt_at(now, attempt_no));
+            // The admin test message is an interactive probe: `send_test` reports the
+            // first failure straight back to the page, so a test row gets exactly one
+            // automatic attempt. Retrying it in the background would make the page say
+            // "failed" while the row was still pending and could still deliver later.
+            // Notifications keep the configured attempt budget; both kinds can be put
+            // back in the queue by hand once they are failed.
+            let max_attempts = if row.kind == super::MailKind::Test.id() {
+                1
+            } else {
+                settings.max_attempts as i32
+            };
+            let next = (attempt_no < max_attempts).then(|| next_attempt_at(now, attempt_no));
             let applied = repos
                 .email_message
                 .mark_attempt_failed(row.id, attempt_no, next, &error)
@@ -751,7 +761,7 @@ mod tests {
         let row = enqueue(
             &repos,
             &cipher,
-            "test",
+            "new_login",
             "a@example.com",
             None,
             "s",
@@ -794,6 +804,128 @@ mod tests {
             .unwrap();
         assert_eq!(after.status, Status::Failed.id());
         assert_eq!(after.attempts, 2);
+    }
+
+    /// AUD-OPS-04: the admin test message is a one-shot probe even when notifications
+    /// are configured to retry. Its first failure is the terminal row the page reports,
+    /// while a notification in the same drain still follows `max_attempts`.
+    #[tokio::test]
+    async fn a_test_message_is_one_shot_while_notifications_keep_their_retries() {
+        let repos = repos().await;
+        let cipher = cipher();
+        let mut settings = super::super::settings::EmailSettings::from_config(&Default::default());
+        settings.enabled = true;
+        settings.host = "127.0.0.1".to_string();
+        settings.port = 1;
+        settings.from_address = "nanofile@example.com".to_string();
+        settings.timeout_secs = 1;
+        settings.max_attempts = 3;
+        settings.tls = super::super::settings::TlsMode::None;
+
+        let test_row = enqueue(
+            &repos,
+            &cipher,
+            "test",
+            "admin@example.com",
+            None,
+            "test",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+        let notify_row = enqueue(
+            &repos,
+            &cipher,
+            "new_login",
+            "user@example.com",
+            Some(1),
+            "sign-in",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+
+        let report = drain(&repos, &cipher, &settings, "localhost", 100)
+            .await
+            .unwrap();
+        assert_eq!(
+            report.failed, 1,
+            "the test row is terminal after one failure"
+        );
+        assert_eq!(
+            report.retried, 1,
+            "the notification is scheduled for a retry"
+        );
+
+        let test_after = repos
+            .email_message
+            .find_by_id(test_row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(test_after.status, Status::Failed.id());
+        assert_eq!(test_after.attempts, 1);
+        assert_eq!(
+            test_after.next_attempt_at, 0,
+            "no automatic retry is pending"
+        );
+        assert!(test_after.last_error.is_some());
+        assert!(
+            test_after.body_enc.is_some(),
+            "a manual retry can still send it"
+        );
+
+        let notify_after = repos
+            .email_message
+            .find_by_id(notify_row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(notify_after.status, Status::Pending.id());
+        assert_eq!(notify_after.attempts, 1);
+        assert!(notify_after.next_attempt_at > 100);
+
+        // At the notification's retry time only the notification is attempted; the
+        // failed test row is not resurrected by the drainer.
+        let report = drain(
+            &repos,
+            &cipher,
+            &settings,
+            "localhost",
+            notify_after.next_attempt_at,
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.attempted(), 1);
+        assert_eq!(report.retried, 1);
+        let test_after = repos
+            .email_message
+            .find_by_id(test_row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            test_after.attempts, 1,
+            "the failed test row was not retried"
+        );
+
+        // A manual retry is an explicit requeue and gets one new attempt; it is again
+        // terminal after that single failure.
+        assert!(repos.email_message.requeue(test_row.id, 140).await.unwrap());
+        let report = drain(&repos, &cipher, &settings, "localhost", 140)
+            .await
+            .unwrap();
+        assert_eq!(report.failed, 1);
+        let test_after = repos
+            .email_message
+            .find_by_id(test_row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(test_after.status, Status::Failed.id());
+        assert_eq!(test_after.attempts, 2);
     }
 
     #[tokio::test]

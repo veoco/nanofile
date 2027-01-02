@@ -1229,7 +1229,7 @@ admin.email_clear_confirm = "Delete every delivered and failed message from the 
 admin.email_smtp_title = "SMTP settings"
 
 admin.email_queue_title = "Message log"
-admin.email_queue_desc = "Newest first. A message that keeps failing is retried with a growing delay, then marked failed."
+admin.email_queue_desc = "Newest first. A failing notification is retried with a growing delay, then marked failed. Test messages are attempted once; retry them by hand after fixing delivery."
 admin.email_queue_empty = "No messages"
 admin.email_queue_empty_hint = "Nothing has been sent yet, or the log has been cleared and pruned."
 admin.email_filter_all = "All"

@@ -198,6 +198,10 @@ impl Mailer {
     ///
     /// The only synchronous send: an administrator clicking "send test" waits for this
     /// answer, while notifications are queued because a login must not wait on SMTP.
+    /// A test message is attempted once: its first failure is terminal and reported
+    /// here, matching the failed row the outbox shows. The administrator can retry the
+    /// row by hand after fixing the relay. Notifications keep the configured retry
+    /// budget instead.
     pub async fn send_test(&self, to: &str, language: Option<&str>) -> Result<(), AppError> {
         let settings = self.settings();
         if !settings.ready() {
@@ -231,7 +235,9 @@ impl Mailer {
         if delivered {
             return Ok(());
         }
-        // Report the recorded reason rather than a generic failure.
+        // Report the recorded reason rather than a generic failure. The first failure
+        // is terminal for a test row (see `queue::attempt`), so this error and the
+        // outbox row agree; a manual retry remains available from the outbox.
         let reason = self
             .repos
             .email_message
@@ -239,7 +245,9 @@ impl Mailer {
             .await?
             .and_then(|row| row.last_error)
             .unwrap_or_else(|| "delivery failed".to_string());
-        Err(AppError::BadRequest(reason))
+        Err(AppError::BadRequest(format!(
+            "the test message could not be delivered and is not retried automatically: {reason}"
+        )))
     }
 
     /// Queue a notification and try to deliver it in the background.
@@ -942,6 +950,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(after.attempts, 1, "resuming claims the pending row");
+    }
+
+    /// AUD-OPS-04: when the test message fails on its first attempt the page's error
+    /// and the outbox row agree — the row is terminal `failed` immediately even when
+    /// notifications are configured with a larger retry budget, and no worker retries
+    /// it later. The administrator can still requeue it by hand.
+    #[tokio::test]
+    async fn a_test_message_fails_terminally_on_its_first_attempt() {
+        let mut config = ready_config();
+        config.email.max_attempts = 3;
+        let (repos, mailer) = mailer_with(config).await;
+
+        let error = mailer
+            .send_test("admin@example.com", Some("en"))
+            .await
+            .expect_err("nothing listens on port 1");
+        assert!(
+            error.to_string().contains("not retried automatically"),
+            "the error must say the first failure is final: {error}"
+        );
+
+        let rows = repos.email_message.list_recent(10, None).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, Status::Failed.id());
+        assert_eq!(rows[0].attempts, 1);
+        assert_eq!(rows[0].next_attempt_at, 0, "no retry is scheduled");
+        assert!(
+            rows[0].body_enc.is_some(),
+            "a manual retry can still send it"
+        );
+
+        // The background drainer does not pick the terminal test row up again.
+        let report = mailer.drain_once().await.unwrap();
+        assert_eq!(report.attempted(), 0);
+        let after = repos
+            .email_message
+            .find_by_id(rows[0].id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.attempts, 1);
+        assert_eq!(after.status, Status::Failed.id());
     }
 
     /// Queueing a message wakes the outbox worker, so a notification is delivered
