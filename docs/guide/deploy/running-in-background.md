@@ -35,6 +35,13 @@ Whichever you pick, these hold:
   configuration and the data directories.
 - **Logs go to stdout by default** (headless runs), so journald or launchd can
   collect them; use `[logging]` to write a file instead.
+- **One server process per data directory.** The server takes an OS-level
+  exclusive lock on `.nanofile.lock` beside the database; a second server against
+  the same directory refuses to start with a clear error before touching
+  migrations or the listener. Do not share one data directory or SQLite database
+  between containers or replicas; give each deployment its own. Short maintenance
+  commands (`adduser`, `gc`, ...) do not take this lock, so stop the server before
+  manual maintenance that writes data.
 
 ## Linux: systemd
 

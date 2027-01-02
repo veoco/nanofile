@@ -22,6 +22,7 @@ description: 用 systemd、launchd 或容器重启策略运行 Nanofile。
 - **release 构建没有主密钥会拒绝启动**，所以要让服务进程能读到 `server.secret_key`（配置文件，或 `NANOFILE_SERVER_SECRET_KEY`）。
 - **不要用 root 跑。** 建一个专用用户，让它对配置与数据目录可读写即可。
 - **日志默认去 stdout**（无头运行），因此交给 journald 或 launchd 收集就行；想写文件用 `[logging]`。
+- **每个数据目录只运行一个服务进程。** 服务进程会在数据库旁的 `.nanofile.lock` 上取得操作系统级排他锁；同一目录上的第二个服务进程会在迁移或绑定端口之前以明确错误拒绝启动。不要用容器或副本共享同一个数据目录或 SQLite 数据库，每个部署使用自己的目录。`adduser`、`gc` 等短时维护命令不取得该锁，所以会写数据的手工维护前请先停掉服务。
 
 ## Linux：systemd {#linux-systemd}
 
