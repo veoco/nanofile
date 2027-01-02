@@ -705,6 +705,20 @@ async fn the_registry_reads_the_last_verdict_back_after_a_restart() {
         row.contains("Removed 3 expired tokens"),
         "and the job's own report: {row}"
     );
+    assert!(
+        !row.contains("data-counter"),
+        "the lifetime counters belong to the running process and start empty after a restart: {row}"
+    );
+    assert!(
+        !row.contains("ms</span>"),
+        "the last duration is a process-lifetime value, so it is blank after a restart: {row}"
+    );
+    // The counters heading names their scope so the empty section and the
+    // restored last run cannot be misread as a persistent total.
+    assert_eq!(
+        server::i18n::I18n::get(Some("en")).tr("admin.detail_counters"),
+        "Totals (since this process started)"
+    );
 }
 
 /// Triggering a job answers the browser with the page its button lives on,

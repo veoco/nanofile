@@ -707,7 +707,9 @@ impl TaskSystem {
         );
     }
 
-    /// Fold one finished run into the job's lifetime counters.
+    /// Fold one finished run into the job's lifetime counters. These counters
+    /// live only in this process: a restart starts them at zero, while the run
+    /// journal keeps the last verdict and the finished-run history.
     fn record_stats(
         &self,
         key: JobKey,
@@ -996,6 +998,13 @@ impl TaskSystem {
     /// the more recent truth. The window is bounded because this reads recent
     /// history rather than the whole journal, so an older last run is reported as
     /// it was.
+    ///
+    /// Only the last-run fields (`last_run_at`, `last_state`, last message) are
+    /// restored. `run_count`, the success/error counts, `total_processed` and
+    /// `last_duration_ms` are intentionally *not* backfilled: they describe what
+    /// this process has done, and the registry labels them as such. A restarted
+    /// job therefore reads "last run: …" but shows an empty Totals section until
+    /// it runs again.
     pub async fn seed_stats_from_journal(&self) {
         const WINDOW: u64 = 500;
         let Some(journal) = self.journal() else {
