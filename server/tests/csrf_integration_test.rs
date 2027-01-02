@@ -294,6 +294,197 @@ async fn test_minting_get_endpoints_require_csrf_for_cookie_sessions() {
     }
 }
 
+async fn create_dir_via_api(base_url: &str, api_token: &str, repo_id: &str, path: &str) {
+    let resp = reqwest::Client::new()
+        .post(format!("{base_url}/api2/repos/{repo_id}/dir/"))
+        .bearer_auth(api_token)
+        .json(&serde_json::json!({"p": path}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        resp.status().is_success(),
+        "mkdir {path} failed with {}",
+        resp.status()
+    );
+}
+
+async fn repo_count(base_url: &str, api_token: &str) -> usize {
+    let resp = reqwest::Client::new()
+        .get(format!("{base_url}/api2/repos/"))
+        .bearer_auth(api_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "listing libraries failed");
+    resp.json::<serde_json::Value>()
+        .await
+        .unwrap()
+        .as_array()
+        .expect("repo list")
+        .len()
+}
+
+/// AUD-SEC-04: only a real `Token`/`Bearer` credential may skip the CSRF check on
+/// GET-writing handlers. A cookie session carrying a `Basic` (or any other
+/// non-bearer) `Authorization` header still authenticates through the cookie, so
+/// it must present `X-CSRFToken`; otherwise a Basic-style proxy or URL-embedded
+/// credentials would silently bypass CSRF for `sub_repo` and the minting GETs.
+#[tokio::test]
+async fn test_authorization_basic_does_not_exempt_cookie_from_csrf() {
+    let server = TestServer::start().await;
+    create_test_user(server.db.as_ref(), "test@example.com", "password").await;
+    let api_token = get_api_token(&server).await;
+    let repo_id = create_repo_api(&server.base_url, &api_token, "csrf-basic").await;
+    for path in ["/docs", "/docs2", "/docs3"] {
+        create_dir_via_api(&server.base_url, &api_token, &repo_id, path).await;
+    }
+
+    let ui_client = ui_login(&server).await;
+    let sub_repo = format!(
+        "{}/api2/repos/{}/dir/sub_repo/?p=/docs",
+        server.base_url, repo_id
+    );
+    let upload_link = format!("{}/api2/repos/{}/upload-link/", server.base_url, repo_id);
+    let count_before = repo_count(&server.base_url, &api_token).await;
+
+    // Control: a bare cookie has always needed CSRF.
+    let resp = ui_client.get(&sub_repo).send().await.unwrap();
+    assert_eq!(resp.status(), 403, "cookie without CSRF must be rejected");
+
+    // Other Authorization schemes are not credentials to AuthUser: the session
+    // cookie still authenticates, so CSRF is still required.
+    for header in [
+        "Basic dXNlcjpwYXNz",
+        "Negotiate YIIB",
+        "Digest username=test",
+    ] {
+        let resp = ui_client
+            .get(&sub_repo)
+            .header("Authorization", header)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            403,
+            "cookie + {header} without CSRF must be rejected"
+        );
+        assert_eq!(
+            repo_count(&server.base_url, &api_token).await,
+            count_before,
+            "a rejected sub_repo request must not create a library"
+        );
+
+        let resp = ui_client
+            .get(&upload_link)
+            .header("Authorization", header)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            403,
+            "cookie + {header} must not mint an upload link on GET without CSRF"
+        );
+    }
+
+    // An invalid bearer header is rejected by AuthUser with 401 (not a CSRF
+    // bypass), preserving the existing credential-failure answer.
+    for header in ["Bearer definitely-not-a-token", "Bearer", "Token one two"] {
+        let resp = ui_client
+            .get(&sub_repo)
+            .header("Authorization", header)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            resp.status() == 401 || resp.status() == 403,
+            "invalid bearer {header:?} must be rejected, got {}",
+            resp.status()
+        );
+        assert_eq!(
+            repo_count(&server.base_url, &api_token).await,
+            count_before,
+            "a malformed bearer must not create a library"
+        );
+    }
+
+    // A cookie session with its real CSRF token works, even next to a Basic header.
+    let page = ui_client
+        .get(format!("{}/libraries/{}/files", server.base_url, repo_id))
+        .send()
+        .await
+        .unwrap();
+    let html = page.text().await.unwrap_or_default();
+    let csrf = html
+        .split(r#"name="csrf_token" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("page renders a CSRF token")
+        .to_string();
+    let resp = ui_client
+        .get(&sub_repo)
+        .header("Authorization", "Basic dXNlcjpwYXNz")
+        .header("X-CSRFToken", csrf.as_str())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "cookie + Basic + valid CSRF token must be accepted"
+    );
+    assert_eq!(
+        repo_count(&server.base_url, &api_token).await,
+        count_before + 1,
+        "the accepted sub_repo request must create exactly one library"
+    );
+
+    let resp = ui_client
+        .get(&upload_link)
+        .header("Authorization", "Basic dXNlcjpwYXNz")
+        .header("X-CSRFToken", csrf.as_str())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "cookie + Basic + valid CSRF token must mint the upload link"
+    );
+
+    // A real bearer credential does not depend on the cookie and stays exempt.
+    let resp = reqwest::Client::new()
+        .get(format!(
+            "{}/api2/repos/{}/dir/sub_repo/?p=/docs2",
+            server.base_url, repo_id
+        ))
+        .bearer_auth(&api_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "a pure bearer request must not need CSRF"
+    );
+    let resp = ui_client
+        .get(format!(
+            "{}/api2/repos/{}/dir/sub_repo/?p=/docs3",
+            server.base_url, repo_id
+        ))
+        .header("X-CSRFToken", csrf.as_str())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        200,
+        "a cookie session with X-CSRFToken must still work"
+    );
+}
+
 /// No authentication at all is rejected.
 #[tokio::test]
 async fn test_api_no_auth() {

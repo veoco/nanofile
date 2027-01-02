@@ -190,13 +190,22 @@ const BASELINE_CSP: &str = "default-src 'self'; script-src 'self'; \
 /// browser cannot attach a custom header to an `<img>` or `<link>` subresource. A
 /// handler that mutates state while living on `GET` must therefore demand the
 /// token itself, otherwise a cross-site subresource request carrying the victim's
-/// session cookie is enough to perform the write. Bearer-token callers are left
-/// alone: a cross-site request cannot set an `Authorization` header.
+/// session cookie is enough to perform the write.
+///
+/// Only a real `Token`/`Bearer` credential is left alone: `AuthUser` authenticates
+/// with it and never falls back to the cookie, and a cross-site request cannot set
+/// that header. Any other `Authorization` scheme (`Basic`, `Negotiate`, ...), an
+/// empty header or a malformed bearer is *not* such a credential: `AuthUser` may
+/// still authenticate the request through the session cookie, so the cookie must
+/// present its CSRF token.
 pub fn require_csrf_for_cookie_session(
     headers: &axum::http::HeaderMap,
     csrf_secret: &[u8],
 ) -> Result<(), AppError> {
-    if headers.contains_key(axum::http::header::AUTHORIZATION) {
+    if matches!(
+        crate::middleware::auth::bearer_token(headers),
+        crate::middleware::auth::BearerToken::Token(_)
+    ) {
         return Ok(());
     }
     // The same parser authentication uses: a session cookie in a second `Cookie`
@@ -654,6 +663,65 @@ mod csrf_cookie_tests {
     fn a_session_in_a_second_cookie_header_accepts_its_token() {
         let token = crate::middleware::csrf::generate_csrf_token(SECRET, "sess");
         let headers = csrf_headers("sess", Some(&token));
+        assert!(require_csrf_for_cookie_session(&headers, SECRET).is_ok());
+    }
+
+    /// AUD-SEC-04: a non-bearer `Authorization` scheme (Basic, Negotiate, an empty
+    /// header) does not authenticate through `AuthUser`, so it must not exempt a
+    /// cookie session from CSRF.
+    #[test]
+    fn non_bearer_authorization_does_not_exempt_the_cookie_session() {
+        for value in [
+            "Basic dXNlcjpwYXNz",
+            "Negotiate YIIB",
+            "Digest username=user",
+            "",
+            "   ",
+            // A malformed bearer is not a usable credential either: `AuthUser`
+            // rejects it, and the helper must not treat the header as a bypass.
+            "Bearer",
+            "Bearer one two",
+            "Token",
+        ] {
+            let mut headers = csrf_headers("sess", None);
+            headers.insert(
+                "authorization",
+                HeaderValue::from_str(value).expect("header value"),
+            );
+            let result = require_csrf_for_cookie_session(&headers, SECRET);
+            assert!(
+                matches!(result, Err(AppError::Forbidden)),
+                "{value:?} must still require CSRF for a cookie session, got {result:?}"
+            );
+        }
+    }
+
+    /// A real `Token`/`Bearer` credential on the same session passes without
+    /// CSRF, because authentication does not depend on the cookie.
+    #[test]
+    fn real_bearer_credentials_are_exempt() {
+        for value in ["Bearer abc123", "Token abc123", "bearer abc123"] {
+            let mut headers = csrf_headers("sess", None);
+            headers.insert(
+                "authorization",
+                HeaderValue::from_str(value).expect("header value"),
+            );
+            assert!(
+                require_csrf_for_cookie_session(&headers, SECRET).is_ok(),
+                "{value:?} must be exempt"
+            );
+        }
+    }
+
+    /// The cookie still needs a valid CSRF token when a non-bearer header is present.
+    #[test]
+    fn cookie_with_basic_and_valid_csrf_token_passes() {
+        let token = crate::middleware::csrf::generate_csrf_token(SECRET, "sess");
+        let mut headers = csrf_headers("sess", Some(&token));
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Basic dXNlcjpwYXNz"),
+        );
         assert!(require_csrf_for_cookie_session(&headers, SECRET).is_ok());
     }
 }
