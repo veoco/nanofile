@@ -206,8 +206,16 @@ and `--status` reports the marker without touching a block.
 
 ::: danger
 Do not go back to `off` after the conversion: the stored bytes are ciphertext, and
-`off` would serve them as file content. A restore that brings plaintext blocks back
-into a converted store needs the marker removed and the conversion run again.
+`off` would serve them as file content. The server refuses to start in `off` mode
+while the completion marker exists. If the store is known not to contain encrypted
+blocks — after a verified backup — a single start can override that refusal with
+`NANOFILE_STORAGE_ALLOW_UNSAFE_DOWNGRADE=1`, but ciphertext would still be served
+as plaintext. A restore that brings plaintext blocks back into a converted store
+needs the marker removed and the conversion run again.
+
+Key rotation is not available online: the at-rest format carries a single key id
+(`0`) and there is no re-encryption command. Treat the block key as long-lived,
+keep it with the backups, and restore matching blocks and key together.
 :::
 
 ## Related
