@@ -55,6 +55,19 @@ pub async fn security_headers(
         .headers()
         .contains_key(axum::http::header::AUTHORIZATION)
         || cookies::cookie_value(req.headers(), "seahub-session").is_some();
+    // Responses that hand out a credential — or the link carrying a one-time
+    // token — must never be stored by a browser or a shared cache, even though
+    // the request itself carried no credential to trigger the authenticated-API
+    // rule below. These are: POST /api2/auth-token/ (account token, success and
+    // failure), POST/GET /api2/client-sso-link/ (SSO link and its poll, whose
+    // success carries a 180-day apiToken) and GET /seafhttp/repo/{id}/jwt-token
+    // (3-day notification JWT). `/seafhttp/` is not under `/api/`, so the
+    // authenticated-API branch never sees the JWT-token response.
+    let path = req.uri().path();
+    let mints_credentials = path.trim_end_matches('/') == "/api2/auth-token"
+        || path.trim_end_matches('/') == "/api2/client-sso-link"
+        || path.starts_with("/api2/client-sso-link/")
+        || (path.starts_with("/seafhttp/repo/") && path.ends_with("/jwt-token"));
 
     let mut response = next.run(req).await;
     apply_security_headers(
@@ -65,7 +78,17 @@ pub async fn security_headers(
     if is_api_path && had_credentials {
         apply_authenticated_api_cache_headers(response.headers_mut());
     }
+    if mints_credentials {
+        apply_no_store(response.headers_mut());
+    }
     response
+}
+
+/// Keep a credential-minting response out of every cache, including a shared
+/// reverse proxy configured to cache API GETs.
+fn apply_no_store(headers: &mut axum::http::HeaderMap) {
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
 }
 
 /// Keep an authenticated API response out of any shared cache.

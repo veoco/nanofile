@@ -9,6 +9,7 @@ mod common;
 mod account_test;
 mod auth_test;
 mod avatar_test;
+mod cache_headers_test;
 mod credential_api_test;
 mod credential_bulk_test;
 mod credential_page_test;
