@@ -615,6 +615,15 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = config.storage.validate_block_flush() {
         anyhow::bail!("{e}");
     }
+    // A converted store cannot be read in `off` mode: the encrypting wrapper is
+    // absent there, so the stored ciphertext would be served as file bytes.
+    if let Err(e) =
+        server::fs::core::block_encryption_convert::BlockEncryptionConverter::validate_startup_mode(
+            &config,
+        )
+    {
+        anyhow::bail!("{e}");
+    }
 
     let enc_mode = config.storage.block_encryption_mode();
     if enc_mode != infra::storage::encrypting_block_store::BlockEncryptionMode::Off

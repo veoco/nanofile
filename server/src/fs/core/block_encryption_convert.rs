@@ -245,6 +245,54 @@ impl BlockEncryptionConverter {
         }
     }
 
+    /// Refuse a configuration that would serve existing at-rest ciphertext as
+    /// plaintext file content.
+    ///
+    /// Once a store has been converted, `storage.block_encryption_mode = off`
+    /// bypasses every decrypting path and returns the raw bytes. The old behavior
+    /// only logged a warning and started anyway, so a copied config with the mode
+    /// reset could silently corrupt every later read. An explicit override exists
+    /// for an operator who has backed up the store and knows the data is not
+    /// encrypted; it is never enabled implicitly.
+    pub fn validate_startup_mode(config: &infra::config::Config) -> Result<(), String> {
+        let allow = std::env::var("NANOFILE_STORAGE_ALLOW_UNSAFE_DOWNGRADE")
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        Self::validate_startup_mode_with(config, allow)
+    }
+
+    fn validate_startup_mode_with(
+        config: &infra::config::Config,
+        allow_unsafe_downgrade: bool,
+    ) -> Result<(), String> {
+        use infra::storage::encrypting_block_store::BlockEncryptionMode as Mode;
+
+        if config.storage.block_encryption_mode() != Mode::Off {
+            return Ok(());
+        }
+        let block_dir = &config.storage.block_dir;
+        if !Self::is_converted_sync(block_dir) {
+            return Ok(());
+        }
+        if allow_unsafe_downgrade {
+            tracing::warn!(
+                store = %block_dir.display(),
+                "storage.block_encryption_mode = off on a converted block store: continuing \
+                 because NANOFILE_STORAGE_ALLOW_UNSAFE_DOWNGRADE is set. Ciphertext will be \
+                 served as plaintext; restore encrypted-block access before relying on this data."
+            );
+            return Ok(());
+        }
+        Err(format!(
+            "storage.block_encryption_mode = off but the block store at {} was converted to \
+             at-rest ciphertext. Off mode would serve the stored ciphertext as file content. \
+             Set storage.block_encryption_mode back to lazy or on. If the store is known not \
+             to contain encrypted blocks (after a verified backup), set \
+             NANOFILE_STORAGE_ALLOW_UNSAFE_DOWNGRADE=1 to override.",
+            block_dir.display()
+        ))
+    }
+
     /// The marker check for the synchronous startup path, where no runtime is needed.
     fn is_converted_sync(block_dir: &Path) -> bool {
         block_dir.join(Self::MARKER_FILE).exists()
@@ -743,6 +791,36 @@ mod tests {
         assert_eq!(
             BlockEncryptionConverter::startup_mode(&config_with(&block_dir, "off")),
             BlockEncryptionMode::Off
+        );
+    }
+
+    #[tokio::test]
+    async fn off_mode_refuses_a_converted_store_without_an_explicit_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let block_dir = dir.path().join("blocks");
+        std::fs::create_dir_all(&block_dir).unwrap();
+        tokio::fs::write(block_dir.join(".encryption_converted"), b"done")
+            .await
+            .unwrap();
+        let config = config_with(&block_dir, "off");
+
+        let error = BlockEncryptionConverter::validate_startup_mode(&config)
+            .expect_err("off mode must not silently read ciphertext as plaintext");
+        assert!(
+            error.contains("converted to at-rest ciphertext"),
+            "the refusal must explain the downgrade: {error}"
+        );
+        assert!(
+            BlockEncryptionConverter::validate_startup_mode_with(&config, true).is_ok(),
+            "an explicit dangerous override is still possible after a backup"
+        );
+
+        let on_config = config_with(&block_dir, "on");
+        assert!(BlockEncryptionConverter::validate_startup_mode(&on_config).is_ok());
+        let _ = std::fs::remove_file(block_dir.join(".encryption_converted"));
+        assert!(
+            BlockEncryptionConverter::validate_startup_mode(&config).is_ok(),
+            "a fresh store with no conversion marker may still run in off mode"
         );
     }
 }
