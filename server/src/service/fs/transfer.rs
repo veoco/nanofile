@@ -360,24 +360,22 @@ pub(crate) async fn transfer_entry(
     committed?;
 
     // Bookkeeping below is best effort: the tree change is already durable.
-    if dst_existed {
-        if let Some(dst) = &dst_entry {
-            let obj_type = if dst_is_dir { "dir" } else { "file" };
-            activity_log::log_activity(
-                ctx.db,
-                req.repo_id,
-                "delete",
-                obj_type,
-                req.dst_path,
-                req.user_id,
-                None,
-                Some(dst.size),
-                Some(dst.id.as_str()),
-                None,
-                None,
-            )
-            .await;
-        }
+    if let (true, Some(dst)) = (dst_existed, &dst_entry) {
+        let obj_type = if dst_is_dir { "dir" } else { "file" };
+        activity_log::log_activity(
+            ctx.db,
+            req.repo_id,
+            "delete",
+            obj_type,
+            req.dst_path,
+            req.user_id,
+            None,
+            Some(dst.size),
+            Some(dst.id.as_str()),
+            None,
+            None,
+        )
+        .await;
     }
 
     if req.is_move {

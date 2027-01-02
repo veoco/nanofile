@@ -463,10 +463,8 @@ async fn move_copy_handler(
         Err(AppError::NotFound(_)) => false,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    if dst_existed {
-        if !overwrite {
-            return StatusCode::PRECONDITION_FAILED.into_response();
-        }
+    if dst_existed && !overwrite {
+        return StatusCode::PRECONDITION_FAILED.into_response();
     }
 
     match state
