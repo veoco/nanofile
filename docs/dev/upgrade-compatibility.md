@@ -45,6 +45,24 @@ the database: the version is still recorded in `seaql_migrations`, the file it n
 is missing, and every later migration is blocked. A conversion whose input can no
 longer exist therefore keeps its migration and loses only the read-side code above.
 
+## Declared widths are not storage limits
+
+SQLite does not enforce `CHAR`/`VARCHAR` lengths, and several long-lived token
+columns were declared `char(40)` while their rows hold longer values:
+
+| Table.column | Declared | Actually stored |
+|---|---|---|
+| `api_tokens.token` | `char(40)` | 64-character SHA-256 hex of the token |
+| `s2fa_tokens.token` | `char(40)` | 64-character SHA-256 hex |
+| `sync_tokens.token` | `char(40)` | `enc1:` AEAD ciphertext (about 117 characters) |
+| `sso_login_tokens.api_token` | `char(40)` | `enc1:` AEAD ciphertext |
+
+Importers, export validators, test fixtures and any future move to a stricter
+database must treat these columns as text and accept the actual values; do not
+truncate or reject them from the declared width. A migration to a database that
+enforces lengths has to widen these columns first. The current application is
+unaffected because SQLite stores the full strings.
+
 ## What is not upgrade compatibility
 
 - **Seafile protocol compatibility.** The `/api2/` and `/api/v2.1/` surfaces, the
