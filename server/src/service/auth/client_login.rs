@@ -103,12 +103,21 @@ pub async fn complete(
         return Ok(ClientLoginOutcome::Invalid);
     }
 
-    let Some(user) = repos
-        .user
-        .find_by_email(&username)
-        .await
-        .map_err(|_| database_error())?
-    else {
+    // New rows name the account by id; the email fallback only serves rows
+    // written before `user_id` existed (the migration backfills them).
+    let user = match record.user_id {
+        Some(user_id) => repos
+            .user
+            .find_by_id(user_id)
+            .await
+            .map_err(|_| database_error())?,
+        None => repos
+            .user
+            .find_by_email(&username)
+            .await
+            .map_err(|_| database_error())?,
+    };
+    let Some(user) = user else {
         return Ok(ClientLoginOutcome::Invalid);
     };
     if !user.is_active || !user.email_verified {

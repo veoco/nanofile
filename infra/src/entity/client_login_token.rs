@@ -11,6 +11,10 @@ pub struct Model {
     pub token: String,
     #[sea_orm(not_null, length = 255)]
     pub username: String,
+    /// The account that minted the token. Nullable only for rows written before
+    /// the column existed; new rows always set it and the migration removes
+    /// unlinked leftovers.
+    pub user_id: Option<i32>,
     #[sea_orm(not_null)]
     pub created_at: i64,
 }

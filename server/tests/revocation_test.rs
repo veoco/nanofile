@@ -7,7 +7,7 @@
 use crate::common;
 
 use common::TestFixture;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 
 /// Set a short-lived access token aside by writing it directly, returning the
 /// raw value. Used to prove that revocation really deletes rows.
@@ -22,6 +22,43 @@ async fn seed_reset_token(f: &TestFixture, raw: &str) -> i32 {
         .await
         .expect("create reset token");
     model.id
+}
+
+/// Mint a one-time "view on website" handoff token for an authenticated account.
+async fn mint_client_login_token(f: &TestFixture, api_token: &str) -> String {
+    let resp = f
+        .client
+        .post_form("/api2/client-login/", Some(api_token), &[])
+        .await;
+    assert_eq!(resp.status(), 200, "client-login token minting failed");
+    resp.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .expect("handoff token")
+        .to_string()
+}
+
+/// Submit the confirmation form for a handoff token, without following the redirect.
+async fn redeem_client_login(f: &TestFixture, raw_token: &str) -> reqwest::Response {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/client-login/", f.server.base_url))
+        .header("origin", &f.server.base_url)
+        .form(&[("token", raw_token)])
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Whether a handoff redemption actually created a browser session.
+fn has_session_cookie(resp: &reqwest::Response) -> bool {
+    resp.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|cookie| cookie.contains("seahub-session="))
 }
 
 /// `/api2/device-wiped/` must accept the two shapes the official clients send:
@@ -908,5 +945,238 @@ async fn a_changed_master_secret_revokes_sessions_at_startup() {
             .unwrap(),
         0,
         "the same secret must not revoke the sessions again"
+    );
+}
+
+/// AUD-SEC-02: a client-login handoff token minted before a password change must
+/// not still buy a fresh long-lived browser session after the change. A token
+/// minted after the change must still work (positive control).
+#[tokio::test]
+async fn password_change_revokes_client_login_handoff_tokens() {
+    let f = TestFixture::new().await;
+    let (browser, csrf) = web_session(&f).await;
+
+    let old_handoff = mint_client_login_token(&f, &f.api_token).await;
+    let before_change = redeem_client_login(&f, &old_handoff).await;
+    assert!(
+        has_session_cookie(&before_change),
+        "the handoff token must work before the password change"
+    );
+    let stale_handoff = mint_client_login_token(&f, &f.api_token).await;
+
+    let resp = browser
+        .post(format!("{}/settings/password/", f.server.base_url))
+        .form(&[
+            ("old_password", f.password.as_str()),
+            ("new_password", "rotatedpass1"),
+            ("csrf_token", csrf.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302, "self-service password change failed");
+    assert_eq!(
+        f.client.ping(&f.api_token).await.status(),
+        401,
+        "the account token must be revoked by the password change"
+    );
+
+    let resp = redeem_client_login(&f, &stale_handoff).await;
+    assert!(
+        resp.status().is_redirection(),
+        "the confirm endpoint still redirects for a stale token"
+    );
+    assert!(
+        !has_session_cookie(&resp),
+        "a handoff token minted before the password change must not create a session"
+    );
+    assert!(
+        f.server
+            .repos
+            .client_login_token
+            .find_by_token(&stale_handoff)
+            .await
+            .unwrap()
+            .is_none(),
+        "the handoff row must be deleted, not merely refused"
+    );
+
+    let login = f.client.login(&f.email, "rotatedpass1").await;
+    assert_eq!(login.status(), 200, "the new password must work");
+    let fresh_api_token = login.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fresh_handoff = mint_client_login_token(&f, &fresh_api_token).await;
+    let resp = redeem_client_login(&f, &fresh_handoff).await;
+    assert!(
+        has_session_cookie(&resp),
+        "a handoff token minted after the change must still work"
+    );
+}
+
+/// AUD-SEC-02: enabling 2FA also runs the shared revocation path, so a handoff
+/// token minted before the second factor was turned on must be dead.
+#[tokio::test]
+async fn enabling_two_factor_revokes_client_login_handoff_tokens() {
+    let f = TestFixture::new().await;
+
+    let secret = server::service::auth::totp::TotpManager::generate_secret();
+    f.server
+        .repos
+        .user_2fa
+        .get_or_create(f.user_id, secret.clone())
+        .await
+        .expect("seed a pending 2FA setup");
+    let handoff = mint_client_login_token(&f, &f.api_token).await;
+
+    let (browser, csrf) = web_session(&f).await;
+    let totp = server::service::auth::totp::TotpManager::create_totp(&secret, &f.email, "Nanofile")
+        .expect("build TOTP");
+    let code = totp.generate_current().to_string();
+    let resp = browser
+        .post(format!("{}/settings/two-factor/verify/", f.server.base_url))
+        .form(&[("code", code.as_str()), ("csrf_token", csrf.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "verifying the code enables 2FA");
+
+    assert_eq!(
+        f.client.ping(&f.api_token).await.status(),
+        401,
+        "enabling 2FA must revoke the old API token"
+    );
+    let resp = redeem_client_login(&f, &handoff).await;
+    assert!(
+        !has_session_cookie(&resp),
+        "a handoff token minted before 2FA was enabled must not create a session"
+    );
+}
+
+/// AUD-SEC-02: a password reset is another revocation trigger; the old handoff
+/// token must not survive it.
+#[tokio::test]
+async fn password_reset_revokes_client_login_handoff_tokens() {
+    let f = TestFixture::new().await;
+    let raw_reset = "cafebabecafebabecafebabecafebabecafebabecafebabecafebabecafebabe";
+    seed_reset_token(&f, raw_reset).await;
+    let handoff = mint_client_login_token(&f, &f.api_token).await;
+
+    let resp = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!(
+            "{}/accounts/password/reset/{raw_reset}/",
+            f.server.base_url
+        ))
+        .header("origin", &f.server.base_url)
+        .form(&[("password1", "resetpass123"), ("password2", "resetpass123")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 302, "the password reset must succeed");
+
+    let resp = redeem_client_login(&f, &handoff).await;
+    assert!(
+        !has_session_cookie(&resp),
+        "a handoff token minted before the reset must not create a session"
+    );
+    assert_eq!(
+        f.client.login(&f.email, "resetpass123").await.status(),
+        200,
+        "the new password must work"
+    );
+}
+
+/// AUD-SEC-02: deleting an account removes its handoff tokens, and re-creating
+/// the same email must not make an old token redeemable against the new account.
+#[tokio::test]
+async fn recreated_email_does_not_accept_an_old_client_login_token() {
+    let server = common::TestServer::start().await;
+    common::create_test_admin(&server.db, "root@example.com", "password123").await;
+    let old_user_id =
+        common::create_test_user(&server.db, "victim@example.com", "password123").await;
+    let client = server.client();
+    let admin = client
+        .login("root@example.com", "password123")
+        .await
+        .json::<serde_json::Value>()
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let victim = client
+        .login("victim@example.com", "password123")
+        .await
+        .json::<serde_json::Value>()
+        .await
+        .unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = client
+        .post_form("/api2/client-login/", Some(&victim), &[])
+        .await;
+    let handoff = resp.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let deleted = client
+        .delete("/api/v2.1/admin/users/victim@example.com/", Some(&admin))
+        .await;
+    assert_eq!(deleted.status(), 200, "deleting the account failed");
+    assert_eq!(
+        infra::entity::client_login_token::Entity::find()
+            .filter(infra::entity::client_login_token::Column::Username.eq("victim@example.com"))
+            .count(&*server.db)
+            .await
+            .unwrap(),
+        0,
+        "deleting the account must remove its handoff tokens"
+    );
+
+    let created = client
+        .post_json(
+            "/api/v2.1/admin/users/",
+            Some(&admin),
+            &serde_json::json!({
+                "email": "victim@example.com",
+                "password": "newpassword123",
+            }),
+        )
+        .await;
+    assert_eq!(created.status(), 200, "re-creating the account failed");
+    let new_user_id = infra::entity::user::Entity::find()
+        .filter(infra::entity::user::Column::Email.eq("victim@example.com"))
+        .one(&*server.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_ne!(
+        new_user_id, old_user_id,
+        "a fresh account must have a new id"
+    );
+
+    let resp = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/client-login/", server.base_url))
+        .header("origin", &server.base_url)
+        .form(&[("token", handoff.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        !has_session_cookie(&resp),
+        "an old handoff token must not sign in to the re-created account"
     );
 }

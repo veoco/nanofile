@@ -618,6 +618,7 @@ async fn test_delete_expired_tokens() {
     infra::entity::client_login_token::ActiveModel {
         token: sea_orm::Set("b".repeat(64)),
         username: sea_orm::Set("x@example.com".to_string()),
+        user_id: sea_orm::NotSet,
         created_at: sea_orm::Set(now - 7200),
     }
     .insert(server.db.as_ref())

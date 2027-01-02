@@ -289,9 +289,10 @@ pub fn hash_token(token: &str) -> String {
 ///
 /// Mirrors seahub's `clear_token()` on password change/reset: API tokens, unified
 /// API keys (WebDAV keys included), 2FA device-trust tokens, **all** repository
-/// sync tokens and outstanding reset links are dropped, so a stolen credential
-/// cannot survive the remediation. `keep_session_token` preserves the acting
-/// session (seahub's `update_session_auth_hash`).
+/// sync tokens, one-time client-login handoff tokens and outstanding reset links
+/// are dropped, so a stolen credential cannot survive the remediation.
+/// `keep_session_token` preserves the acting session (seahub's
+/// `update_session_auth_hash`).
 ///
 /// `token_manager` additionally drops this user's in-memory one-hour capability
 /// URLs (`/files/…`, `/upload-api/…`, `/blks/…`), so a leaked URL
@@ -317,6 +318,9 @@ pub async fn revoke_all_credentials(
     // Unified API keys include the WebDAV-scoped ones, which live in their own
     // table with no TTL.
     repos.api_key.delete_by_user(user_id).await?;
+    // A handoff token minted before the revocation could otherwise still be
+    // exchanged for a fresh long-lived browser session inside its 30-second TTL.
+    repos.client_login_token.delete_by_user(user_id).await?;
 
     // Outstanding reset links are credentials too: one that survives a password
     // change keeps offering account takeover for the rest of its 3-day TTL.

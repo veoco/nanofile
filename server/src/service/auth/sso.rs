@@ -248,7 +248,11 @@ impl SsoService {
 
     /// Create a short-lived client login token for the "view on website" flow
     /// (POST /api2/client-login/ in client_login.rs); valid for 30 seconds (Seahub).
-    pub async fn create_client_login_token(&self, email: &str) -> Result<String, AppError> {
+    pub async fn create_client_login_token(
+        &self,
+        user_id: i32,
+        email: &str,
+    ) -> Result<String, AppError> {
         let mut raw = [0u8; 16];
         rand::rng().fill_bytes(&mut raw);
         let token = hex::encode(raw);
@@ -258,6 +262,7 @@ impl SsoService {
             .client_login_token
             .create_client_login_token(CreateClientLoginTokenParams {
                 token: token.clone(),
+                user_id,
                 username: email.to_string(),
                 created_at: now,
             })

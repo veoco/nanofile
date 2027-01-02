@@ -17,7 +17,9 @@ pub async fn client_login(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let svc = state.sso_service();
-    let token = svc.create_client_login_token(&auth.email).await?;
+    let token = svc
+        .create_client_login_token(auth.user_id, &auth.email)
+        .await?;
 
     Ok(Json(serde_json::json!({ "token": token })))
 }

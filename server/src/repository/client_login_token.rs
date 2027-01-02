@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use sea_orm::{DatabaseConnection, EntityTrait, ModelTrait, Set};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, ModelTrait, Set};
 use std::sync::Arc;
 
 use base::error::AppError;
@@ -8,6 +8,7 @@ use infra::entity::client_login_token;
 
 pub struct CreateClientLoginTokenParams {
     pub token: String,
+    pub user_id: i32,
     pub username: String,
     pub created_at: i64,
 }
@@ -22,6 +23,8 @@ pub trait ClientLoginTokenRepository: Send + Sync {
     async fn delete(&self, model: client_login_token::Model) -> Result<(), AppError>;
     /// Atomically consume a token: `false` means another request already used it.
     async fn delete_by_token(&self, token: &str) -> Result<bool, AppError>;
+    /// Drop every handoff token belonging to an account.
+    async fn delete_by_user(&self, user_id: i32) -> Result<u64, AppError>;
 
     async fn create_client_login_token(
         &self,
@@ -83,6 +86,7 @@ impl ClientLoginTokenRepository for DbClientLoginTokenRepository {
         client_login_token::Entity::insert(client_login_token::ActiveModel {
             token: Set(sha256_hex(&params.token)),
             username: Set(params.username),
+            user_id: Set(Some(params.user_id)),
             created_at: Set(params.created_at),
         })
         .exec(self.db.as_ref())
@@ -93,5 +97,21 @@ impl ClientLoginTokenRepository for DbClientLoginTokenRepository {
         self.find_by_token(&token)
             .await?
             .ok_or_else(|| AppError::Internal("failed to find created client login token".into()))
+    }
+
+    async fn delete_by_user(&self, user_id: i32) -> Result<u64, AppError> {
+        // The username fallback covers rows written before `user_id` existed (or
+        // with it unset): revoking by account must not leave an old handoff token
+        // behind just because its row predates the migration.
+        let result = self
+            .db
+            .execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Sqlite,
+                "DELETE FROM client_login_tokens WHERE user_id = ? OR username = \
+                 (SELECT email FROM users WHERE id = ?)",
+                [user_id.into(), user_id.into()],
+            ))
+            .await?;
+        Ok(result.rows_affected())
     }
 }

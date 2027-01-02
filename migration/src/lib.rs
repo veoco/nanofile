@@ -120,6 +120,7 @@ migrations!(
     m20261204_000001_add_pending_since_to_user_2fa,
     m20270102_000001_create_deleted_repo_snapshots,
     m20270102_000002_backfill_legacy_file_tags,
+    m20270103_000001_add_user_id_to_client_login_tokens,
 );
 
 #[cfg(test)]
