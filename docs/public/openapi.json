@@ -7384,7 +7384,7 @@
     "/api/v2.1/repos/{repo_id}/metadata/": {
       "get": {
         "summary": "Get metadata config",
-        "description": "Face recognition and summaries are reported off and cannot be enabled;\n`show_view` is always `true`. Requires `metadata.read`.",
+        "description": "Face recognition and summaries are reported off and cannot be enabled;\n`show_view` is always `true`. Requires `metadata.read`.\n\nThe library has one metadata configuration row; the `PUT` below upserts it\natomically.",
         "operationId": "get-api-v2-1-repos-repo-id-metadata",
         "tags": [
           "Metadata and search"
@@ -8116,7 +8116,7 @@
       },
       "put": {
         "summary": "Update a file's metadata record",
-        "description": "`{\"record_id\": \"…\", \"data\": {\"field\": \"value\"}}`. Each key in\n`data` writes one custom field: a `null` value removes that field, and fields\nmissing from `data` keep their stored value (this is a merge, not a replacement).\n`_id` and `_tags` are ignored here; tags are changed through the file-tags\nendpoint.\n\n`{\"success\": true}`. Requires `metadata.write`.",
+        "description": "`{\"record_id\": \"…\", \"data\": {\"field\": \"value\"}}`. Each key in\n`data` writes one custom field: a `null` value removes that field, and fields\nmissing from `data` keep their stored value (this is a merge, not a replacement).\n`_id` and `_tags` are ignored here; tags are changed through the file-tags\nendpoint.\n\n`{\"success\": true}`. Requires `metadata.write`.\n\nOne record is stored per library, path and key. Each field write is an atomic\nupsert, so concurrent updates cannot create duplicate rows for the same key.",
         "operationId": "put-api-v2-1-repos-repo-id-metadata-record",
         "tags": [
           "Metadata and search"

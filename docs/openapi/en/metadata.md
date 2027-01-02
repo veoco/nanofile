@@ -26,6 +26,9 @@ Source: `server/src/handler/metadata.rs`, `server/src/handler/search.rs`,
 Face recognition and summaries are reported off and cannot be enabled;
 `show_view` is always `true`. Requires `metadata.read`.
 
+The library has one metadata configuration row; the `PUT` below upserts it
+atomically.
+
 ## Enable or disable metadata {#put-api-v2-1-repos-repo-id-metadata}
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/`
@@ -233,6 +236,9 @@ missing from `data` keep their stored value (this is a merge, not a replacement)
 endpoint.
 
 **Response `200`** — `{"success": true}`. Requires `metadata.write`.
+
+One record is stored per library, path and key. Each field write is an atomic
+upsert, so concurrent updates cannot create duplicate rows for the same key.
 
 ## Related users {#get-api-v2-1-repos-repo-id-related-users}
 

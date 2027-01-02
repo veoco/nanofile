@@ -20,6 +20,8 @@
 
 人脸识别与摘要报告为关闭，且无法开启；`show_view` 恒为 `true`。需要 `metadata.read`。
 
+每个资料库只有一行元数据配置；下面的 `PUT` 以原子 upsert 更新它。
+
 ## 启用或停用元数据 {#put-api-v2-1-repos-repo-id-metadata}
 
 `PUT /api/v2.1/repos/{repo_id}/metadata/`
@@ -208,6 +210,8 @@
 **请求体**（JSON）—— `{"record_id": "…", "data": {"field": "value"}}`。`data` 中的每个键写入一个自定义字段：值为 `null` 会删除该字段，未出现在 `data` 中的字段保留原值（这是合并，不是整体替换）。`_id` 与 `_tags` 会被忽略；标签请通过文件标签接口修改。
 
 **响应 `200`** —— `{"success": true}`。需要 `metadata.write`。
+
+每个（资料库、路径、键）只保存一条记录。每次字段写入都是原子 upsert，因此并发更新不会为同一个键产生重复行。
 
 ## 相关用户 {#get-api-v2-1-repos-repo-id-related-users}
 
