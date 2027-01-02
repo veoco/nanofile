@@ -248,8 +248,10 @@ pub struct EmailConfig {
     /// Delivery attempts before a queued message is marked failed.
     #[serde(default = "default_smtp_max_attempts")]
     pub max_attempts: u32,
-    /// Stop delivery without clearing the SMTP settings; a paused server still mints
-    /// password-reset tokens but sends nothing.
+    /// Stop delivery without clearing the SMTP settings. While paused the server mints no
+    /// password-reset or verification tokens, queues nothing and sends nothing (manual
+    /// retries and the test message included); pending rows already in the outbox wait
+    /// until delivery resumes.
     #[serde(default)]
     pub paused: bool,
     /// Notify the account owner when a client device signs in for the first time. The

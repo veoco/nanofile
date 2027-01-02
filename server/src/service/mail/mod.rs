@@ -864,6 +864,86 @@ mod tests {
         assert_eq!(after.status, Status::Failed.id());
     }
 
+    /// AUD-OPS-03: pausing stops every entry point — notifications, password reset,
+    /// registration verification, the test message and the drainer — without touching
+    /// rows already in the outbox. Resuming delivers what was left pending.
+    #[tokio::test]
+    async fn paused_mail_queues_nothing_but_keeps_pending_rows_for_resume() {
+        let (repos, mailer, runtime) = mailer_with_handle(ready_config()).await;
+
+        // One pending row queued before the pause, with no worker running in this test.
+        mailer
+            .notify(
+                MailKind::NewLogin,
+                "user@example.com",
+                Some(1),
+                Some("en"),
+                MailParams::default(),
+            )
+            .await;
+        let pending = repos.email_message.list_recent(10, None).await.unwrap();
+        assert_eq!(pending.len(), 1);
+        let pending_id = pending[0].id;
+
+        let mut paused = ready_config();
+        paused.email.paused = true;
+        runtime.replace(paused);
+        assert!(!mailer.ready());
+
+        // None of the mail entry points mints, queues or sends anything.
+        mailer
+            .notify(
+                MailKind::NewLogin,
+                "user@example.com",
+                Some(1),
+                Some("en"),
+                MailParams::default(),
+            )
+            .await;
+        mailer
+            .send_password_reset("user@example.com", 1, Some("en"), "https://x/y/", None)
+            .await;
+        let error = mailer
+            .send_email_verification(
+                "user@example.com",
+                1,
+                Some("en"),
+                "https://x/y/",
+                "Ada",
+                None,
+            )
+            .await
+            .expect_err("a paused server must not mint or queue a verification link");
+        assert!(error.to_string().contains("not ready"), "{error}");
+        let error = mailer
+            .send_test("admin@example.com", Some("en"))
+            .await
+            .expect_err("a paused server must refuse the test message");
+        assert!(error.to_string().contains("paused"), "{error}");
+        assert_eq!(mailer.drain_once().await.unwrap().attempted(), 0);
+
+        let rows = repos.email_message.list_recent(10, None).await.unwrap();
+        assert_eq!(rows.len(), 1, "pausing must not queue another message");
+        assert_eq!(rows[0].id, pending_id);
+        assert_eq!(rows[0].status, Status::Pending.id());
+        assert_eq!(rows[0].attempts, 0, "the paused drainer must not claim it");
+        assert!(rows[0].body_enc.is_some());
+
+        // Resume: the pending row is still there and the drainer now attempts it.
+        let mut resumed = ready_config();
+        resumed.email.max_attempts = 1;
+        runtime.replace(resumed);
+        let report = mailer.drain_once().await.unwrap();
+        assert_eq!(report.attempted(), 1, "the kept row is delivered on resume");
+        let after = repos
+            .email_message
+            .find_by_id(pending_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.attempts, 1, "resuming claims the pending row");
+    }
+
     /// Queueing a message wakes the outbox worker, so a notification is delivered
     /// when it is queued, not at the next tick.
     #[tokio::test]
