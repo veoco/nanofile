@@ -591,3 +591,76 @@ async fn test_starred_items_are_filtered_by_current_access() {
         "the owner's starred view must be unaffected"
     );
 }
+
+async fn star(f: &TestFixture, path: &str) {
+    let resp = f.client.star_item(&f.api_token, &f.repo_id, path).await;
+    assert_eq!(resp.status(), 200, "starring {path} failed");
+}
+
+async fn starred_paths(f: &TestFixture) -> Vec<String> {
+    let resp = f
+        .client
+        .get("/api/v2.1/starred-items/", Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let mut paths: Vec<String> = body["starred_item_list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].as_str().unwrap().to_string())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Renaming `/alpha` must move stars for `/alpha` and its descendants, while
+/// `/alpha.pdf`, `/alpha2.txt` and `/alpha-extra.txt` keep the stars they had.
+/// The root star is also untouched.
+#[tokio::test]
+async fn test_star_prefix_rename_keeps_same_prefix_siblings() {
+    let f = TestFixture::new().await;
+    create_subdir(&f, "/alpha").await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/alpha", "child.txt", b"child")
+        .await;
+    assert_eq!(resp.status(), 200);
+    for name in ["alpha.pdf", "alpha2.txt", "alpha-extra.txt"] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, "/", name, b"sibling")
+            .await;
+        assert_eq!(resp.status(), 200);
+    }
+
+    star(&f, "/").await;
+    star(&f, "/alpha/").await;
+    star(&f, "/alpha/child.txt").await;
+    for name in ["alpha.pdf", "alpha2.txt", "alpha-extra.txt"] {
+        star(&f, &format!("/{name}")).await;
+    }
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/dir/?p=/alpha", f.repo_id),
+            Some(&f.api_token),
+            &[("operation", "rename"), ("newname", "omega")],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "rename /alpha failed");
+
+    assert_eq!(
+        starred_paths(&f).await,
+        vec![
+            "/",
+            "/alpha-extra.txt",
+            "/alpha.pdf",
+            "/alpha2.txt",
+            "/omega",
+            "/omega/child.txt"
+        ],
+        "only /alpha and real descendants move; same-prefix siblings and the root stay"
+    );
+}

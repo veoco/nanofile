@@ -209,13 +209,15 @@ impl FileTagRepository for DbFileTagRepository {
     }
 
     async fn delete_by_path_prefix(&self, repo_id: &str, path: &str) -> Result<(), AppError> {
+        let base = crate::repository::path_prefix::normalize_path(path)?;
+        let predicate = crate::repository::path_prefix::scope_predicate("file_path", &base, "$2");
+        let sql = format!("DELETE FROM file_tags WHERE repo_id = $1 AND {predicate}");
         self.db
             .as_ref()
             .execute_raw(Statement::from_sql_and_values(
                 self.db.as_ref().get_database_backend(),
-                "DELETE FROM file_tags WHERE repo_id = $1 \
-                 AND file_path >= $2 AND file_path < $2 || '/\u{10FFFF}'",
-                [repo_id.into(), path.into()],
+                sql,
+                [repo_id.into(), base.into()],
             ))
             .await?;
         Ok(())
@@ -227,12 +229,20 @@ impl FileTagRepository for DbFileTagRepository {
         new_path: &str,
         repo_id: &str,
     ) -> Result<(), AppError> {
+        let (old_path, new_path) =
+            crate::repository::path_prefix::normalize_rename_paths(old_path, new_path)?;
+        let predicate =
+            crate::repository::path_prefix::scope_predicate("file_path", &old_path, "$2");
+        let expression = crate::repository::path_prefix::rename_expression("file_path", "$1", "$2");
+        let sql = format!(
+            "UPDATE file_tags SET file_path = {expression} \
+             WHERE repo_id = $3 AND {predicate}"
+        );
         self.db
             .as_ref()
             .execute_raw(Statement::from_sql_and_values(
                 self.db.as_ref().get_database_backend(),
-                "UPDATE file_tags SET file_path = $1 || substr(file_path, length($2) + 1) \
-                 WHERE repo_id = $3 AND file_path >= $2 AND file_path < $2 || '/\u{10FFFF}'",
+                sql,
                 [new_path.into(), old_path.into(), repo_id.into()],
             ))
             .await?;

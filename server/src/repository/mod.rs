@@ -36,6 +36,7 @@ pub mod member;
 pub mod metadata_config;
 pub mod metadata_record;
 pub mod password_reset_token;
+pub(crate) mod path_prefix;
 pub mod pending_block;
 pub mod provisioning;
 pub mod repo;

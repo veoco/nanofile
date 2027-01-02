@@ -162,12 +162,19 @@ impl StarredRepository for DbStarredRepository {
         new_path: &str,
         repo_id: &str,
     ) -> Result<(), AppError> {
+        let (old_path, new_path) =
+            crate::repository::path_prefix::normalize_rename_paths(old_path, new_path)?;
+        let predicate = crate::repository::path_prefix::scope_predicate("path", &old_path, "$2");
+        let expression = crate::repository::path_prefix::rename_expression("path", "$1", "$2");
+        let sql = format!(
+            "UPDATE starred_files SET path = {expression} \
+             WHERE repo_id = $3 AND {predicate}"
+        );
         self.db
             .as_ref()
             .execute_raw(Statement::from_sql_and_values(
                 self.db.as_ref().get_database_backend(),
-                "UPDATE starred_files SET path = $1 || substr(path, length($2) + 1) \
-                 WHERE repo_id = $3 AND path >= $2 AND path < $2 || '/\u{10FFFF}'",
+                sql,
                 [new_path.into(), old_path.into(), repo_id.into()],
             ))
             .await?;

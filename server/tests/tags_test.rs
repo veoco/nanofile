@@ -627,3 +627,203 @@ async fn test_automatic_tag_labels_follow_the_user_language() {
     assert_eq!(html.matches("Filter by tag Group photo").count(), 4);
     assert!(!html.contains("按标签 人物 筛选"));
 }
+
+/// Attach `tag_id` to the file (or directory) at `parent_dir/name`.
+async fn set_file_tag(f: &TestFixture, parent_dir: &str, name: &str, tag_id: &str) {
+    let rec_url = record_url(&f.repo_id, parent_dir, name);
+    let resp = f.client.get(&rec_url, Some(&f.api_token)).await;
+    assert_eq!(resp.status(), 200, "record for {parent_dir}/{name}");
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let record_id = body["results"][0]["_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no record id for {parent_dir}/{name}: {body}"))
+        .to_string();
+    let resp = f
+        .client
+        .put_json(
+            &file_tags_url(&f.repo_id),
+            Some(&f.api_token),
+            &serde_json::json!({ "file_tags_data": [{ "record_id": record_id, "tags": [tag_id] }] }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "tagging {parent_dir}/{name}");
+}
+
+/// Tag rows currently stored at `parent_dir/name`.
+async fn tag_row_ids_at(f: &TestFixture, parent_dir: &str, name: &str) -> Vec<String> {
+    let resp = f
+        .client
+        .get(
+            &record_url(&f.repo_id, parent_dir, name),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    body["results"][0]["_tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tag| tag["row_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Every path carrying `tag_id`, sorted.
+async fn tagged_paths(f: &TestFixture, tag_id: &str) -> Vec<String> {
+    let resp = f
+        .client
+        .get(
+            &format!("{}tag-files/{}/", metadata_base(&f.repo_id), tag_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let mut paths: Vec<String> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            let parent = entry["_parent_dir"].as_str().unwrap();
+            let name = entry["_name"].as_str().unwrap();
+            if parent == "/" {
+                format!("/{name}")
+            } else {
+                format!("{parent}/{name}")
+            }
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Deleting `/report` must remove tags for `/report` and its real descendants
+/// only; same-prefix siblings (`/report.pdf`, `/report2`, `/report-extra`) stay.
+#[tokio::test]
+async fn test_tag_prefix_delete_keeps_same_prefix_siblings() {
+    let f = TestFixture::new().await;
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/report")
+            .await
+            .status(),
+        201
+    );
+    f.client
+        .upload_file(&f.api_token, &f.repo_id, "/report", "sub.txt", b"sub")
+        .await;
+    for name in ["report.pdf", "report2", "report-extra"] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, "/", name, b"sibling")
+            .await;
+        assert_eq!(resp.status(), 200);
+    }
+
+    let tag_id = create_tag(&f, "boundary", "#123456").await;
+    set_file_tag(&f, "/", "report", &tag_id).await;
+    set_file_tag(&f, "/report", "sub.txt", &tag_id).await;
+    for name in ["report.pdf", "report2", "report-extra"] {
+        set_file_tag(&f, "/", name, &tag_id).await;
+    }
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/dir/?p=/report", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "delete /report failed");
+
+    assert!(tag_row_ids_at(&f, "/", "report").await.is_empty());
+    assert!(tag_row_ids_at(&f, "/report", "sub.txt").await.is_empty());
+    for name in ["report.pdf", "report2", "report-extra"] {
+        assert_eq!(
+            tag_row_ids_at(&f, "/", name).await,
+            vec![tag_id.clone()],
+            "deleting /report must not clear the tag on /{name}"
+        );
+    }
+    assert_eq!(
+        tagged_paths(&f, &tag_id).await,
+        vec!["/report-extra", "/report.pdf", "/report2"]
+    );
+}
+
+/// Renaming `/alpha` to `/omega` moves tags for `/alpha` and its descendants,
+/// while `/alpha.pdf`, `/alpha2.txt` and `/alpha-extra.txt` keep their tags.
+#[tokio::test]
+async fn test_tag_prefix_rename_moves_descendants_only() {
+    let f = TestFixture::new().await;
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/alpha")
+            .await
+            .status(),
+        201
+    );
+    f.client
+        .upload_file(&f.api_token, &f.repo_id, "/alpha", "child.txt", b"child")
+        .await;
+    for name in ["alpha.pdf", "alpha2.txt", "alpha-extra.txt"] {
+        let resp = f
+            .client
+            .upload_file(&f.api_token, &f.repo_id, "/", name, b"sibling")
+            .await;
+        assert_eq!(resp.status(), 200);
+    }
+
+    let tag_id = create_tag(&f, "rename-boundary", "#654321").await;
+    set_file_tag(&f, "/", "alpha", &tag_id).await;
+    set_file_tag(&f, "/alpha", "child.txt", &tag_id).await;
+    for name in ["alpha.pdf", "alpha2.txt", "alpha-extra.txt"] {
+        set_file_tag(&f, "/", name, &tag_id).await;
+    }
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/dir/?p=/alpha", f.repo_id),
+            Some(&f.api_token),
+            &[("operation", "rename"), ("newname", "omega")],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "rename /alpha failed");
+
+    assert_eq!(
+        tag_row_ids_at(&f, "/", "omega").await,
+        vec![tag_id.clone()],
+        "the directory's own tag follows the rename"
+    );
+    assert_eq!(
+        tag_row_ids_at(&f, "/omega", "child.txt").await,
+        vec![tag_id.clone()],
+        "descendant tags follow the rename"
+    );
+    assert!(tag_row_ids_at(&f, "/", "alpha").await.is_empty());
+    assert!(tag_row_ids_at(&f, "/alpha", "child.txt").await.is_empty());
+    for name in ["alpha.pdf", "alpha2.txt", "alpha-extra.txt"] {
+        assert_eq!(
+            tag_row_ids_at(&f, "/", name).await,
+            vec![tag_id.clone()],
+            "renaming /alpha must not move the tag on /{name}"
+        );
+    }
+    for ghost in ["omega.pdf", "omega2.txt", "omega-extra.txt"] {
+        assert!(
+            tag_row_ids_at(&f, "/", ghost).await.is_empty(),
+            "/{ghost} must not inherit a sibling's tag"
+        );
+    }
+    assert_eq!(
+        tagged_paths(&f, &tag_id).await,
+        vec![
+            "/alpha-extra.txt",
+            "/alpha.pdf",
+            "/alpha2.txt",
+            "/omega",
+            "/omega/child.txt"
+        ]
+    );
+}
