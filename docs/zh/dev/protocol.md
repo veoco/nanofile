@@ -108,7 +108,7 @@ NUL 终止符是哈希的一部分：每个字符串都按 C 字符串（`strlen
 
 - **`_Internal` 在所有列表中隐藏**（普通、递归、WebDAV、`reloaddir`）。上游只在打包/索引的递归遍历里跳过它（仅根级，连同 `images`），因为 seahub 用它存 wiki/seadoc 的内部数据；nanofile 没有这棵树。从 seahub 迁移来的资料库会少看到一项。
 - **`/api/v2.1/search-file/` 有上限**（共享的 200 条预算），上游无界遍历整棵树。两个移动客户端拿到的 `data` 会被截断。
-- **`/api2/search/` 忽略 Pro 专属过滤参数**（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`），并且在索引关闭时也可用（只匹配文件名）。
+- **`/api2/search/` 实现 Pro 专属过滤参数**（`search_type`、`obj_type`、`time_from`、`size_from`、`search_path`、`with_permission`），非法过滤值返回 `400`，空 `q` 查询也一样。`q` 为空时仍返回空的 `200` 结果，但会像其他搜索一样先经过校验与限流。索引关闭时文件名和标签匹配仍可用，正文搜索不再命中。
 - **递归目录列表有上限**：`/api2/repos/{repo_id}/dir/?recursive=1` 及其 v2.1 形式最多返回 `server.max_propfind_entries` 项（默认 100,000），超过即返回 `400`，而不是把整棵树放进内存；设为 `0` 表示不限制。Android 客户端的文件夹备份/下载扫描器用这个接口枚举子树，资料库大于该上限时需要调高设置。
 - **批量名称列表有上限并去重**：旧的 `fileops/{delete,copy,move}` 接口每个请求最多接受 1000 个名称（与 batch 接口共用 `MAX_REQUEST_DIRENTS` 预算），重复的名称只执行一次。
 - **超限请求体返回 `413`**：包括 32 MiB 的 `recv-fs` 包、10 MiB 的 `pack-fs`/`check-fs`/`check-blocks` id 列表以及其它受限请求体；上游 fileserver 对其中一些返回 `500` 或 `400`。官方客户端不会发送这种大小的请求体。
@@ -129,7 +129,7 @@ NUL 终止符是哈希的一部分：每个字符串都按 C 字符串（`strlen
 
 - 动态里的头像 URL 是绝对地址，因为 Android 客户端直接用 Glide 加载该字段。作者不存在时使用占位头像，URL 仍然格式正确。
 - 资料库事件使用 `path="/"` 与空的 `name`，与 seahub 一致；nanofile 自己的资料库重命名事件在 seahub 里没有对应物，因此保留新名称。
-- 无冲突的服务端合并使用上游描述 `Auto merge by system`。
+- 服务端合并（包括产生冲突的合并）都使用上游描述 `Auto merge by system`；冲突提交另带 `conflict: 1` 并生成改名后的冲突副本。
 
 ## 测试
 

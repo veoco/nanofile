@@ -165,9 +165,11 @@ These differ from upstream on purpose:
 - **`/api/v2.1/search-file/` is capped** at the shared 200-hit budget; upstream walks
   the whole tree unbounded. Both mobile clients receive the truncated `data` list.
 - **`/api2/search/` implements the Pro-only filters** (`search_type`, `obj_type`,
-  `time_from`, `size_from`, `search_path`, `with_permission`) for non-empty
-  queries and rejects invalid filter values with `400`. With the search index
-  off, filename and tag matches still work but content searches return no hits.
+  `time_from`, `size_from`, `search_path`, `with_permission`) and rejects invalid
+  filter values with `400`, including on an empty query. A query with empty `q`
+  still returns an empty `200` result, after the same validation and rate-limit
+  checks as any other search. With the search index off, filename and tag matches
+  still work but content searches return no hits.
 - **Recursive directory listings are capped.** `/api2/repos/{repo_id}/dir/?recursive=1`
   and its v2.1 form stop at `server.max_propfind_entries` entries (default
   100,000) and answer `400` beyond it instead of materialising an unbounded tree;
