@@ -186,8 +186,11 @@ These differ from upstream on purpose:
   `Content-Length` on the upload path and nothing at `update-branch`. Every other
   logical growth — directory copy, trash/history restore, sub-library creation and
   a deduplicated sync commit — is also charged at the commit point, and `repo.size`
-  is updated in the same statement that advances HEAD. Uncommitted block writes are
-  reserved by upload id / block id and released on commit, abort or a 24-hour TTL.
+  is updated in the same statement that advances HEAD. Uncommitted uploads are
+  reserved by upload id and released on commit, abort or a 24-hour TTL; block
+  reservations are rebuilt from the durable pending-block ledger after a restart
+  and held for its retention window, so a restart cannot reset uncommitted usage
+  while those blocks remain on disk.
 - **No `Created library` initial commit.** Repos start headless; `commit/HEAD`
   answers the `000…0` sentinel and `get_commit` synthesizes it (upstream always has a
   real commit). The repo list and `/seafhttp/accessible-repos` report that state as
