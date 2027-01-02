@@ -106,9 +106,8 @@ pub fn ui_routes() -> Router<Arc<AppState>> {
         .route("/libraries/", get(repos::list_repos))
         .route("/trash/", get(trash::trash_list_page))
         // Library file browser — root and sub-paths (GET only)
-        // Both trailing-slash variants are registered explicitly because
-        // NormalizePathLayer::trim_trailing_slash() in tower-http 0.7 doesn't
-        // reliably rewrite the URI before axum 0.8's router sees it.
+        // Both trailing-slash variants are registered explicitly because the
+        // router matches paths exactly; there is no path-normalization layer.
         .route("/libraries/{id}/files", get(files::file_browser_root))
         .route("/libraries/{id}/files/", get(files::file_browser_root))
         .route("/libraries/{id}/files/{*path}", get(files::file_browser))

@@ -38,8 +38,8 @@ use crate::AppState;
 
 pub fn notification_routes() -> Router<Arc<AppState>> {
     Router::new()
-        // WebSocket endpoint; no trailing-slash variant: trim_trailing_slash()
-        // 301-redirects, which WebSocket clients cannot follow.
+        // WebSocket endpoint; no trailing-slash variant: the router matches
+        // paths exactly, and WebSocket clients cannot follow a redirect anyway.
         .route("/notification", axum::routing::get(handler::ws_upgrade))
         .route(
             "/notification/events",
