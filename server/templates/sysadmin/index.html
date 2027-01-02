@@ -82,8 +82,8 @@
 </div>
 
 <!-- Create overlay -->
-{% call modal::modal("create-overlay", backdrop_close="closeCreate") %}
-        <h3 class="text-[14px] font-semibold text-ink mb-4">{{ t.tr("admin.new_user") }}</h3>
+{% call modal::modal("create-overlay", labelledby="create-user-dialog-title", backdrop_close="closeCreate") %}
+        <h3 id="create-user-dialog-title" class="text-[14px] font-semibold text-ink mb-4">{{ t.tr("admin.new_user") }}</h3>
         <form action="/sysadmin/users/create/" method="POST" class="space-y-3">
             <input type="hidden" name="csrf_token" value="{{ csrf_token.as_deref().unwrap_or("") }}">
             <div>
@@ -122,8 +122,8 @@
 {% endcall %}
 
 <!-- Edit overlay -->
-{% call modal::modal("edit-overlay", backdrop_close="closeEdit") %}
-        <h3 class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("admin.edit_user") }}</h3>
+{% call modal::modal("edit-overlay", labelledby="edit-user-dialog-title", backdrop_close="closeEdit") %}
+        <h3 id="edit-user-dialog-title" class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("admin.edit_user") }}</h3>
         <p class="js-edit-email text-[12.5px] text-ink-3 mb-4 break-all"></p>
         <form id="edit-form" method="POST" class="space-y-3">
             <input type="hidden" name="csrf_token" value="{{ csrf_token.as_deref().unwrap_or("") }}">
@@ -153,8 +153,8 @@
 {% endcall %}
 
 <!-- Delete overlay -->
-{% call modal::modal("delete-overlay", backdrop_close="closeDelete") %}
-        <h3 class="text-[14px] font-semibold text-ink mb-2">{{ t.tr("admin.delete_user") }}</h3>
+{% call modal::modal("delete-overlay", labelledby="delete-user-dialog-title", backdrop_close="closeDelete") %}
+        <h3 id="delete-user-dialog-title" class="text-[14px] font-semibold text-ink mb-2">{{ t.tr("admin.delete_user") }}</h3>
         <p class="text-[12.5px] text-ink-2">
             {{ t.tr("admin.delete_confirm_prefix") }} <strong id="delete-email" class="text-ink"></strong>{{ t.tr("admin.delete_confirm_suffix") }}
         </p>

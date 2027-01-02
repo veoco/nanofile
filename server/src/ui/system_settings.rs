@@ -192,7 +192,7 @@ pub async fn settings_page(
         Some(id) => section_of(id).unwrap_or(Section::Server),
     };
     let success = success_message(
-        I18n::get(user.language.as_deref()),
+        user.i18n(),
         query.action.as_deref(),
         !state.settings.pending_restart().is_empty(),
     );
@@ -226,7 +226,7 @@ async fn render(
     flags: RenderFlags,
     submitted: Option<&HashMap<String, String>>,
 ) -> Result<Response, AppError> {
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let service = &state.settings;
     let policy = service.policy();
     let pending = service.pending_restart();
@@ -616,7 +616,7 @@ pub async fn save(
         // Re-render with the reason, and with what was submitted: a rejected
         // value (a bad port, an invalid sender) has to be visible on its form.
         Err(e) => {
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             let flags = RenderFlags {
                 error: Some(msg),
                 ..RenderFlags::default()
@@ -665,7 +665,7 @@ pub async fn reset(
                 .into_response())
         }
         Err(e) => {
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             let flags = RenderFlags {
                 error: Some(msg),
                 ..RenderFlags::default()

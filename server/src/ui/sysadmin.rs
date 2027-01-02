@@ -71,7 +71,7 @@ pub async fn sysadmin_page(
         return Redirect::to("/libraries/").into_response();
     }
 
-    let success = success_message(I18n::get(user.language.as_deref()), query.action.as_deref());
+    let success = success_message(user.i18n(), query.action.as_deref());
     match render_page(&state, &user, None, success).await {
         Ok(resp) => resp,
         Err(e) => e.into_response(),
@@ -93,15 +93,13 @@ async fn render_page(
         .into_iter()
         .map(|u| {
             let quota_display = match u.storage_quota {
-                Some(0) => I18n::get(user.language.as_deref())
-                    .tr("common.unlimited")
-                    .to_string(),
+                Some(0) => user.i18n().tr("common.unlimited").to_string(),
                 Some(q) => crate::ui::files::format_size(q),
                 None => {
                     let g = crate::ui::files::format_size(
                         state.config().storage.default_user_quota_bytes as i64,
                     );
-                    I18n::get(user.language.as_deref()).trf("admin.default_quota", &[("size", &g)])
+                    user.i18n().trf("admin.default_quota", &[("size", &g)])
                 }
             };
             UserRow {
@@ -312,6 +310,6 @@ async fn render_sysadmin_error(
 ) -> Result<Response, AppError> {
     // Only our own client-facing errors are shown verbatim; an internal failure
     // keeps its detail in the log and shows the translated generic message.
-    let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &error);
+    let msg = crate::ui::banner::action_error(user.i18n(), &error);
     render_page(state, user, Some(msg), None).await
 }

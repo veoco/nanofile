@@ -65,11 +65,7 @@ pub async fn list_all_shares(
     }
 
     let success = match query.action.as_deref() {
-        Some("deleted") => Some(
-            I18n::get(user.language.as_deref())
-                .tr("admin.link_deleted")
-                .to_string(),
-        ),
+        Some("deleted") => Some(user.i18n().tr("admin.link_deleted").to_string()),
         _ => None,
     };
 
@@ -141,14 +137,12 @@ pub async fn delete_share(
     {
         Ok(deleted) => deleted,
         Err(e) => {
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             return render_page(&state, &user, tab, Some(msg), None).await;
         }
     };
     if !deleted {
-        let msg = I18n::get(user.language.as_deref())
-            .tr("admin.link_not_found")
-            .to_string();
+        let msg = user.i18n().tr("admin.link_not_found").to_string();
         return render_page(&state, &user, tab, Some(msg), None).await;
     }
 
@@ -179,14 +173,12 @@ pub async fn delete_upload(
     {
         Ok(deleted) => deleted,
         Err(e) => {
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             return render_page(&state, &user, tab, Some(msg), None).await;
         }
     };
     if !deleted {
-        let msg = I18n::get(user.language.as_deref())
-            .tr("admin.link_not_found")
-            .to_string();
+        let msg = user.i18n().tr("admin.link_not_found").to_string();
         return render_page(&state, &user, tab, Some(msg), None).await;
     }
 

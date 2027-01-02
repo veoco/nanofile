@@ -417,7 +417,7 @@ async fn render_error(
     user: &WebUser,
     error: AppError,
 ) -> Result<Response, AppError> {
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let message = message_of(&error, t);
     Ok(render(state, user, None, Some(message), None)
         .await?
@@ -451,7 +451,7 @@ pub async fn create(
         form.get("csrf_token").map(String::as_str),
     )?;
 
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let expires = match expiry_from(&form, t, state.config().auth.api_key_max_ttl_days) {
         Ok(expires) => expires,
         Err(error) => return render_error(&state, &user, error).await,
@@ -504,7 +504,7 @@ pub async fn update(
         form.get("csrf_token").map(String::as_str),
     )?;
 
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let expires = match expiry_from(&form, t, state.config().auth.api_key_max_ttl_days) {
         Ok(expires) => expires,
         Err(error) => return render_error(&state, &user, error).await,

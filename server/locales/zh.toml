@@ -19,6 +19,7 @@ nav.files = "文件"
 
 # 无障碍标签
 a11y.main_content = "主内容"
+a11y.skip_to_content = "跳到主内容"
 a11y.mobile_nav = "移动端导航"
 
 search.placeholder = "搜索文件..."

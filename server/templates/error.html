@@ -11,7 +11,7 @@
 {% block title %}{{ t.tr(title_key) }} | {{ t.tr("app.name") }}{% endblock %}
 
 {% block main_layout %}
-<main role="main" aria-label="{{ t.tr("a11y.main_content") }}"
+<main role="main" aria-label="{{ t.tr("a11y.main_content") }}" id="main-content" tabindex="-1"
       class="flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 pb-20 lg:pb-6">
     <div class="flex min-h-full items-center justify-center py-10">
         <div class="empty-state mt-0 max-w-[420px]">

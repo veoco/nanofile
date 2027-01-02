@@ -458,6 +458,28 @@ impl TestServer {
         .await
     }
 
+    /// Start a server with `ui.*` tweaked (`default_language`, ...).
+    pub async fn start_with_ui_config(
+        tweak: impl FnOnce(&mut infra::config::UiConfig) + Send + 'static,
+    ) -> Self {
+        Self::start_full_tweaked(
+            false,
+            false,
+            30,
+            90,
+            true,
+            false,
+            true,
+            None,
+            None,
+            None,
+            None,
+            None,
+            move |config| tweak(&mut config.ui),
+        )
+        .await
+    }
+
     /// Open self-registration with mail ready enough to queue verification
     /// messages. The SMTP port is closed, so delivery fails and the outbox row
     /// stays auditable; the request only depends on the queue accepting it.

@@ -63,7 +63,7 @@ pub async fn list_invitations(
     .await?;
     let tpl = InvitationsTemplate {
         urls: crate::static_assets::template_urls(),
-        t: I18n::get(user.language.as_deref()),
+        t: user.i18n(),
         user_email: user.email,
         is_admin: user.is_admin,
         active_page: crate::ui::settings::SettingsNav::INVITATIONS,

@@ -113,11 +113,7 @@ pub async fn registered_page(
     }
 
     let success = match query.action.as_deref() {
-        Some("triggered") => Some(
-            I18n::get(user.language.as_deref())
-                .tr("admin.task_triggered")
-                .to_string(),
-        ),
+        Some("triggered") => Some(user.i18n().tr("admin.task_triggered").to_string()),
         _ => None,
     };
 
@@ -133,7 +129,7 @@ async fn render_runs(
     user: &WebUser,
     query: RunsQuery,
 ) -> Result<Response, AppError> {
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let page = state
         .admin_task_service()
         .runs_page(
@@ -187,7 +183,7 @@ async fn render_registered(
     error: Option<String>,
     success: Option<String>,
 ) -> Result<Response, AppError> {
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     // The settings service owns this list; the task service only marks the rows
     // it affects, so the caller reads it and hands it over.
     let pending_restart: Vec<String> = state.settings.pending_restart().into_iter().collect();
@@ -280,7 +276,7 @@ pub async fn trigger_task(
         // A browser form gets the page back whatever happened, with the reason
         // as a banner rather than the API's JSON error body.
         Err(error) => {
-            let t = I18n::get(user.language.as_deref());
+            let t = user.i18n();
             let message = match error {
                 TriggerError::NotFound => t.trf("admin.task_not_found", &[("name", &name)]),
                 TriggerError::NotTriggerable => {

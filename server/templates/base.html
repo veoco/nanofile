@@ -12,6 +12,7 @@
     {% block head_meta %}{% endblock %}
 </head>
 <body class="h-full overflow-hidden bg-canvas text-ink">
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-above-dialog focus:rounded-ctl focus:border focus:border-line focus:bg-panel focus:px-3 focus:py-2 focus:text-[13px] focus:text-ink focus:shadow-lg">{{ t.tr("a11y.skip_to_content") }}</a>
     <div class="h-dvh flex flex-col">
         {% include "includes/topbar.html" %}
 
@@ -23,7 +24,7 @@
 
             {% block main_layout %}
             <!-- Main content — page content -->
-            <main role="main" aria-label="{{ t.tr("a11y.main_content") }}"
+            <main role="main" aria-label="{{ t.tr("a11y.main_content") }}" id="main-content" tabindex="-1"
                   class="flex-1 min-w-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6 pb-20 lg:pb-6">
                 {% block content %}{% endblock %}
             </main>

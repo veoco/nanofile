@@ -2457,3 +2457,196 @@ async fn test_missing_directory_page_is_404() {
         .unwrap();
     assert_eq!(resp.status(), 404, "a missing directory must be a 404 page");
 }
+
+/// D-30: the regression guard for the four `eprintln!("DBG ...")` calls that
+/// used to bypass tracing and write user paths to stderr. UI code must log
+/// through tracing; keep stdout/stderr free of debug prints.
+#[test]
+fn ui_sources_do_not_contain_debug_prints() {
+    fn visit(dir: &std::path::Path, hits: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, hits);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                for (index, line) in source.lines().enumerate() {
+                    for forbidden in ["eprintln!(", "println!(", "dbg!("] {
+                        if line.contains(forbidden) {
+                            hits.push(format!("{}:{}: {}", path.display(), index + 1, line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+    let mut hits = Vec::new();
+    visit(&ui, &mut hits);
+    assert!(
+        hits.is_empty(),
+        "UI code must not print directly to stdout/stderr: {hits:?}"
+    );
+}
+
+/// D-30: every `modal::modal(...)` invocation names its dialog through
+/// `aria-labelledby`, and that id exists in the same template. A nameless
+/// `role="dialog"` is unusable for screen-reader users.
+#[test]
+fn every_modal_call_has_an_accessible_name() {
+    fn visit(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, files);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("html") {
+                files.push(path);
+            }
+        }
+    }
+    let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let mut files = Vec::new();
+    visit(&templates, &mut files);
+    let mut problems = Vec::new();
+    let mut calls = 0usize;
+    for path in files {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find("modal::modal(") {
+            let tail = &rest[at..];
+            let end = tail.find("%}").unwrap_or(tail.len());
+            let call = &tail[..end];
+            calls += 1;
+            match call.split_once("labelledby=\"") {
+                Some((_, after)) => {
+                    let id = after.split('"').next().unwrap_or("");
+                    if id.is_empty() || !source.contains(&format!("id=\"{id}\"")) {
+                        problems.push(format!(
+                            "{}: modal labelledby {id:?} has no matching title id: {call}",
+                            path.display()
+                        ));
+                    }
+                }
+                None => problems.push(format!(
+                    "{}: modal call has no labelledby: {call}",
+                    path.display()
+                )),
+            }
+            rest = &tail[end..];
+        }
+    }
+    assert!(
+        calls > 10,
+        "expected the modal macro to be used across pages"
+    );
+    assert!(
+        problems.is_empty(),
+        "modal dialogs without accessible names: {problems:#?}"
+    );
+}
+
+/// D-30: the app shell carries a skip link and every full-page layout has the
+/// matching focusable `#main-content` target.
+#[test]
+fn the_app_shell_has_a_skip_link_and_a_main_target() {
+    let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let base = std::fs::read_to_string(templates.join("base.html")).unwrap();
+    assert!(
+        base.contains("href=\"#main-content\""),
+        "base.html must start with a skip link"
+    );
+    assert!(
+        base.contains("a11y.skip_to_content"),
+        "the skip link must be translated"
+    );
+    for page in [
+        "base.html",
+        "files/browser.html",
+        "files/preview_base.html",
+        "repos/list.html",
+        "error.html",
+    ] {
+        let source = std::fs::read_to_string(templates.join(page)).unwrap();
+        assert!(
+            source.contains("id=\"main-content\""),
+            "{page} must expose the #main-content skip target"
+        );
+    }
+}
+
+/// D-30: a signed-in account without a saved language follows the configured
+/// `ui.default_language` (the same default anonymous pages use) instead of a
+/// hard-coded English, and an explicit profile preference still wins.
+#[tokio::test]
+async fn authenticated_pages_use_the_configured_default_language() {
+    use sea_orm::ConnectionTrait;
+
+    let server = TestServer::start_with_ui_config(|ui| {
+        ui.default_language = "zh".to_string();
+    })
+    .await;
+    create_test_user(&server.db, "wang@example.com", "password").await;
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+
+    // Anonymous page, no Accept-Language: the configured default applies.
+    let html = client
+        .get(format!("{}/accounts/login/", server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("<html lang=\"zh\""),
+        "anonymous pages should use ui.default_language"
+    );
+
+    let resp = client
+        .post(format!("{}/accounts/login/", server.base_url))
+        .form(&[("email", "wang@example.com"), ("password", "password")])
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        resp.status() == 302 || resp.status() == 200,
+        "login failed: {}",
+        resp.status()
+    );
+
+    // The profile has no language set: fall back to ui.default_language (zh).
+    let html = client
+        .get(format!("{}/libraries/", server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("<html lang=\"zh\""),
+        "a signed-in user without a language preference must follow ui.default_language"
+    );
+
+    // An explicit profile preference wins over the site default.
+    server
+        .db
+        .execute_unprepared("UPDATE users SET language = 'en' WHERE email = 'wang@example.com'")
+        .await
+        .unwrap();
+    let html = client
+        .get(format!("{}/libraries/", server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("<html lang=\"en\""),
+        "the user's saved language preference must win over ui.default_language"
+    );
+}

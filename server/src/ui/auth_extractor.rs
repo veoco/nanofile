@@ -11,6 +11,7 @@ use axum::{
 use std::sync::Arc;
 
 use crate::AppState;
+use crate::i18n::I18n;
 
 #[derive(Debug, Clone)]
 pub struct WebUser {
@@ -26,6 +27,10 @@ pub struct WebUser {
     pub display_name: String,
     /// Preferred UI language from the user profile (None = browser default).
     pub language: Option<String>,
+    /// Resolved UI language for this request: saved preference, else
+    /// `ui.default_language`, else English. Resolved once from the same session
+    /// snapshot every handler sees, so pages, banners and the page context agree.
+    pub ui_language: &'static str,
 }
 
 /// Rejection type for WebUser — redirects to the login page.
@@ -78,6 +83,11 @@ impl WebUser {
             .ok()??;
 
         let display_name = session.user.nickname();
+        let ui_language = I18n::for_user(
+            session.user.language.as_deref(),
+            &state.config().ui.default_language,
+        )
+        .lang;
         Some(WebUser {
             user_id: session.user.id,
             email: session.user.email,
@@ -86,6 +96,12 @@ impl WebUser {
             is_admin: session.user.is_admin,
             display_name,
             language: session.user.language.clone(),
+            ui_language,
         })
+    }
+
+    /// Translation table for this signed-in user, using the resolved fallback.
+    pub fn i18n(&self) -> &'static I18n {
+        I18n::get(Some(self.ui_language))
     }
 }

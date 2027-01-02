@@ -179,7 +179,7 @@ pub async fn activities_page(
         .await?;
     let rows = result.items;
 
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
 
     let mut activities = Vec::with_capacity(rows.len());
 

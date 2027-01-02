@@ -142,9 +142,7 @@ pub async fn setup_2fa(
     // depend on a password prompt.
     let service = state.two_factor_service();
     if service.is_enabled(user.user_id).await? {
-        let msg = I18n::get(user.language.as_deref())
-            .tr("twofactor.already_enabled")
-            .to_string();
+        let msg = user.i18n().tr("twofactor.already_enabled").to_string();
         return render_page(&user, &state, Some(msg), None, None)
             .await
             .map(|html| (StatusCode::OK, html).into_response());
@@ -170,11 +168,7 @@ pub async fn setup_2fa(
         return render_page(
             &user,
             &state,
-            Some(
-                I18n::get(user.language.as_deref())
-                    .tr("twofactor.incorrect_password")
-                    .to_string(),
-            ),
+            Some(user.i18n().tr("twofactor.incorrect_password").to_string()),
             None,
             None,
         )
@@ -221,11 +215,7 @@ pub async fn verify_2fa(
             &user,
             &state,
             None,
-            Some(
-                I18n::get(user.language.as_deref())
-                    .tr("twofactor.enabled_save_codes")
-                    .to_string(),
-            ),
+            Some(user.i18n().tr("twofactor.enabled_save_codes").to_string()),
             Some(fresh_codes),
         )
         .await
@@ -233,11 +223,7 @@ pub async fn verify_2fa(
         None => render_page(
             &user,
             &state,
-            Some(
-                I18n::get(user.language.as_deref())
-                    .tr("auth.invalid_code")
-                    .to_string(),
-            ),
+            Some(user.i18n().tr("auth.invalid_code").to_string()),
             None,
             None,
         )
@@ -276,11 +262,7 @@ pub async fn disable_2fa(
         return render_page(
             &user,
             &state,
-            Some(
-                I18n::get(user.language.as_deref())
-                    .tr("twofactor.incorrect_password")
-                    .to_string(),
-            ),
+            Some(user.i18n().tr("twofactor.incorrect_password").to_string()),
             None,
             None,
         )

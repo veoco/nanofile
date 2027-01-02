@@ -19,6 +19,7 @@ nav.files = "Files"
 
 # Accessibility labels
 a11y.main_content = "Main content"
+a11y.skip_to_content = "Skip to main content"
 a11y.mobile_nav = "Mobile navigation"
 
 search.placeholder = "Search files..."

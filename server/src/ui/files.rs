@@ -627,8 +627,7 @@ async fn file_browser_inner(
     path: String,
     query: FileBrowserQuery,
 ) -> Result<impl IntoResponse, AppError> {
-    eprintln!("DBG file_browser_inner path={path}");
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
 
     // Pagination/view/sort are pure query state, so they are decided before the
     // service load: the tag lookup width depends on them.
@@ -680,16 +679,12 @@ async fn file_browser_inner(
     {
         Ok(page) => page,
         Err(browse::LoadPageError::NotADirectory) => {
-            eprintln!("DBG file_browser: NotADirectory path={path}");
             return serve_file(user, state, repo_id, path, query)
                 .await
                 .map(IntoResponse::into_response);
         }
         // Database errors, I/O errors — do NOT mask these as 500 Internal.
-        Err(browse::LoadPageError::Failed(e)) => {
-            eprintln!("DBG load_page failed: {e:?}");
-            return Err(e);
-        }
+        Err(browse::LoadPageError::Failed(e)) => return Err(e),
     };
     let repo_name = browser_page.repo_name;
 
@@ -941,7 +936,6 @@ async fn serve_file(
 
     // Page context shared by the three preview pages, which render inside the app shell.
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
-    eprintln!("DBG serve_file: rendering preview for {path}");
     let preview = state.browse_service().load_preview(&repo_id, &path).await?;
     let size_display = preview
         .size

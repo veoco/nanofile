@@ -11,7 +11,7 @@
    in the scroller, and rows whose separators span the whole content area. A
    padded document column (the shape the Shares/Trash/Settings pages use) left
    the list's header band and row rules floating 24px short of both edges. #}
-<div class="content">
+<div class="content" id="main-content" tabindex="-1">
 <main role="main" aria-label="{{ t.tr("a11y.main_content") }}"
       class="flex-1 min-w-0 min-h-0 flex flex-col relative bg-canvas">
     {% block content %}

@@ -361,9 +361,7 @@ pub async fn change_password(
         return render_security_error(
             &state,
             &user,
-            I18n::get(user.language.as_deref())
-                .tr("settings.incorrect_password")
-                .to_string(),
+            user.i18n().tr("settings.incorrect_password").to_string(),
         )
         .await;
     }
@@ -883,9 +881,7 @@ pub async fn upload_avatar(
                         return render_profile_error(
                             &state,
                             &user,
-                            I18n::get(user.language.as_deref())
-                                .tr("settings.upload_avatar_failed")
-                                .to_string(),
+                            user.i18n().tr("settings.upload_avatar_failed").to_string(),
                         )
                         .await;
                     }
@@ -903,9 +899,7 @@ pub async fn upload_avatar(
         return render_profile_error(
             &state,
             &user,
-            I18n::get(user.language.as_deref())
-                .tr("common.invalid_csrf")
-                .to_string(),
+            user.i18n().tr("common.invalid_csrf").to_string(),
         )
         .await;
     }
@@ -920,9 +914,7 @@ pub async fn upload_avatar(
         Err(e) => {
             let msg = match &e {
                 AppError::BadRequest(m) => m.clone(),
-                _ => I18n::get(user.language.as_deref())
-                    .tr("settings.upload_avatar_failed")
-                    .to_string(),
+                _ => user.i18n().tr("settings.upload_avatar_failed").to_string(),
             };
             render_profile_error(&state, &user, msg).await
         }

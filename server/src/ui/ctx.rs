@@ -26,7 +26,7 @@ pub async fn build_page_ctx(state: &AppState, user: &WebUser) -> Result<PageCtx,
         crate::middleware::csrf::generate_csrf_token(&state.csrf_secret, &user.session_token);
     Ok(PageCtx {
         urls: crate::static_assets::template_urls(),
-        t: I18n::get(user.language.as_deref()),
+        t: user.i18n(),
         user_email: user.email.clone(),
         is_admin: user.is_admin,
         csrf_token,

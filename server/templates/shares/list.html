@@ -168,8 +168,8 @@
 {% endif %}
 
 <!-- Edit dialog overlay -->
-{% call modal::modal("share-edit-overlay") %}
-        <h3 class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("share.edit_link_title") }}</h3>
+{% call modal::modal("share-edit-overlay", labelledby="share-edit-dialog-title") %}
+        <h3 id="share-edit-dialog-title" class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("share.edit_link_title") }}</h3>
         <p class="js-edit-share-path text-[12.5px] text-ink-3 mb-4 break-all"></p>
         <div class="space-y-3">
             <div>
@@ -213,8 +213,8 @@
 {% endcall %}
 
 <!-- Upload link edit dialog overlay -->
-{% call modal::modal("ul-edit-overlay") %}
-        <h3 class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("uploadlink.edit_link_title") }}</h3>
+{% call modal::modal("ul-edit-overlay", labelledby="ul-edit-dialog-title") %}
+        <h3 id="ul-edit-dialog-title" class="text-[14px] font-semibold text-ink mb-1">{{ t.tr("uploadlink.edit_link_title") }}</h3>
         <p class="js-ul-edit-path text-[12.5px] text-ink-3 mb-4 break-all"></p>
         <div class="space-y-3">
             <div>

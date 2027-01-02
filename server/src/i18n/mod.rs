@@ -102,6 +102,38 @@ impl I18n {
         }
     }
 
+    /// Translation table for a signed-in user: a saved supported preference wins,
+    /// then the configured `ui.default_language`, then English.
+    ///
+    /// Anonymous pages resolve the browser's `Accept-Language` first and use
+    /// `ui.default_language` only as their fallback; a user who has not chosen a
+    /// language in their profile should see the same configured default as the
+    /// login page they just came from, not a hard-coded English UI.
+    pub fn for_user(lang: Option<&str>, default_language: &str) -> &'static I18n {
+        let preferred = lang.and_then(|value| {
+            let base = value
+                .trim()
+                .split(['-', '_'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            match base.as_str() {
+                "zh" => Some("zh"),
+                "en" => Some("en"),
+                _ => None,
+            }
+        });
+        if let Some(tag) = preferred {
+            return Self::get(Some(tag));
+        }
+        let default = if default_language.trim().eq_ignore_ascii_case("zh") {
+            "zh"
+        } else {
+            "en"
+        };
+        Self::get(Some(default))
+    }
+
     /// Normalize a raw language value to a supported tag ("en" / "zh"), or
     /// `None`. Variants such as `zh-CN`, `zh-Hant`, `zh_tw` map to "zh".
     pub fn normalize_lang(lang: &str) -> Option<&'static str> {
@@ -259,6 +291,21 @@ mod tests {
         assert_eq!(I18n::get(Some("en")).lang, "en");
         assert_eq!(I18n::get(Some("de")).lang, "en");
         assert_eq!(I18n::get(None).lang, "en");
+    }
+
+    /// A signed-in account with no stored language follows `ui.default_language`;
+    /// a stored supported preference always wins; an unknown preference falls back
+    /// to the configured default rather than silently forcing English.
+    #[test]
+    fn for_user_falls_back_to_the_configured_default() {
+        assert_eq!(I18n::for_user(None, "zh").lang, "zh");
+        assert_eq!(I18n::for_user(None, "en").lang, "en");
+        assert_eq!(I18n::for_user(Some(""), "zh").lang, "zh");
+        assert_eq!(I18n::for_user(Some("en"), "zh").lang, "en");
+        assert_eq!(I18n::for_user(Some("en-US"), "zh").lang, "en");
+        assert_eq!(I18n::for_user(Some("zh-CN"), "en").lang, "zh");
+        assert_eq!(I18n::for_user(Some("fr"), "zh").lang, "zh");
+        assert_eq!(I18n::for_user(Some("fr"), "de").lang, "en");
     }
 
     #[test]

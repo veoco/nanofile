@@ -131,7 +131,7 @@ pub async fn email_page(
     if !user.is_admin {
         return Redirect::to("/libraries/").into_response();
     }
-    let success = success_message(I18n::get(user.language.as_deref()), query.action.as_deref());
+    let success = success_message(user.i18n(), query.action.as_deref());
     match render_page(&state, &user, &query, None, success, None).await {
         Ok(resp) => resp,
         Err(e) => e.into_response(),
@@ -147,7 +147,7 @@ async fn render_page(
     success: Option<String>,
     test_to: Option<String>,
 ) -> Result<Response, AppError> {
-    let t = I18n::get(user.language.as_deref());
+    let t = user.i18n();
     let settings = state.mail.settings();
 
     let page = query.page.unwrap_or(0);
@@ -276,7 +276,7 @@ pub async fn send_test(
         )
             .into_response()),
         Err(e) => {
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             render_page(&state, &user, &query, Some(msg), None, Some(to)).await
         }
     }
@@ -322,13 +322,11 @@ pub async fn retry_message(
         Err(e) => {
             // Paused/disabled/incomplete delivery is a refusal, not a server error:
             // show the reason on the page and leave the row untouched.
-            let msg = crate::ui::banner::action_error(I18n::get(user.language.as_deref()), &e);
+            let msg = crate::ui::banner::action_error(user.i18n(), &e);
             return render_page(&state, &user, &query, Some(msg), None, None).await;
         }
     }
-    let msg = I18n::get(user.language.as_deref())
-        .tr("admin.email_not_retryable")
-        .to_string();
+    let msg = user.i18n().tr("admin.email_not_retryable").to_string();
     render_page(&state, &user, &query, Some(msg), None, None).await
 }
 
@@ -342,9 +340,7 @@ pub async fn delete_message(
     crate::ui::require_admin_csrf(&state, &user, &form)?;
     if !state.mail_admin_service().delete_message(id).await? {
         let query = query_from(&form);
-        let msg = I18n::get(user.language.as_deref())
-            .tr("admin.email_not_found")
-            .to_string();
+        let msg = user.i18n().tr("admin.email_not_found").to_string();
         return render_page(&state, &user, &query, Some(msg), None, None).await;
     }
     Ok((

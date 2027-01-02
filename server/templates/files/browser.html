@@ -15,7 +15,7 @@
    changing the list's height or scroll position. #}
 <div class="content" id="nf-content" data-share-download-enabled="{{ share_download_enabled }}" data-share-upload-enabled="{{ share_upload_enabled }}">
 
-<main role="main" aria-label="{{ t.tr("a11y.main_content") }}" id="drop-zone" data-drop-zone
+<main role="main" aria-label="{{ t.tr("a11y.main_content") }}" id="main-content" tabindex="-1" data-drop-zone
       class="flex-1 min-w-0 min-h-0 flex flex-col relative bg-canvas">
     {% block content %}
     <div class="topline">
