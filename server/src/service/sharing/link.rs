@@ -16,6 +16,7 @@ pub struct UploadLinkInfo {
     pub repo_id: String,
     pub path: String,
     pub created_at: i64,
+    pub expire_at: Option<i64>,
 }
 
 /// Absolute upload-link URL. nanofile serves `/u/{token}/`; the seahub
@@ -50,8 +51,10 @@ fn upload_link_obj_name(path: &str) -> String {
 }
 
 /// v2.1 create response for an upload link. `has_password` is the request's
-/// intent (the stored hash is never echoed), and an upload link has no expiry
-/// in this serializer — seahub's create response keeps `expire_date: null`.
+/// intent (the stored hash is never echoed). The expiry fields report the
+/// deadline actually stored for this link, so a caller can tell a seven-day link
+/// from a permanent one without a second request; previously they were always
+/// `null`/`false`, even for a link that was already expired.
 pub fn upload_link_created_json(info: &UploadLinkInfo, has_password: bool) -> serde_json::Value {
     serde_json::json!({
         "token": info.token.clone(),
@@ -60,8 +63,8 @@ pub fn upload_link_created_json(info: &UploadLinkInfo, has_password: bool) -> se
         "path": info.path.clone(),
         "ctime": info.created_at,
         "username": null,
-        "expire_date": null,
-        "is_expired": false,
+        "expire_date": info.expire_at,
+        "is_expired": info.expire_at.is_some_and(|exp| chrono::Utc::now().timestamp() > exp),
         "has_password": has_password,
         "password": null,
         "description": null,
@@ -114,6 +117,19 @@ async fn create_upload_link_impl(
         ));
     }
 
+    // One canonical spelling from here on, and the target must already exist as
+    // a directory. Without this a typo produced a successful link that silently
+    // created the directory on first upload, and a link aimed at a file looked
+    // fine until every upload failed.
+    let path = base::sanitize::safe_normalize_path(path)
+        .map_err(|e| AppError::BadRequest(format!("invalid path: {e}")))?;
+    let target_type = super::share::resolve_entry_type_raw(repos, repo_id, &path).await?;
+    if target_type != "d" {
+        return Err(AppError::BadRequest(
+            "upload link path must be a directory".into(),
+        ));
+    }
+
     let now = chrono::Utc::now().timestamp();
     let password_hash = match password {
         Some(p) => {
@@ -127,7 +143,7 @@ async fn create_upload_link_impl(
         .create_upload_link(crate::repository::upload_link::CreateUploadLinkParams {
             repo_id: repo_id.to_string(),
             creator_id,
-            path: path.to_string(),
+            path: path.clone(),
             token: token.clone(),
             password: password_hash,
             expires_at,
@@ -140,8 +156,9 @@ async fn create_upload_link_impl(
         token: token.clone(),
         link: upload_link_url(&token, &config.server.site_url),
         repo_id: repo_id.to_string(),
-        path: path.to_string(),
+        path,
         created_at: now,
+        expire_at: expires_at,
     })
 }
 

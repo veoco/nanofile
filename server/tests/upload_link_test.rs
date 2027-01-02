@@ -41,6 +41,161 @@ async fn test_upload_link_create_basic() {
     );
 }
 
+/// The target directory must exist and be a directory when the link is created.
+/// Previously a typo returned 200 and the first upload silently created the
+/// directory, while a link aimed at a file only failed later on upload.
+#[tokio::test]
+async fn upload_link_requires_an_existing_directory_target() {
+    let f = TestFixture::new().await;
+    let up = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "file.txt", b"x")
+        .await;
+    assert!(up.status().is_success(), "seed upload failed");
+    let dir = f.client.create_dir(&f.api_token, &f.repo_id, "/sub").await;
+    assert!(dir.status().is_success(), "creating /sub failed");
+
+    // Missing directory: 404 and no row.
+    let resp = f
+        .client
+        .post_json(
+            "/api/v2.1/upload-links/",
+            Some(&f.api_token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/definitely-not-here",
+            }),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        404,
+        "a missing target directory must not mint a link"
+    );
+    let links: serde_json::Value = f
+        .client
+        .get("/api/v2.1/upload-links/", Some(&f.api_token))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        links.as_array().unwrap().is_empty(),
+        "a failed creation must not leave a link behind: {links}"
+    );
+
+    // Existing file: 400 and no row.
+    let resp = f
+        .client
+        .post_json(
+            "/api/v2.1/upload-links/",
+            Some(&f.api_token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/file.txt",
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 400, "a file is not an upload directory");
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error_msg"]
+            .as_str()
+            .unwrap_or("")
+            .contains("directory"),
+        "unexpected error body: {body}"
+    );
+    let links: serde_json::Value = f
+        .client
+        .get("/api/v2.1/upload-links/", Some(&f.api_token))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        links.as_array().unwrap().is_empty(),
+        "a file target must not leave a link behind: {links}"
+    );
+
+    // An existing directory works; the stored path is the canonical spelling.
+    for path in ["/sub", "/sub/"] {
+        let resp = f
+            .client
+            .post_json(
+                "/api/v2.1/upload-links/",
+                Some(&f.api_token),
+                &serde_json::json!({"repo_id": f.repo_id, "path": path}),
+            )
+            .await;
+        assert_eq!(resp.status(), 200, "creating a link for {path} failed");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["path"], "/sub", "the path must be normalized");
+    }
+}
+
+/// The creation response reports the deadline actually stored on the link. It
+/// used to hard-code `expire_date: null` / `is_expired: false` regardless.
+#[tokio::test]
+async fn upload_link_create_response_reports_the_real_expiry() {
+    let f = TestFixture::new().await;
+    let now = chrono::Utc::now().timestamp();
+
+    let resp = f
+        .client
+        .post_json(
+            "/api/v2.1/upload-links/",
+            Some(&f.api_token),
+            &serde_json::json!({
+                "repo_id": f.repo_id,
+                "path": "/",
+                "expire_days": 7,
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let created: serde_json::Value = resp.json().await.unwrap();
+    let expire = created["expire_date"]
+        .as_i64()
+        .expect("create response must carry expire_date");
+    assert!(
+        (now + 7 * 86400 - 5..=now + 7 * 86400 + 5).contains(&expire),
+        "expire_date {expire} should be about {}",
+        now + 7 * 86400
+    );
+    assert_eq!(created["is_expired"], false);
+
+    let token = created["token"].as_str().unwrap().to_string();
+    let detail: serde_json::Value = f
+        .client
+        .get(
+            &format!("/api/v2.1/upload-links/{token}/"),
+            Some(&f.api_token),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        created["expire_date"], detail["expire_date"],
+        "create and detail responses must agree"
+    );
+
+    // Omitting the field and sending 0 both mean "never expires" and report null.
+    for body in [
+        serde_json::json!({"repo_id": f.repo_id, "path": "/"}),
+        serde_json::json!({"repo_id": f.repo_id, "path": "/", "expire_days": 0}),
+    ] {
+        let resp = f
+            .client
+            .post_json("/api/v2.1/upload-links/", Some(&f.api_token), &body)
+            .await;
+        assert_eq!(resp.status(), 200);
+        let created: serde_json::Value = resp.json().await.unwrap();
+        assert!(created["expire_date"].is_null(), "{created}");
+        assert_eq!(created["is_expired"], false);
+    }
+}
+
 #[tokio::test]
 async fn test_upload_link_create_with_password() {
     let f = TestFixture::new().await;
