@@ -60,7 +60,7 @@ HTTP Basic：用户名是账号**邮箱**，密码是**WebDAV API 密钥**（在
 
 ## GET 与 HEAD
 
-响应带强 `ETag: "<fs_id>"`、按名称推断的 MIME、`Cache-Control: private, no-cache` 与文件字节。支持单个 `Range`（返回 `206` 与 `Content-Range`）；非空文件上不可满足的区间返回 `416` 与 `Content-Range: bytes */<size>`，零字节文件仍是 `200`。`If-None-Match` 在 `Range` 之前求值，所以匹配的校验值即使带区间也返回 `304`。`HEAD` 返回相同头、无正文。
+响应带强 `ETag: "<fs_id>"`、按名称推断的 MIME、`Cache-Control: private, no-cache` 与文件字节。支持单个 `Range`（返回 `206` 与 `Content-Range`）；非空文件上不可满足的区间返回 `416` 与 `Content-Range: bytes */<size>`，零字节文件仍是 `200`。`If-None-Match` 在 `Range` 之前求值，所以匹配的校验值即使带区间也返回 `304`。`If-Range` 只在给出匹配的强 `ETag` 时保留区间：弱 `W/` 校验值或日期不匹配，返回完整的 `200` 正文且不带 `Content-Range`。`HEAD` 返回相同头、无正文。
 
 ## PUT
 

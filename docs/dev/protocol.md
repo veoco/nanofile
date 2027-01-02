@@ -149,7 +149,11 @@ Listing keys use seahub's spelling: `modifier_email` (not `modifier`), plus
 
 A file's `ETag` is the FS object id in quotes — the same value as GET and the
 PROPFIND `getetag` property (seafdav reports `obj_id` in both). `If-None-Match` is
-evaluated before `Range`, and its weak comparison accepts a `W/` prefix. A
+evaluated before `Range`, and its weak comparison accepts a `W/` prefix. `If-Range`
+uses a **strong** comparison: only a matching strong ETag keeps the `Range` (206);
+a weak `W/` validator or a date is a non-match, so the response is the full `200`
+body without `Content-Range` (RFC 9110 §13.1.5; this server publishes no
+`Last-Modified`, so a date can never confirm the representation). A
 `Depth: infinity`/`1` listing over `server.max_propfind_entries` is refused with
 403 and the RFC 4918 `propfind-finite-depth` body, which tells the client to retry
 shallower; collections carry no `getcontentlength`.

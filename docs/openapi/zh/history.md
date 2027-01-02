@@ -60,7 +60,7 @@
 
 `GET /api2/repos/{repo_id}/file/revision/?p=<path>&commit_id=<id>`
 
-以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length` 与 `If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）。需要 `history.read`。
+以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length`、`If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）与 `If-Range`（只有匹配的强 `ETag` 才保留区间；弱校验值或日期返回完整的 `200` 正文）。需要 `history.read`。
 
 | 查询参数 | 必填 | 含义 |
 | --- | --- | --- |

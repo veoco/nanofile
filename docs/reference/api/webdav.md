@@ -91,7 +91,9 @@ name, `Cache-Control: private, no-cache`, and the file bytes. A single
 `Range` is honoured (the reply is `206` with `Content-Range`); an unsatisfiable
 range on a non-empty file answers `416` with `Content-Range: bytes */<size>`, while
 a zero-length file stays `200`. `If-None-Match` is evaluated before `Range`, so a
-matching validator answers `304` even when a range was requested. `HEAD` returns
+matching validator answers `304` even when a range was requested. `If-Range` keeps
+the range only for a matching strong `ETag`: a weak `W/` validator or a date is a
+non-match and returns the full `200` body without `Content-Range`. `HEAD` returns
 the same headers without a body.
 
 ## PUT

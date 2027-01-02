@@ -29,7 +29,7 @@ and its siblings).
 3. For a download,
    [`GET /api2/repos/{repo_id}/file/`](/reference/api/operations/get-api2-repos-repo-id-file)
    returns a `/files/<token>/<filename>` URL; fetching it streams the bytes and
-   supports `Range` and `If-None-Match`.
+   supports `Range`, `If-Range` and `If-None-Match`.
 
 Tokens are in-memory and short lived. They are re-checked against the library's
 current membership on use, so revoking access invalidates outstanding links.
@@ -40,8 +40,8 @@ current membership on use, so revoking access invalidates outstanding links.
 
 Streams the file named when the token was minted; the filename segment only
 feeds `Content-Disposition` and the content type, exactly like seafile-server's
-`accessCB` (the token is the authority). Same `Range` and `If-None-Match`
-handling as
+`accessCB` (the token is the authority). Same `Range`, `If-Range` and
+`If-None-Match` handling as
 [the file-content endpoint](/reference/api/operations/get-repos-repo-id-files-path).
 The token's permission is re-checked on every request; an invalid or expired
 token is a `400`.

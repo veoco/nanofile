@@ -73,9 +73,10 @@ Commits that did not change the file's content are skipped. Requires
 `GET /api2/repos/{repo_id}/file/revision/?p=<path>&commit_id=<id>`
 
 Streams the file's bytes as they were in that commit, with
-`Content-Disposition: attachment`. Supports `Range`, `Content-Length`, and
+`Content-Disposition: attachment`. Supports `Range`, `Content-Length`,
 `If-None-Match` (a matching validator answers `304` before `Range` is
-considered). Requires `history.read`.
+considered) and `If-Range` (only a matching strong `ETag` keeps the range; a weak
+tag or a date returns the full `200` body). Requires `history.read`.
 
 | Query | Required | Meaning |
 | --- | --- | --- |

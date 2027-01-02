@@ -12,7 +12,7 @@ description: 搬运字节的能力 URL——下载、上传、块传输与 ZIP �
 
 1. 客户端调用 [`GET /api2/repos/{repo_id}/upload-link/`](/zh/reference/api/operations/get-api2-repos-repo-id-upload-link)（或 `.../update-link/`），拿到绑定资料库、用户与目录的绝对 URL。
 2. 客户端向该 URL POST `multipart/form-data`。链接接口接受相同表单：可选的 `parent_dir`（上传）或 `target_file`（更新）、`relative_path`、`replace`，以及每个文件一个 `file` 段。
-3. 下载时，[`GET /api2/repos/{repo_id}/file/`](/zh/reference/api/operations/get-api2-repos-repo-id-file) 返回 `/files/<token>/<filename>` URL；取它会流式返回字节，支持 `Range` 与 `If-None-Match`。
+3. 下载时，[`GET /api2/repos/{repo_id}/file/`](/zh/reference/api/operations/get-api2-repos-repo-id-file) 返回 `/files/<token>/<filename>` URL；取它会流式返回字节，支持 `Range`、`If-Range` 与 `If-None-Match`。
 
 令牌保存在内存里、寿命很短，每次使用时重新核对当前成员关系，因此吊销权限会让已签发但尚未过期的链接失效。
 
@@ -20,7 +20,7 @@ description: 搬运字节的能力 URL——下载、上传、块传输与 ZIP �
 
 `GET /files/{token}/{filename}`
 
-流式返回签发令牌时指定的文件；filename 段只用于 `Content-Disposition` 与内容类型，与 seafile-server 的 `accessCB` 相同（令牌才是权威）。`Range` 与 `If-None-Match` 的处理同[文件内容接口](/zh/reference/api/operations/get-repos-repo-id-files-path)。每次请求都会重新核对令牌权限；无效或过期令牌返回 `400`。
+流式返回签发令牌时指定的文件；filename 段只用于 `Content-Disposition` 与内容类型，与 seafile-server 的 `accessCB` 相同（令牌才是权威）。`Range`、`If-Range` 与 `If-None-Match` 的处理同[文件内容接口](/zh/reference/api/operations/get-repos-repo-id-files-path)。每次请求都会重新核对令牌权限；无效或过期令牌返回 `400`。
 
 令牌 URL 每次签发都不同，可缓存一小时（`Cache-Control: max-age=3600`）。
 

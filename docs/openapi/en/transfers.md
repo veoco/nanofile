@@ -17,11 +17,14 @@ or API key). `dl=1` is Nanofile's alias for an attachment; `op` follows seahub's
 `view` forces inline (its preview). Any other `op` is a `400`. With neither
 parameter the response sets no `Content-Disposition`, so the browser decides.
 
-Supports `Range` (single range; `416` carries `Content-Range: bytes */<size>`)
-and `If-None-Match` against a hash of the file's block list. A matching
-validator answers `304` before `Range` is considered. Because the URL is stable,
-the response is `Cache-Control: private, no-cache`: an edit is revalidated, never
-served from a week-old cache. Requires `file.read`.
+Supports `Range` (single range; `416` carries `Content-Range: bytes */<size>`),
+`If-Range` and `If-None-Match` against a hash of the file's block list. A matching
+`If-None-Match` validator answers `304` before `Range` is considered. `If-Range`
+keeps the range only when it names a matching strong `ETag`; a weak (`W/`)
+validator or a date is a non-match and returns the full `200` body without
+`Content-Range`. Because the URL is stable, the response is
+`Cache-Control: private, no-cache`: an edit is revalidated, never served from a
+week-old cache. Requires `file.read`.
 
 **Headers**
 

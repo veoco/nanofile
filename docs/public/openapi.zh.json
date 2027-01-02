@@ -17320,7 +17320,7 @@
     "/api2/repos/{repo_id}/file/revision/": {
       "get": {
         "summary": "下载某个版本",
-        "description": "以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length` 与 `If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）。需要 `history.read`。\n\n| 查询参数 | 必填 | 含义 |\n| --- | --- | --- |\n| `p` | 是 | 文件路径。 |\n| `commit_id` | 是 | 要读取的版本所在提交。 |\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Content-Disposition` | `attachment`；版本内容始终以下载方式返回。 |\n| `Content-Length` | 恢复出的版本大小。 |\n| `ETag` | 版本字节的强校验值。 |\n\n要恢复这个版本，向 [`POST /api2/repos/{repo_id}/file/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-file) 发送 `operation=revert&commit_id=<id>`。",
+        "description": "以 `Content-Disposition: attachment` 流式返回该提交中的文件字节。支持 `Range`、`Content-Length`、`If-None-Match`（验证器匹配时在判断 `Range` 之前返回 `304`）与 `If-Range`（只有匹配的强 `ETag` 才保留区间；弱校验值或日期返回完整的 `200` 正文）。需要 `history.read`。\n\n| 查询参数 | 必填 | 含义 |\n| --- | --- | --- |\n| `p` | 是 | 文件路径。 |\n| `commit_id` | 是 | 要读取的版本所在提交。 |\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Content-Disposition` | `attachment`；版本内容始终以下载方式返回。 |\n| `Content-Length` | 恢复出的版本大小。 |\n| `ETag` | 版本字节的强校验值。 |\n\n要恢复这个版本，向 [`POST /api2/repos/{repo_id}/file/`](/nanofile/zh/reference/api/operations/post-api2-repos-repo-id-file) 发送 `operation=revert&commit_id=<id>`。",
         "operationId": "get-api2-repos-repo-id-file-revision",
         "tags": [
           "历史、版本与回收站"
@@ -19680,7 +19680,7 @@
     "/repos/{repo_id}/files/{path}": {
       "get": {
         "summary": "下载文件字节",
-        "description": "用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 是 Nanofile 强制附件的别名；`op` 沿用 seahub 的 `FILE_SERVER_ROOT` 约定：`download` 强制 `Content-Disposition: attachment`（官方前端的下载按钮），`view` 强制内联（官方前端的预览）。其他 `op` 返回 `400`。两个参数都不给时，响应不设置 `Content-Disposition`，由浏览器决定。\n\n支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Content-Disposition` | `op=download` 或 `dl=1` 时为 `attachment`；内联预览时不设置。 |\n| `ETag` | 由文件块列表派生的强校验值。 |\n| `Cache-Control` | `private, no-cache`。 |",
+        "description": "用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 是 Nanofile 强制附件的别名；`op` 沿用 seahub 的 `FILE_SERVER_ROOT` 约定：`download` 强制 `Content-Disposition: attachment`（官方前端的下载按钮），`view` 强制内联（官方前端的预览）。其他 `op` 返回 `400`。两个参数都不给时，响应不设置 `Content-Disposition`，由浏览器决定。\n\n支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）、`If-Range` 与针对文件块列表哈希的 `If-None-Match`；匹配的 `If-None-Match` 验证器在判断 `Range` 之前返回 `304`。`If-Range` 只在给出匹配的强 `ETag` 时保留区间；弱（`W/`）校验值或日期不匹配，返回完整的 `200` 正文且不带 `Content-Range`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。\n\n**响应头**\n\n| 响应头 | 含义 |\n| --- | --- |\n| `Content-Disposition` | `op=download` 或 `dl=1` 时为 `attachment`；内联预览时不设置。 |\n| `ETag` | 由文件块列表派生的强校验值。 |\n| `Cache-Control` | `private, no-cache`。 |",
         "operationId": "get-repos-repo-id-files-path",
         "tags": [
           "上传与下载"

@@ -100,7 +100,7 @@ NUL 终止符是哈希的一部分：每个字符串都按 C 字符串（`strlen
 
 ## WebDAV 校验值
 
-文件的 `ETag` 是加引号的 FS 对象 id —— 与 GET 和 PROPFIND 的 `getetag` 属性同值（seafdav 两处都报 `obj_id`）。`If-None-Match` 先于 `Range` 求值，弱比较接受 `W/` 前缀。`Depth: infinity`/`1` 的列表超过 `server.max_propfind_entries` 时返回 403 与 RFC 4918 的 `propfind-finite-depth` 体，告诉客户端改用更浅的 Depth；集合不再输出 `getcontentlength`。
+文件的 `ETag` 是加引号的 FS 对象 id —— 与 GET 和 PROPFIND 的 `getetag` 属性同值（seafdav 两处都报 `obj_id`）。`If-None-Match` 先于 `Range` 求值，弱比较接受 `W/` 前缀。`If-Range` 采用**强比较**：只有匹配的强 ETag 才保留 `Range`（206）；弱 `W/` 校验值或日期不匹配，响应因此是完整的 `200` 正文且不带 `Content-Range`（RFC 9110 §13.1.5；服务器不发布 `Last-Modified`，所以日期永远无法确认表示）。`Depth: infinity`/`1` 的列表超过 `server.max_propfind_entries` 时返回 403 与 RFC 4918 的 `propfind-finite-depth` 体，告诉客户端改用更浅的 Depth；集合不再输出 `getcontentlength`。
 
 ## 刻意保留的偏差
 

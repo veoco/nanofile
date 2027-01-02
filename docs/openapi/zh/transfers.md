@@ -6,7 +6,7 @@
 
 用调用者自己的凭据（账号令牌、会话或 API 密钥）流式返回文件字节。`dl=1` 是 Nanofile 强制附件的别名；`op` 沿用 seahub 的 `FILE_SERVER_ROOT` 约定：`download` 强制 `Content-Disposition: attachment`（官方前端的下载按钮），`view` 强制内联（官方前端的预览）。其他 `op` 返回 `400`。两个参数都不给时，响应不设置 `Content-Disposition`，由浏览器决定。
 
-支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）与针对文件块列表哈希的 `If-None-Match`；验证器匹配时，在判断 `Range` 之前返回 `304`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。
+支持 `Range`（单个区间；`416` 带 `Content-Range: bytes */<size>`）、`If-Range` 与针对文件块列表哈希的 `If-None-Match`；匹配的 `If-None-Match` 验证器在判断 `Range` 之前返回 `304`。`If-Range` 只在给出匹配的强 `ETag` 时保留区间；弱（`W/`）校验值或日期不匹配，返回完整的 `200` 正文且不带 `Content-Range`。URL 稳定，所以响应带 `Cache-Control: private, no-cache`：文件修改后会重新验证，不会从一周前的缓存里取出。需要 `file.read`。
 
 **响应头**
 
