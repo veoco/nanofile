@@ -588,6 +588,10 @@ async fn administrator_cannot_demote_itself_while_owning_a_shared_library() {
     assert_eq!(resp.status(), 400);
 
     assert_eq!(set_visibility(&f, "private").await.status(), 200);
+    // The last active administrator cannot demote itself. Keep a second admin
+    // so this test still exercises the shared-library guard being lifted after
+    // the library is made private.
+    create_test_admin(&f.server.db, "admin2@example.com", "password").await;
     let resp = f
         .server
         .client()
