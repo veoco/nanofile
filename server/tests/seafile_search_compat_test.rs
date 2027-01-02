@@ -336,3 +336,93 @@ async fn test_search_scope_and_error_statuses() {
     assert!(body["results"].as_array().unwrap().is_empty());
     assert_eq!(body["has_more"], false);
 }
+
+/// An empty `q` only skips the index query. Filter parsing and the library/path
+/// checks run first, so invalid parameters answer exactly as they do with a
+/// non-empty query instead of being hidden behind a 200 empty result.
+#[tokio::test]
+async fn test_empty_query_still_validates_filters_and_scope() {
+    let f = fixture_with_files().await;
+
+    for (params, expected) in [
+        ("q=&obj_type=symlink", 400),
+        ("q=&sort=bogus", 400),
+        ("q=&search_ftypes=bogus", 400),
+        ("q=&time_from=not-a-number", 400),
+        ("q=&size_to=-1", 400),
+        ("q=%20%20", 200),
+        ("q=&obj_type=file&sort=modified", 200),
+    ] {
+        let (status, body) = search(&f, params).await;
+        assert_eq!(status.as_u16(), expected, "{params}: {body}");
+    }
+
+    // The valid empty-query response keeps its empty shape.
+    let (status, body) = search(&f, "q=&obj_type=file&sort=modified").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["total"], 0);
+    assert!(body["results"].as_array().unwrap().is_empty());
+    assert_eq!(body["has_more"], false);
+    assert_eq!(body["total_capped"], false);
+
+    // Library and search_path validation apply to an empty q as well.
+    let (status, _) = search(&f, "q=&search_repo=no-such-library").await;
+    assert_eq!(status.as_u16(), 404);
+    let (status, _) = search(&f, "q=&search_path=/docs").await;
+    assert_eq!(status.as_u16(), 400, "search_path still needs one library");
+    let (status, _) = search(
+        &f,
+        &format!("q=&search_repo={}&search_path=/missing", f.repo_id),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 404);
+    let (status, body) = search(
+        &f,
+        &format!("q=&search_repo={}&search_path=/docs", f.repo_id),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["total"], 0);
+}
+
+/// An empty q must spend the per-user search budget like any other search; it
+/// used to short-circuit before the limiter and was effectively unmetered.
+#[tokio::test]
+async fn test_empty_query_is_rate_limited() {
+    let server = common::TestServer::start_with_auth_config(|auth| {
+        auth.search_max_per_minute = 2;
+    })
+    .await;
+    let client = server.client();
+    let user_id = common::create_test_user(&server.db, "searcher@example.com", "password123").await;
+    assert!(user_id > 0);
+    let login = client.login("searcher@example.com", "password123").await;
+    assert_eq!(login.status(), 200);
+    let token = login.json::<Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for attempt in 0..2 {
+        let resp = client.get("/api2/search/?q=", Some(&token)).await;
+        assert_eq!(
+            resp.status(),
+            200,
+            "empty-q search {attempt} should be within the budget"
+        );
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["total"], 0);
+    }
+    let resp = client.get("/api2/search/?q=", Some(&token)).await;
+    assert_eq!(
+        resp.status(),
+        429,
+        "empty q must consume the search budget, not bypass the limiter"
+    );
+
+    // Invalid filters are still validated first (400, not 429).
+    let resp = client
+        .get("/api2/search/?q=&obj_type=symlink", Some(&token))
+        .await;
+    assert_eq!(resp.status(), 400);
+}

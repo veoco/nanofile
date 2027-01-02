@@ -148,17 +148,6 @@ pub async fn search(
     let page = query.page.unwrap_or(1).clamp(1, MAX_SEARCH_PAGE);
     let search_filename_only = query.search_filename_only.unwrap_or(false);
 
-    // An empty query is a valid, empty result (seahub answers 200, not 400).
-    if q.is_empty() {
-        return Ok(Json(SearchResponse {
-            results: Vec::new(),
-            total: 0,
-            has_more: false,
-            total_capped: false,
-            facets: crate::service::fs::search::SearchFacets::default(),
-        }));
-    }
-
     let obj_type = parse_obj_type(query.obj_type.as_deref())?;
     let time_from = parse_optional_i64(query.time_from.as_deref(), "time_from")?;
     let time_to = parse_optional_i64(query.time_to.as_deref(), "time_to")?;
@@ -230,6 +219,21 @@ pub async fn search(
             }
         }
     };
+
+    // An empty query is a valid, empty result (seahub answers 200, not 400), but
+    // it is still a search for every other purpose: filter parsing, rate
+    // limiting and the library/path checks above all run first, so a malformed
+    // filter or an exhausted budget cannot be hidden behind `q=`. Only the
+    // actual index query is skipped.
+    if q.is_empty() {
+        return Ok(Json(SearchResponse {
+            results: Vec::new(),
+            total: 0,
+            has_more: false,
+            total_capped: false,
+            facets: crate::service::fs::search::SearchFacets::default(),
+        }));
+    }
 
     let page_result = svc
         .search(
