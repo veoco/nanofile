@@ -275,6 +275,12 @@ The legacy, library-spanning search the desktop client uses.
 | `with_permission` | Add the caller's `permission` (`rw`/`r`) to each result. |
 | `sort` | `relevance` (default) or `modified` (newest first); applied across the whole hit set before pagination. |
 
+An empty `q` is still a search for validation and metering: filter values, the
+library scope and `search_path` are checked first (invalid values answer `400`, a
+missing library or directory `404` as above), and the call counts against the
+per-user search rate limit. The response is then an empty `200` result with
+`total` 0; only a non-empty `q` queries the index.
+
 **Response `200`**
 
 ```json

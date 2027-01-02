@@ -185,6 +185,11 @@ Starting a search from the top bar while inside a library keeps that context: th
 search page shows a removable **Library** chip (and a **Folder** chip when you were
 in a subfolder), and only that library/folder is searched until the chip is removed.
 
+A path filter only applies when one library is selected: if a hand-edited URL
+carries `search_path` without a library, the page ignores the path instead of
+applying it across every accessible library. The API follows the same rule by
+answering `400` when `search_path` is sent without a single library.
+
 When nothing is found the page shows a compact empty state: with filters active
 it offers **Clear filters**; otherwise it can focus the query box or clear the
 search. A one-line note below reminds you that a file uploaded or imported just
