@@ -576,6 +576,17 @@ fn main() -> anyhow::Result<()> {
     if let Err(message) = config.server.validate_encrypted_library() {
         anyhow::bail!("{message}");
     }
+    // `api_token_ttl_days = 0` is no longer a "never expire" mode: it used to be
+    // read differently by API login and by the handoff paths. Reject it in every
+    // command so a legacy config fails loudly instead of minting permanent
+    // bearer tokens.
+    if config.auth.api_token_ttl_days == 0 {
+        anyhow::bail!(
+            "auth.api_token_ttl_days must be at least 1 day; 0 (never expire) is no longer \
+             supported. Set a positive lifetime (for example 180) in the config file, \
+             NANOFILE_AUTH_API_TOKEN_TTL_DAYS, or the security settings."
+        );
+    }
 
     if config.notification.private_key.is_empty()
         || config.notification.private_key == "nanofile-notification-secret"
@@ -1069,6 +1080,14 @@ async fn run_server(
         );
     }
     let config = startup;
+    // A saved legacy `0` can still be read from the settings table; refuse to
+    // serve with it rather than falling back to the old split semantics.
+    if config.auth.api_token_ttl_days == 0 {
+        anyhow::bail!(
+            "auth.api_token_ttl_days = 0 is no longer supported; set a positive lifetime \
+             (for example 180) in /sysadmin/settings/ or the config file and restart"
+        );
+    }
 
     // These read the layered config, not the file: a saved value is what the server runs
     // with, and an advisory about the other one is noise.
@@ -1096,15 +1115,8 @@ async fn run_server(
         }
     }
 
-    // `0` is not "use the default" for these two: on the API login path it means a token
-    // that never expires, a permanent bearer credential; the web-UI path reads it opposite.
-    if config.auth.api_token_ttl_days == 0 {
-        tracing::warn!(
-            "auth.api_token_ttl_days = 0: account tokens issued by POST /api2/auth-token/ \
-             will NEVER expire (they are only revoked by a password change/reset or by \
-             deactivating the account). Set a positive value unless that is intended."
-        );
-    }
+    // `0` is not "use the default" for the sync-token lifetime either: it means
+    // repository sync tokens never expire.
     if config.auth.sync_token_ttl_days == 0 {
         tracing::warn!("auth.sync_token_ttl_days = 0: repository sync tokens will NEVER expire.");
     }

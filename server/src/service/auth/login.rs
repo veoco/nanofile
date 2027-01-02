@@ -31,6 +31,18 @@ fn non_empty(value: &Option<String>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Expiry instant for an account token minted by API login. The configured
+/// lifetime is validated to be positive at startup and when settings are saved:
+/// `0` is rejected rather than meaning "never expires". If an unsupported `0`
+/// reaches this function it fails closed (expires at once) instead of minting a
+/// permanent bearer token.
+fn api_token_expires_at(now: i64, ttl_days: u64) -> Option<i64> {
+    let seconds = i64::try_from(ttl_days)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(86_400);
+    Some(now.saturating_add(seconds))
+}
+
 /// Represents all possible outcomes of a login attempt.
 pub enum LoginResult {
     /// Login succeeded. Includes the API token and an optional S2FA device trust token.
@@ -298,6 +310,7 @@ impl LoginService {
 
         let token_value = generate_api_token();
         let now = chrono::Utc::now().timestamp();
+        let expires_at = api_token_expires_at(now, self.api_token_ttl_days);
 
         self.repos
             .api_token
@@ -305,11 +318,7 @@ impl LoginService {
                 user_id: user_record.id,
                 token: token_value.clone(),
                 created_at: now,
-                expires_at: if self.api_token_ttl_days > 0 {
-                    Some(now + self.api_token_ttl_days as i64 * 86400)
-                } else {
-                    None
-                },
+                expires_at,
                 device_id,
                 platform,
                 device_name,
@@ -390,9 +399,9 @@ impl LoginService {
             });
         }
 
-        // "Remember me" keeps the configured lifetime; unchecked gives a
-        // one-day session. A configured lifetime of 0 means no expiry, which a
-        // session cookie (no Max-Age) expresses.
+        // "Remember me" keeps the configured lifetime; unchecked gives a one-day
+        // session. The configured lifetime is validated to be positive (0 is
+        // rejected), so a remembered session always has a finite expiry.
         let session = create_web_session(
             &self.repos,
             user_record.id,
@@ -613,5 +622,24 @@ impl LoginService {
     pub async fn logout_device(&self, token_str: &str) -> Result<(), AppError> {
         self.repos.api_token.delete_by_token(token_str).await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::api_token_expires_at;
+
+    #[test]
+    fn positive_ttl_expires_and_zero_fails_closed() {
+        assert_eq!(
+            api_token_expires_at(1_000, 7),
+            Some(1_000 + 7 * 86_400),
+            "a positive configured lifetime is applied in days"
+        );
+        assert_eq!(
+            api_token_expires_at(1_000, 0),
+            Some(1_000),
+            "an unsupported 0 must expire immediately, never mint a permanent token"
+        );
     }
 }

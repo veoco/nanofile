@@ -39,9 +39,10 @@ pub struct BrowserSession {
 }
 
 /// How long a browser session lasts. An unchecked "remember me" gives a one-day
-/// session; a remembered one keeps the configured lifetime. A configured
-/// lifetime of 0 means no expiry, which a session cookie (no `Max-Age`)
-/// expresses.
+/// session; a remembered one keeps the configured lifetime. The configured
+/// lifetime must be positive (0 is rejected by config validation); a leaked 0
+/// still fails closed to an immediately-expired session instead of a permanent
+/// one.
 pub fn web_session_seconds(ttl_days: u32, remember_me: bool) -> Option<u64> {
     if remember_me {
         configured_web_session_seconds(ttl_days)
@@ -50,10 +51,11 @@ pub fn web_session_seconds(ttl_days: u32, remember_me: bool) -> Option<u64> {
     }
 }
 
-/// The configured browser-session lifetime, or `None` when the setting is 0
-/// (no expiry).
+/// The configured browser-session lifetime in seconds. Never `None`: `0` is
+/// rejected by configuration validation and, defensively, would expire at once
+/// rather than create a session cookie with no expiry.
 fn configured_web_session_seconds(ttl_days: u32) -> Option<u64> {
-    (ttl_days > 0).then(|| u64::from(ttl_days).saturating_mul(86400))
+    Some(u64::from(ttl_days).saturating_mul(86400))
 }
 
 /// Create a `SessionSource::Web`-style browser session for a password-form
@@ -76,9 +78,11 @@ pub async fn create_web_session(
 
 /// Create a browser session with an already-decided lifetime.
 ///
-/// The invitation registration path has no "remember me" choice and keeps its
-/// historical lifetime rule: `api_token_ttl_days` is applied verbatim, so a
-/// configured 0 stores an already-expired row and a `Max-Age=0` cookie.
+/// The invitation registration path has no "remember me" choice and applies
+/// `api_token_ttl_days` verbatim. The configured lifetime is always positive
+/// (0 is rejected), so a zero would only arise from a bypassed config and
+/// still stores an already-expired row and a `Max-Age=0` cookie rather than a
+/// permanent session.
 pub async fn create_web_session_with_lifetime(
     repos: &Repositories,
     user_id: i32,
@@ -217,15 +221,15 @@ mod tests {
     #[test]
     fn unanswered_remember_me_is_one_day() {
         assert_eq!(web_session_seconds(180, false), Some(86400));
-        // A configured lifetime of 0 still gives the one-day default when the
-        // visitor did not ask to be remembered.
+        // The unchecked default does not depend on the configured lifetime.
         assert_eq!(web_session_seconds(0, false), Some(86400));
     }
 
     #[test]
     fn remembered_sessions_use_the_configured_lifetime() {
         assert_eq!(web_session_seconds(7, true), Some(7 * 86400));
-        // 0 means "no expiry": the cookie lives as long as the browser session.
-        assert_eq!(web_session_seconds(0, true), None);
+        // Config validation rejects 0; if it ever reached this helper it must
+        // fail closed to an immediately-expired session, never a permanent one.
+        assert_eq!(web_session_seconds(0, true), Some(0));
     }
 }

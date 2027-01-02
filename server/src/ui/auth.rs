@@ -973,8 +973,9 @@ pub async fn register(
     }
 
     // The invitation code is the trust proof, so the new account is signed in
-    // straight away. The configured lifetime applies verbatim, as it always has
-    // on this path: a configured 0 stores an expired row and a `Max-Age=0` cookie.
+    // straight away. The configured lifetime applies verbatim; it is validated
+    // to be positive (0 is rejected), and a leaked 0 would still store an
+    // expired row and a `Max-Age=0` cookie rather than a permanent session.
     let session = state
         .session_service()
         .create_web_session_with_lifetime(

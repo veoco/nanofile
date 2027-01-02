@@ -125,8 +125,9 @@ pub async fn complete(
     }
 
     // The handoff has no "remember me" choice, so it does not follow the
-    // password-form rule: it always expires after the configured lifetime, even
-    // when that is 0 (an already-expired row and `Max-Age=0`).
+    // password-form rule: it always expires after the configured lifetime. The
+    // lifetime is validated to be positive (0 is rejected); a leaked 0 would
+    // still produce an already-expired row and `Max-Age=0`.
     let max_age_seconds = Some(u64::from(ttl_days) * 86400);
     let session = session::create_session_with_max_age(
         repos,

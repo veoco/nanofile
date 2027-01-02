@@ -1250,10 +1250,14 @@ impl CaptchaMode {
 pub struct AuthConfig {
     #[serde(default = "default_password_hash_iterations")]
     pub password_hash_iterations: u32,
-    /// Lifetime of an account (API/session) token in days. **`0` means never expire**
-    /// on the API login path (`POST /api2/auth-token/`), a permanent bearer credential
-    /// until a password change or reset revokes it; the web-UI path treats `0` as
-    /// "expires immediately" instead. Leave this at its default.
+    /// Lifetime of an account (API/session) token in days. Must be at least 1:
+    /// `0` (never expire) is rejected by [`Config::validate`] and at server
+    /// startup, because it used to mean "never expire" on the API path but
+    /// "expires immediately" on the invitation/client-login/client-sso handoffs.
+    /// The same positive lifetime is used for API tokens, remembered Web
+    /// sessions, invitation auto-login, client-login and client-sso sessions;
+    /// an unremembered Web session stays at its fixed one day. Leave this at its
+    /// default unless a shorter finite lifetime is required.
     #[serde(default = "default_api_token_ttl_days")]
     pub api_token_ttl_days: u64,
     /// Lifetime of a repository sync token, in days.
@@ -2174,6 +2178,14 @@ impl Config {
         if self.auth.password_hash_iterations < 1 {
             return Err("auth.password_hash_iterations must be at least 1".to_string());
         }
+        if self.auth.api_token_ttl_days == 0 {
+            return Err(
+                "auth.api_token_ttl_days must be at least 1 day; 0 (never expire) is no \
+                 longer supported because it makes API tokens permanent and handoff \
+                 sessions expire immediately. Set a positive lifetime."
+                    .to_string(),
+            );
+        }
         if !(CAPTCHA_MIN_BITS..=CAPTCHA_MAX_BITS).contains(&self.auth.captcha_difficulty_bits) {
             return Err(format!(
                 "auth.captcha_difficulty_bits must be between {CAPTCHA_MIN_BITS} and \
@@ -3071,7 +3083,7 @@ request_timeout_secs = 600
         assert_eq!(Config::default().validate(), Ok(()));
 
         type Mutate = fn(&mut Config);
-        let cases: [(&str, Mutate); 11] = [
+        let cases: [(&str, Mutate); 12] = [
             ("server.version", |c| c.server.version = "  ".to_string()),
             ("server.port", |c| c.server.port = 0),
             ("server.max_json_body_mb", |c| c.server.max_json_body_mb = 0),
@@ -3087,6 +3099,7 @@ request_timeout_secs = 600
             ("auth.password_min_length", |c| {
                 c.auth.password_min_length = 0
             }),
+            ("auth.api_token_ttl_days", |c| c.auth.api_token_ttl_days = 0),
             ("auth.captcha_difficulty_bits", |c| {
                 c.auth.captcha_difficulty_bits = CAPTCHA_MIN_BITS - 1
             }),
@@ -3110,6 +3123,11 @@ request_timeout_secs = 600
         let mut config = Config::default();
         config.server.encrypted_library_version = 3;
         assert!(config.validate().is_err());
+
+        // A positive finite lifetime remains valid; the default (180) must pass.
+        let mut config = Config::default();
+        config.auth.api_token_ttl_days = 1;
+        assert_eq!(config.validate(), Ok(()));
     }
 
     /// Case and padding are harmless, a typo is not: read as `off` it would start
