@@ -1,14 +1,17 @@
 //! Server-wide kill switches must fail closed.
 //!
-//! Each case here pinned a switch that was documented as closing a feature but
-//! was never consulted on the server side: `auth.enable_registration` had no
-//! reader at all, `auth.enable_password_reset` only reached the login template,
-//! and the sharing switch was skipped by the upload-token mint and by the token
-//! consumers.
+//! Each case here pins a switch that was documented as closing a feature but
+//! was never consulted everywhere on the server side: `auth.enable_registration`
+//! had no reader at all, `auth.enable_password_reset` only reached the login
+//! template, and the upload-sharing switch was skipped by the upload-token mint
+//! and by the token consumers. The mint-then-close regression below pins the
+//! current contract: tokens handed out before the switch closes stop working.
 
 use crate::common;
 
 use common::TestServer;
+use infra::settings::Section;
+use server::settings::SettingsForm;
 
 /// `auth.enable_registration = false` closes registration: the page, the POST and
 /// the login-page link all go away. A valid invitation code must not help.
@@ -117,11 +120,10 @@ async fn disabled_password_reset_mints_nothing() {
     );
 }
 
-/// With upload sharing disabled, an upload URL that was already handed out must
-/// stop accepting writes — the switch used to guard only the pages and the link
-/// creation, so a token in its one-hour TTL kept working.
+/// With upload sharing disabled from the start, creating an upload link and
+/// minting an upload token from one are both refused.
 #[tokio::test]
-async fn disabled_share_upload_stops_minting_and_using_upload_tokens() {
+async fn disabled_share_upload_refuses_link_creation_and_minting() {
     let server =
         TestServer::start_with_server_info_config(|cfg| cfg.share_upload_enabled = false).await;
     let client = server.client();
@@ -158,6 +160,143 @@ async fn disabled_share_upload_stops_minting_and_using_upload_tokens() {
         403,
         "minting an upload token from a link must be refused, got {}",
         resp.status()
+    );
+}
+
+/// D-13 regression: a token minted while upload sharing was open must stop
+/// working the moment the switch closes. `upload_block_key` already rejects it;
+/// this pins the "mint first, close second" order that the old suite never
+/// exercised, on both token-consuming endpoints, with no new files written and
+/// ordinary authenticated uploads left alone.
+#[tokio::test]
+async fn a_token_minted_before_the_upload_switch_closes_stops_working() {
+    let server = TestServer::start().await;
+    let client = server.client();
+    let (token, repo_id, _user_id) = owner_and_repo(&server, &client).await;
+
+    // While upload sharing is on: create an upload link and mint its upload token.
+    let created = client
+        .post_json(
+            "/api/v2.1/upload-links/",
+            Some(&token),
+            &serde_json::json!({"repo_id": repo_id, "path": "/"}),
+        )
+        .await;
+    assert_eq!(created.status(), 200, "creating an upload link while on");
+    let link_token = created.json::<serde_json::Value>().await.unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let minted = client
+        .get(
+            &format!("/api/v2.1/upload-links/{link_token}/upload/"),
+            Some(&token),
+        )
+        .await;
+    assert_eq!(minted.status(), 200, "minting while upload sharing is on");
+    let upload_url = minted.json::<serde_json::Value>().await.unwrap()["upload_link"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let anonymous_token = upload_url
+        .strip_prefix("/upload-aj/")
+        .expect("upload link mints an /upload-aj/ token")
+        .to_string();
+    let aj_url = format!("{}{}", server.base_url, upload_url);
+    let api_url = format!("{}/upload-api/{}", server.base_url, anonymous_token);
+
+    let before = client
+        .post_multipart_url(&aj_url, upload_form("before.txt", b"before"))
+        .await;
+    assert_eq!(
+        before.status(),
+        200,
+        "the token works while the switch is on"
+    );
+
+    // Close the switch on the running server, as the admin settings page does.
+    set_share_upload(&server, false).await;
+
+    // The already-minted token is refused on both consuming endpoints.
+    for url in [&aj_url, &api_url] {
+        let resp = client
+            .post_multipart_url(url, upload_form("blocked.txt", b"blocked"))
+            .await;
+        assert_eq!(
+            resp.status(),
+            403,
+            "a token minted before the switch closed must be refused at {url}"
+        );
+    }
+    assert_eq!(
+        file_names(&client, &token, &repo_id).await,
+        vec!["before.txt".to_string()],
+        "the refused uploads must not have written any file"
+    );
+
+    // The share page is gone while upload sharing is closed.
+    let page = client.get(&format!("/u/{link_token}/"), None).await;
+    assert_eq!(page.status(), 404, "the /u/ page must be gone");
+
+    // An ordinary authenticated upload is not anonymous sharing and still works.
+    let normal = client
+        .get(&format!("/api2/repos/{repo_id}/upload-link/"), Some(&token))
+        .await;
+    assert_eq!(
+        normal.status(),
+        200,
+        "the authenticated upload token must not be gated"
+    );
+    let normal_url: String = normal.json().await.unwrap();
+    let normal_upload = client
+        .post_multipart_url(&normal_url, upload_form("normal.txt", b"normal"))
+        .await;
+    assert_eq!(
+        normal_upload.status(),
+        200,
+        "a signed-in upload must keep working while anonymous uploads are closed"
+    );
+
+    // Re-opening restores minting and uploading for the same upload link.
+    set_share_upload(&server, true).await;
+    let minted_again = client
+        .get(
+            &format!("/api/v2.1/upload-links/{link_token}/upload/"),
+            Some(&token),
+        )
+        .await;
+    assert_eq!(
+        minted_again.status(),
+        200,
+        "re-enabling upload sharing restores minting"
+    );
+    let upload_url = minted_again.json::<serde_json::Value>().await.unwrap()["upload_link"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let after = client
+        .post_multipart_url(
+            &format!("{}{}", server.base_url, upload_url),
+            upload_form("after.txt", b"after"),
+        )
+        .await;
+    assert_eq!(
+        after.status(),
+        200,
+        "re-enabling upload sharing restores uploads"
+    );
+
+    let mut names = file_names(&client, &token, &repo_id).await;
+    names.sort();
+    assert_eq!(
+        names,
+        vec![
+            "after.txt".to_string(),
+            "before.txt".to_string(),
+            "normal.txt".to_string()
+        ],
+        "only the allowed uploads may exist"
     );
 }
 
@@ -304,7 +443,9 @@ async fn disabled_share_upload_keeps_download_sharing() {
         "an upload-only switch must not hide share links from clients"
     );
 
-    // An upload link minted before the switch still refuses to hand out a token.
+    // With upload sharing off from the start, minting refuses even an arbitrary
+    // token. The "minted before the switch closed" order is covered by
+    // `a_token_minted_before_the_upload_switch_closes_stops_working`.
     let resp = client
         .get("/api/v2.1/upload-links/whatever/upload/", None)
         .await;
@@ -440,6 +581,54 @@ async fn disabled_share_upload_answers_existing_links_as_gone() {
         "an existing upload link must read as gone"
     );
     assert!(resp.text().await.unwrap().contains("Link unavailable"));
+}
+
+/// Flip `server.share_upload_enabled` on the running server the way the admin
+/// settings page does (the setting is live, no restart).
+async fn set_share_upload(server: &TestServer, enabled: bool) {
+    let mut values = std::collections::BTreeMap::new();
+    values.insert(
+        "server.share_upload_enabled".to_string(),
+        enabled.to_string(),
+    );
+    server
+        .state
+        .settings
+        .save(
+            Section::Security,
+            &SettingsForm {
+                values,
+                secrets: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("saving server.share_upload_enabled");
+    assert_eq!(server.state.config().server.share_upload_enabled, enabled);
+}
+
+/// One-file multipart form for an upload token, landing in the repository root.
+fn upload_form(name: &str, bytes: &[u8]) -> reqwest::multipart::Form {
+    reqwest::multipart::Form::new()
+        .text("parent_dir", "/")
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(bytes.to_vec()).file_name(name.to_string()),
+        )
+}
+
+async fn file_names(
+    client: &common::client::TestClient,
+    api_token: &str,
+    repo_id: &str,
+) -> Vec<String> {
+    let resp = client.list_dir(api_token, repo_id, "/").await;
+    assert_eq!(resp.status(), 200, "listing the repository root");
+    let entries: Vec<serde_json::Value> = resp.json().await.unwrap();
+    entries
+        .iter()
+        .map(|e| e["name"].as_str().unwrap_or_default().to_string())
+        .collect()
 }
 
 /// A user owning one library, plus their API token.
