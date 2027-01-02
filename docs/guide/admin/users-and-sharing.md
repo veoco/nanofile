@@ -131,6 +131,15 @@ Settings) and delete the dead ones.
 
 Sharing has two switches, on **System Settings → Security → Sharing**:
 
+Share Management opens and lists the live public URLs, which contain the bearer
+tokens. Anyone who can read that page, an administrator session, or a database
+backup can therefore use every active share and upload link. Treat administrator
+accounts and backups as sensitive as the links themselves: protect admin
+sessions, encrypt or tightly restrict backups, and delete links that are no
+longer needed. The link tokens are stored in plaintext so the public routes can
+look them up; this is an accepted threat-model property, not an authorization
+bypass for ordinary accounts.
+
 | Direction | Key | Environment |
 |---|---|---|
 | Download sharing (share links) | `server.share_download_enabled` | `NANOFILE_SERVER_SHARE_DOWNLOAD_ENABLED` |
