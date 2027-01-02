@@ -68,6 +68,7 @@ migrations!(
     m20260806_000001_add_history_settings_to_repos,
     m20260806_000002_add_language_to_users,
     m20260806_000003_add_perf_indexes,
+    m20260807_000001_stage_legacy_file_tags,
     m20260808_000001_create_repo_tags,
     m20260814_000001_add_repo_type,
     m20260814_000002_drop_wikis,
@@ -118,6 +119,7 @@ migrations!(
     m20261130_000003_strip_retired_capabilities,
     m20261204_000001_add_pending_since_to_user_2fa,
     m20270102_000001_create_deleted_repo_snapshots,
+    m20270102_000002_backfill_legacy_file_tags,
 );
 
 #[cfg(test)]
