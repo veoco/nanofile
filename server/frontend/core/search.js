@@ -258,6 +258,7 @@ function pushSearchUrl(params) {
   var query = next.toString();
   var url = query ? "/search/?" + query : "/search/";
   history.pushState({ search: true }, "", url);
+  historyPath = window.location.pathname + window.location.search;
 }
 
 /* Scroll positions are keyed by the full URL (page included), so returning
