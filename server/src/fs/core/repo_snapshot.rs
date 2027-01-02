@@ -14,7 +14,7 @@
 //! trash are also omitted (locks must not survive deletion; `file_trash` has no
 //! foreign key and already stays in place).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use base::error::AppError;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, Value};
@@ -303,6 +303,20 @@ pub async fn restore<C: ConnectionTrait>(
         return Err(AppError::internal("library snapshot has no repository id"));
     }
 
+    // Members and stars reference user rows that may have been deleted after
+    // the library went to the trash. Restoring those rows would violate the
+    // foreign key and abort the whole restore, so drop snapshot rows whose user
+    // no longer exists.
+    let existing_users: HashSet<i64> = conn
+        .query_all_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT id FROM users",
+        ))
+        .await?
+        .into_iter()
+        .filter_map(|row| row.try_get_by_index::<i64>(0).ok())
+        .collect();
+
     // A snapshot is only used to restore a trashed library. INSERT OR IGNORE
     // keeps the row idempotent if a previous restore already inserted the repo
     // row before the archive copy failed; the whole caller transaction still
@@ -314,11 +328,24 @@ pub async fn restore<C: ConnectionTrait>(
             continue;
         };
         for row in rows {
+            if matches!(*table, "repo_members" | "starred_files")
+                && row
+                    .get("user_id")
+                    .and_then(Json::as_i64)
+                    .is_some_and(|user_id| !existing_users.contains(&user_id))
+            {
+                continue;
+            }
             // Membership ids come from AUTOINCREMENT. Preserving an old id is
             // unnecessary and must never reintroduce a fixed id=0 row; the
             // (repo_id, user_id) unique index makes the insert idempotent.
             if *table == "repo_members" {
                 insert_row(conn, table, row, true, true).await?;
+            } else if *table == "metadata_config" {
+                // A library deleted by an older build may carry duplicate
+                // config rows; a unique constraint installed later must not turn
+                // that into a failed restore.
+                insert_row(conn, table, row, true, false).await?;
             } else {
                 insert_row(conn, table, row, false, false).await?;
             }
@@ -339,20 +366,22 @@ mod tests {
         Migrator::up(&db, None).await.unwrap();
         for sql in [
             "INSERT INTO users (id, email, password_hash, created_at) \
-             VALUES (1, 'owner@example.com', 'x', 0), (2, 'reader@example.com', 'x', 0)",
+             VALUES (1, 'owner@example.com', 'x', 0), (2, 'reader@example.com', 'x', 0), \
+             (3, 'gone@example.com', 'x', 0)",
             "INSERT INTO repos (id, name, description, owner_id, encrypted, enc_version, salt, \
              magic, random_key, pwd_hash, permission, created_at, updated_at, size, repo_version, \
              history_limit, history_ttl_days, visibility) \
              VALUES ('repo-1', 'library', 'keep', 1, 1, 2, 'salt', 'magic', 'key', 'hash', 'rw', \
              10, 11, 42, 1, 7, 14, 'shared')",
             "INSERT INTO repo_members (repo_id, user_id, permission, created_at) \
-             VALUES ('repo-1', 1, 'rw', 10), ('repo-1', 2, 'r', 12)",
+             VALUES ('repo-1', 1, 'rw', 10), ('repo-1', 2, 'r', 12), ('repo-1', 3, 'r', 12)",
             "INSERT INTO repo_tags (id, repo_id, name, color, created_at, source) \
              VALUES (5, 'repo-1', 'important', '#ff0000', 13, 'manual')",
             "INSERT INTO file_tags (id, repo_id, file_path, repo_tag_id, created_at) \
              VALUES (9, 'repo-1', '/doc.txt', 5, 14)",
             "INSERT INTO starred_files (id, repo_id, path, user_id, created_at, is_dir) \
-             VALUES (3, 'repo-1', '/doc.txt', 1, 15, 0)",
+             VALUES (3, 'repo-1', '/doc.txt', 1, 15, 0), \
+                    (4, 'repo-1', '/doc.txt', 3, 16, 0)",
             "INSERT INTO metadata_config (id, repo_id, enabled, created_at, tags_enabled) \
              VALUES (1, 'repo-1', 1, 16, 1)",
             "INSERT INTO metadata_records (id, repo_id, file_path, record_key, record_value, \
@@ -366,7 +395,7 @@ mod tests {
         let snapshot = capture_and_save(&db, "repo-1", 100).await.unwrap();
         assert_eq!(snapshot.head_commit_id(), None);
         assert_eq!(snapshot.repo["description"], "keep");
-        assert_eq!(snapshot.tables["repo_members"].len(), 2);
+        assert_eq!(snapshot.tables["repo_members"].len(), 3);
 
         // Emulate the delete: capture first, then remove the live rows.
         for sql in [
@@ -382,6 +411,14 @@ mod tests {
                 .await
                 .unwrap();
         }
+        // A member and a starrer deleted after the library went to the trash:
+        // their snapshot rows must be skipped rather than failing the restore.
+        db.execute_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "DELETE FROM users WHERE id = 3",
+        ))
+        .await
+        .unwrap();
 
         let loaded = load(&db, "repo-1").await.unwrap().unwrap();
         restore(&db, &loaded).await.unwrap();
@@ -421,6 +458,19 @@ mod tests {
                 .all(|row| row.try_get_by_index::<i64>(0).unwrap() > 0)
         );
         assert_eq!(members[1].try_get_by_index::<String>(2).unwrap(), "r");
+        let stars = db
+            .query_one_raw(Statement::from_string(
+                DatabaseBackend::Sqlite,
+                "SELECT COUNT(*) FROM starred_files WHERE repo_id = 'repo-1'",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stars.try_get_by_index::<i64>(0).unwrap(),
+            1,
+            "the deleted user's star must be skipped"
+        );
 
         let tag = db
             .query_one_raw(Statement::from_string(
