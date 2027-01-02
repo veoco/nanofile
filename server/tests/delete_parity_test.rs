@@ -8,7 +8,7 @@
 use crate::common::TestFixture;
 
 use infra::entity::{file_tag, file_trash};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 fn metadata_base(repo_id: &str) -> String {
     format!("/api/v2.1/repos/{repo_id}/metadata/")
@@ -189,4 +189,112 @@ async fn batch_delete_cleans_nested_tags() {
     assert!(!list_names(&f, "/").await.contains(&"dir".to_string()));
     assert_eq!(file_tags(&f).await, 0, "nested file tags must be cleaned");
     assert_eq!(trash_rows(&f, "dir").await, 1, "one trash row expected");
+}
+
+/// A failed delete commit (after the trash row was recorded) must remove that
+/// row again: the file is still present, so no trash entry may point at it.
+#[tokio::test]
+async fn failed_delete_commit_leaves_file_and_no_trash_row() {
+    let f = TestFixture::new().await;
+    upload(&f, "/", "a.txt", b"data").await;
+    let head_before = f.head_commit_id().await;
+    f.server
+        .db
+        .execute_unprepared(&format!(
+            "CREATE TRIGGER fail_delete_commit BEFORE INSERT ON commits \
+             WHEN NEW.repo_id = '{}' AND NEW.description LIKE 'Deleted%' \
+             BEGIN SELECT RAISE(ABORT, 'injected delete commit failure'); END",
+            f.repo_id
+        ))
+        .await
+        .unwrap();
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/a.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        500,
+        "the injected commit failure must surface"
+    );
+    assert!(
+        list_names(&f, "/").await.contains(&"a.txt".to_string()),
+        "the file must still exist after a failed commit"
+    );
+    assert_eq!(
+        trash_rows(&f, "a.txt").await,
+        0,
+        "a failed delete must not leave an orphan trash row"
+    );
+    assert_eq!(f.head_commit_id().await, head_before);
+    f.server
+        .db
+        .execute_unprepared("DROP TRIGGER fail_delete_commit")
+        .await
+        .unwrap();
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/a.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "retry after the fault clears");
+    assert!(!list_names(&f, "/").await.contains(&"a.txt".to_string()));
+    assert_eq!(trash_rows(&f, "a.txt").await, 1);
+}
+
+/// Recording the trash row is part of the delete's durability: if it fails, the
+/// delete is refused and the file stays. The old best-effort warning removed the
+/// file without a trash entry.
+#[tokio::test]
+async fn failed_trash_insert_aborts_delete_without_removing_the_file() {
+    let f = TestFixture::new().await;
+    upload(&f, "/", "a.txt", b"data").await;
+    f.server
+        .db
+        .execute_unprepared(
+            "CREATE TRIGGER fail_trash_insert BEFORE INSERT ON file_trash \
+             BEGIN SELECT RAISE(ABORT, 'injected trash failure'); END",
+        )
+        .await
+        .unwrap();
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/a.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        500,
+        "a failed trash insert must abort the delete"
+    );
+    assert!(
+        list_names(&f, "/").await.contains(&"a.txt".to_string()),
+        "the file must not be removed when its trash row could not be recorded"
+    );
+    assert_eq!(trash_rows(&f, "a.txt").await, 0);
+    f.server
+        .db
+        .execute_unprepared("DROP TRIGGER fail_trash_insert")
+        .await
+        .unwrap();
+
+    let resp = f
+        .client
+        .delete(
+            &format!("/api2/repos/{}/file/?p=/a.txt", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(trash_rows(&f, "a.txt").await, 1);
 }

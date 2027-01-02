@@ -913,7 +913,6 @@ impl FileService {
                 description: format!("Deleted {name}"),
                 parent_policy: crate::service::fs::delete::ParentPolicy::Ok,
                 entry_policy: crate::service::fs::delete::EntryPolicy::Ok,
-                trash: crate::service::fs::delete::TrashMode::Single,
                 activity_detail: false,
             },
         )

@@ -587,7 +587,6 @@ impl DirService {
                 description: format!("Deleted directory {name}"),
                 parent_policy: crate::service::fs::delete::ParentPolicy::NotFound,
                 entry_policy: crate::service::fs::delete::EntryPolicy::NotFound,
-                trash: crate::service::fs::delete::TrashMode::Single,
                 activity_detail: false,
             },
         )
@@ -791,7 +790,6 @@ impl DirService {
                 description: format!("Deleted {name}"),
                 parent_policy: crate::service::fs::delete::ParentPolicy::NotFound,
                 entry_policy: crate::service::fs::delete::EntryPolicy::NotFound,
-                trash: crate::service::fs::delete::TrashMode::Single,
                 activity_detail: false,
             },
         )

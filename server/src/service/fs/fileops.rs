@@ -150,7 +150,6 @@ impl FileOpsService {
                 description: format!("Deleted {} items", names.len()),
                 parent_policy: crate::service::fs::delete::ParentPolicy::NotFound,
                 entry_policy: crate::service::fs::delete::EntryPolicy::Ok,
-                trash: crate::service::fs::delete::TrashMode::Batch,
                 activity_detail: true,
             },
         )

@@ -8,17 +8,17 @@
 //! turned every commit error into a 500), so this module owns the sequence and
 //! the entrypoints only decide their HTTP shape.
 
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, Set};
 use std::collections::HashSet;
 
 use crate::fs::core::RepoHead;
 use crate::fs::core::file_ops::FileOps;
 use crate::fs::core::quota::QuotaGuard;
-use crate::fs::core::trash::{TrashItem, add_batch_to_trash, add_to_trash};
 use crate::fs::core::{compute_tree_size_and_files, repo_head};
 use crate::repository::Repositories;
 use base::error::AppError;
-use infra::common::util::join_path;
+use infra::common::util::{join_path, parent_path_from};
+use infra::entity::file_trash;
 
 /// What the caller needs from the repository graph to perform a delete.
 pub(crate) struct DeleteDeps<'a> {
@@ -47,15 +47,6 @@ pub(crate) enum EntryPolicy {
     NotFound,
 }
 
-/// Which trash API the caller used before the consolidation.
-#[derive(Clone, Copy)]
-pub(crate) enum TrashMode {
-    /// One `add_to_trash` per entry (v1/v2.1 single-entry deletes).
-    Single,
-    /// One `add_batch_to_trash` (batch deletes).
-    Batch,
-}
-
 pub(crate) struct DeleteRequest<'a> {
     pub repo_id: &'a str,
     pub parent_dir: &'a str,
@@ -65,7 +56,6 @@ pub(crate) struct DeleteRequest<'a> {
     pub description: String,
     pub parent_policy: ParentPolicy,
     pub entry_policy: EntryPolicy,
-    pub trash: TrashMode,
     /// Batch logging records the deleted size and object id; single deletes did not.
     pub activity_detail: bool,
 }
@@ -202,12 +192,14 @@ pub(crate) async fn delete_entries(
     )
     .await?;
 
-    record_trash(deps, &request, &head, &victims).await;
-
     let total_deleted: i64 = victims.iter().map(|v| v.total_size).sum();
     let names: HashSet<&str> = victims.iter().map(|v| v.name.as_str()).collect();
     let quota = QuotaGuard::begin(deps.repos, request.repo_id, deps.default_quota).await?;
-    FileOps::update_dir_tree_and_commit_sized(
+    // Record the trash rows before the commit, then remove exactly these rows
+    // if the commit fails: a failed delete never leaves a row pointing at a
+    // file that still exists, and a committed delete never loses its row.
+    let trash_ids = record_trash(deps, &request, &head, &victims).await?;
+    let committed = FileOps::update_dir_tree_and_commit_sized(
         deps.db,
         deps.repos,
         request.repo_id,
@@ -225,13 +217,23 @@ pub(crate) async fn delete_entries(
         quota.scope(),
         quota.default_quota(),
     )
-    .await
-    // The sync protocol needs its 403 plain-text lock body, but a delete is a
-    // REST/WebDAV request: Seafile answers 423 there.
-    .map_err(|e| match e {
-        AppError::Locked(path) => AppError::LockedDelete(path),
-        other => other,
-    })?;
+    .await;
+    if let Err(e) = committed {
+        if !trash_ids.is_empty()
+            && let Err(cleanup) = deps.repos.file_trash.delete_by_ids(&trash_ids).await
+        {
+            tracing::warn!(
+                "Failed to remove {} trash row(s) after a failed delete commit: {cleanup}",
+                trash_ids.len()
+            );
+        }
+        // The sync protocol needs its 403 plain-text lock body, but a delete is a
+        // REST/WebDAV request: Seafile answers 423 there.
+        return Err(match e {
+            AppError::Locked(path) => AppError::LockedDelete(path),
+            other => other,
+        });
+    }
     drop(quota);
 
     cleanup_index(deps, request.repo_id, &victims).await;
@@ -251,59 +253,36 @@ pub(crate) async fn delete_entries(
 }
 
 /// Record one trash row per victim before the commit removes the dirents.
+/// Returns the inserted row ids so a failed commit can remove exactly these rows.
 async fn record_trash(
     deps: &DeleteDeps<'_>,
     request: &DeleteRequest<'_>,
     head: &RepoHead,
     victims: &[Victim],
-) {
+) -> Result<Vec<i32>, AppError> {
     let Some(parent_commit_id) = head.head_commit_id.as_deref() else {
-        return;
+        return Ok(Vec::new());
     };
-    let items: Vec<TrashItem> = victims
+    let now = chrono::Utc::now().timestamp();
+    let models: Vec<file_trash::ActiveModel> = victims
         .iter()
-        .map(|victim| TrashItem {
-            path: victim.full_path.clone(),
-            obj_type: if victim.is_dir { "dir" } else { "file" }.to_string(),
-            obj_id: victim.obj_id.clone(),
-            obj_name: victim.name.clone(),
-            size: victim.dirent_size,
+        .map(|victim| file_trash::ActiveModel {
+            id: sea_orm::NotSet,
+            user: Set(request.email.to_string()),
+            obj_type: Set(if victim.is_dir { "dir" } else { "file" }.to_string()),
+            obj_id: Set(victim.obj_id.clone()),
+            obj_name: Set(victim.name.clone()),
+            delete_time: Set(now),
+            repo_id: Set(request.repo_id.to_string()),
+            commit_id: Set(parent_commit_id.to_string()),
+            path: Set(parent_path_from(&victim.full_path).to_string()),
+            size: Set(victim.dirent_size),
         })
         .collect();
-    match request.trash {
-        TrashMode::Single => {
-            for item in &items {
-                if let Err(e) = add_to_trash(
-                    deps.repos,
-                    request.repo_id,
-                    &item.path,
-                    &item.obj_type,
-                    &item.obj_id,
-                    &item.obj_name,
-                    item.size,
-                    parent_commit_id,
-                    request.email,
-                )
-                .await
-                {
-                    tracing::warn!("Failed to record trash for {}: {e}", item.path);
-                }
-            }
-        }
-        TrashMode::Batch => {
-            if let Err(e) = add_batch_to_trash(
-                deps.repos,
-                request.repo_id,
-                items,
-                parent_commit_id,
-                request.email,
-            )
-            .await
-            {
-                tracing::warn!("Failed to record batch trash: {e}");
-            }
-        }
-    }
+    deps.repos
+        .file_trash
+        .insert_many_returning_ids(models)
+        .await
 }
 
 /// Remove the deleted files from the full-text index, one chunk per commit.

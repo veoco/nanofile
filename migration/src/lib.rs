@@ -123,6 +123,7 @@ migrations!(
     m20270103_000001_add_user_id_to_client_login_tokens,
     m20270103_000002_add_credential_epoch_to_users,
     m20270102_000001_add_thumbnail_fs_id,
+    m20270102_000002_metadata_unique_keys,
 );
 
 #[cfg(test)]

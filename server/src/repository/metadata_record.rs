@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, sea_query::OnConflict,
+};
 use std::sync::Arc;
 
 use base::error::AppError;
@@ -73,43 +75,32 @@ impl MetadataRecordRepository for DbMetadataRecordRepository {
     ) -> Result<(), AppError> {
         let db = self.db.as_ref();
         let now = chrono::Utc::now().timestamp();
-        let repo_id = repo_id.to_string();
-        let file_path = file_path.to_string();
-        let key = key.to_string();
-        let value = value.map(|v| v.to_string());
-
-        // DELETE + INSERT in one transaction so a mid-way failure can't leave a
-        // partial (missing) record behind.
-        db.transaction(|txn| {
-            Box::pin(async move {
-                metadata_record::Entity::delete_many()
-                    .filter(metadata_record::Column::RepoId.eq(repo_id.as_str()))
-                    .filter(metadata_record::Column::FilePath.eq(file_path.as_str()))
-                    .filter(metadata_record::Column::RecordKey.eq(key.as_str()))
-                    .exec(txn)
-                    .await?;
-
-                metadata_record::Entity::insert(metadata_record::ActiveModel {
-                    id: sea_orm::NotSet,
-                    repo_id: Set(repo_id),
-                    file_path: Set(file_path),
-                    record_key: Set(key),
-                    record_value: Set(value),
-                    created_at: Set(now),
-                    updated_at: Set(now),
-                })
-                .exec(txn)
-                .await?;
-                Ok::<(), sea_orm::DbErr>(())
-            })
+        // A single upsert keyed by (repo, path, record_key): deleting and then
+        // inserting left a window with no row and could duplicate under
+        // concurrency while the business key was unenforced.
+        metadata_record::Entity::insert(metadata_record::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: Set(repo_id.to_string()),
+            file_path: Set(file_path.to_string()),
+            record_key: Set(key.to_string()),
+            record_value: Set(value.map(str::to_string)),
+            created_at: Set(now),
+            updated_at: Set(now),
         })
-        .await
-        .map_err(|e| match e {
-            sea_orm::TransactionError::Connection(e) => {
-                AppError::internal(format!("metadata upsert transaction: {e}"))
-            }
-            sea_orm::TransactionError::Transaction(e) => AppError::from(e),
-        })?;
+        .on_conflict(
+            OnConflict::columns([
+                metadata_record::Column::RepoId,
+                metadata_record::Column::FilePath,
+                metadata_record::Column::RecordKey,
+            ])
+            .update_columns([
+                metadata_record::Column::RecordValue,
+                metadata_record::Column::UpdatedAt,
+            ])
+            .to_owned(),
+        )
+        .exec(db)
+        .await?;
         Ok(())
     }
 
@@ -125,33 +116,42 @@ impl MetadataRecordRepository for DbMetadataRecordRepository {
         let db = self.db.as_ref();
         let now = chrono::Utc::now().timestamp();
 
-        // One batched DELETE for all keys (chunked for SQLite), then one
-        // batched INSERT — instead of a DELETE+INSERT round-trip per field.
-        const IN_BATCH: usize = 500;
-        let keys: Vec<String> = fields.iter().map(|(k, _)| k.clone()).collect();
-        for chunk in keys.chunks(IN_BATCH) {
-            metadata_record::Entity::delete_many()
-                .filter(metadata_record::Column::RepoId.eq(repo_id))
-                .filter(metadata_record::Column::FilePath.eq(file_path))
-                .filter(metadata_record::Column::RecordKey.is_in(chunk.to_vec()))
-                .exec(db)
-                .await?;
+        // Duplicate keys in one request would make SQLite reject the upsert
+        // ("cannot affect row a second time"); the last value wins, matching
+        // applying the fields in order.
+        let mut unique: std::collections::BTreeMap<&str, Option<&str>> =
+            std::collections::BTreeMap::new();
+        for (key, value) in fields {
+            unique.insert(key.as_str(), value.as_deref());
         }
-
-        let models: Vec<metadata_record::ActiveModel> = fields
-            .iter()
+        let models: Vec<metadata_record::ActiveModel> = unique
+            .into_iter()
             .map(|(key, value)| metadata_record::ActiveModel {
                 id: sea_orm::NotSet,
                 repo_id: Set(repo_id.to_string()),
                 file_path: Set(file_path.to_string()),
-                record_key: Set(key.clone()),
-                record_value: Set(value.clone()),
+                record_key: Set(key.to_string()),
+                record_value: Set(value.map(str::to_string)),
                 created_at: Set(now),
                 updated_at: Set(now),
             })
             .collect();
 
+        // One atomic multi-row upsert: every field is inserted or updated in a
+        // single statement, so a failure cannot leave a half-updated record.
         metadata_record::Entity::insert_many(models)
+            .on_conflict(
+                OnConflict::columns([
+                    metadata_record::Column::RepoId,
+                    metadata_record::Column::FilePath,
+                    metadata_record::Column::RecordKey,
+                ])
+                .update_columns([
+                    metadata_record::Column::RecordValue,
+                    metadata_record::Column::UpdatedAt,
+                ])
+                .to_owned(),
+            )
             .exec(db)
             .await?;
         Ok(())

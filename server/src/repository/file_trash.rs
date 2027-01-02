@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Order, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::sync::Arc;
 
@@ -12,6 +12,12 @@ use infra::entity::file_trash;
 pub trait FileTrashRepository: Send + Sync {
     async fn insert(&self, model: file_trash::ActiveModel) -> Result<(), AppError>;
     async fn insert_many(&self, models: Vec<file_trash::ActiveModel>) -> Result<(), AppError>;
+    /// Insert rows and return their ids, all-or-nothing, so a caller can remove
+    /// exactly these rows if the tree commit that depends on them fails.
+    async fn insert_many_returning_ids(
+        &self,
+        models: Vec<file_trash::ActiveModel>,
+    ) -> Result<Vec<i32>, AppError>;
     async fn count_by_repo(&self, repo_id: &str) -> Result<i64, AppError>;
     async fn find_by_repo_paginated(
         &self,
@@ -71,6 +77,22 @@ impl FileTrashRepository for DbFileTrashRepository {
             .exec(self.db.as_ref())
             .await?;
         Ok(())
+    }
+
+    async fn insert_many_returning_ids(
+        &self,
+        models: Vec<file_trash::ActiveModel>,
+    ) -> Result<Vec<i32>, AppError> {
+        if models.is_empty() {
+            return Ok(Vec::new());
+        }
+        let txn = self.db.begin().await?;
+        let mut ids = Vec::with_capacity(models.len());
+        for model in models {
+            ids.push(model.insert(&txn).await?.id);
+        }
+        txn.commit().await?;
+        Ok(ids)
     }
 
     async fn count_by_repo(&self, repo_id: &str) -> Result<i64, AppError> {

@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set, sea_query::OnConflict,
+};
 use std::sync::Arc;
 
 use base::error::AppError;
@@ -41,70 +43,44 @@ impl MetadataConfigRepository for DbMetadataConfigRepository {
     async fn upsert(&self, repo_id: &str, enabled: bool) -> Result<(), AppError> {
         let db = self.db.as_ref();
         let now = chrono::Utc::now().timestamp();
-
-        let existing = metadata_config::Entity::find()
-            .filter(metadata_config::Column::RepoId.eq(repo_id))
-            .one(db)
-            .await?;
-
-        match existing {
-            Some(_c) => {
-                metadata_config::Entity::update_many()
-                    .filter(metadata_config::Column::RepoId.eq(repo_id))
-                    .set(metadata_config::ActiveModel {
-                        enabled: Set(Some(enabled)),
-                        ..Default::default()
-                    })
-                    .exec(db)
-                    .await?;
-            }
-            None => {
-                metadata_config::Entity::insert(metadata_config::ActiveModel {
-                    id: sea_orm::NotSet,
-                    repo_id: Set(repo_id.to_string()),
-                    enabled: Set(Some(enabled)),
-                    tags_enabled: Set(Some(true)),
-                    created_at: Set(now),
-                })
-                .exec(db)
-                .await?;
-            }
-        }
+        // One atomic statement keyed by the unique repo_id. A select-then-insert
+        // let two concurrent first-time requests each insert a row.
+        metadata_config::Entity::insert(metadata_config::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: Set(repo_id.to_string()),
+            enabled: Set(Some(enabled)),
+            tags_enabled: Set(Some(true)),
+            created_at: Set(now),
+        })
+        .on_conflict(
+            OnConflict::column(metadata_config::Column::RepoId)
+                .update_column(metadata_config::Column::Enabled)
+                .to_owned(),
+        )
+        .exec(db)
+        .await?;
         Ok(())
     }
 
     async fn set_tags_enabled(&self, repo_id: &str, enabled: bool) -> Result<(), AppError> {
         let db = self.db.as_ref();
         let now = chrono::Utc::now().timestamp();
-
-        let existing = metadata_config::Entity::find()
-            .filter(metadata_config::Column::RepoId.eq(repo_id))
-            .one(db)
-            .await?;
-
-        match existing {
-            Some(_c) => {
-                metadata_config::Entity::update_many()
-                    .filter(metadata_config::Column::RepoId.eq(repo_id))
-                    .set(metadata_config::ActiveModel {
-                        tags_enabled: Set(Some(enabled)),
-                        ..Default::default()
-                    })
-                    .exec(db)
-                    .await?;
-            }
-            None => {
-                metadata_config::Entity::insert(metadata_config::ActiveModel {
-                    id: sea_orm::NotSet,
-                    repo_id: Set(repo_id.to_string()),
-                    enabled: Set(Some(true)),
-                    tags_enabled: Set(Some(enabled)),
-                    created_at: Set(now),
-                })
-                .exec(db)
-                .await?;
-            }
-        }
+        // Same atomic upsert; on conflict only the tag flag changes, leaving
+        // `enabled` as the other writer left it.
+        metadata_config::Entity::insert(metadata_config::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: Set(repo_id.to_string()),
+            enabled: Set(Some(true)),
+            tags_enabled: Set(Some(enabled)),
+            created_at: Set(now),
+        })
+        .on_conflict(
+            OnConflict::column(metadata_config::Column::RepoId)
+                .update_column(metadata_config::Column::TagsEnabled)
+                .to_owned(),
+        )
+        .exec(db)
+        .await?;
         Ok(())
     }
 }

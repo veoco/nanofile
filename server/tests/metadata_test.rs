@@ -1,6 +1,7 @@
 use crate::common;
 
 use common::{TestFixture, create_test_user};
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 
 /// `GET /api/v2.1/repos/{repo_id}/related-users/` must return a `user_list` of
 /// `{email, name, contact_email, avatar_url}` objects (seahub's
@@ -201,4 +202,205 @@ async fn test_tag_files_paginates() {
         .await;
     let body: serde_json::Value = resp.json().await.unwrap();
     assert_eq!(body["results"].as_array().unwrap().len(), 5, "no params");
+}
+
+async fn metadata_field(f: &TestFixture, name: &str, key: &str) -> Option<String> {
+    let resp = f
+        .client
+        .get(
+            &format!(
+                "/api/v2.1/repos/{}/metadata/record/?parent_dir=/&name={name}&file_name={name}",
+                f.repo_id
+            ),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    body["results"][0][key].as_str().map(str::to_string)
+}
+
+/// Concurrent first-time metadata config updates must converge on exactly one
+/// row for the library (the unique index plus atomic upsert).
+#[tokio::test]
+async fn test_concurrent_metadata_config_upserts_keep_one_row() {
+    let f = TestFixture::new().await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for round in 0..3 {
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..80 {
+            let url = format!(
+                "{}/api/v2.1/repos/{}/metadata/",
+                f.server.base_url, f.repo_id
+            );
+            let token = f.api_token.clone();
+            let client = client.clone();
+            let enabled = (i + round) % 2 == 0;
+            set.spawn(async move {
+                let resp = client
+                    .put(url)
+                    .bearer_auth(token)
+                    .json(&serde_json::json!({ "enabled": enabled }))
+                    .send()
+                    .await
+                    .unwrap();
+                resp.status().as_u16()
+            });
+        }
+        while let Some(result) = set.join_next().await {
+            assert_eq!(result.unwrap(), 200, "metadata config update failed");
+        }
+    }
+
+    let rows = f
+        .server
+        .db
+        .query_all_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            format!(
+                "SELECT id FROM metadata_config WHERE repo_id = '{}'",
+                f.repo_id
+            ),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.len(),
+        1,
+        "80 concurrent first-time upserts in each round must leave one config row"
+    );
+    let resp = f
+        .client
+        .get(
+            &format!("/api/v2.1/repos/{}/metadata/", f.repo_id),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(body["enabled"].is_boolean());
+}
+
+/// `upsert_many` is one atomic upsert: duplicate keys in a request are
+/// deduplicated, and a failed multi-field update leaves every previous field
+/// intact instead of deleting them first.
+#[tokio::test]
+async fn test_metadata_record_upsert_many_is_atomic_and_deduplicates_keys() {
+    let f = TestFixture::new().await;
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "note.txt", b"content")
+        .await;
+    assert!(resp.status().is_success());
+    let record_id =
+        server::service::fs::metadata::MetadataService::record_id_from_path("/note.txt");
+    let record_url = format!("/api/v2.1/repos/{}/metadata/record/", f.repo_id);
+
+    // First write creates both fields.
+    let resp = f
+        .client
+        .put_json(
+            &record_url,
+            Some(&f.api_token),
+            &serde_json::json!({
+                "record_id": record_id,
+                "data": { "_description": "v1", "invoice": "i1" }
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    // A duplicate key in one fields list is applied once (last value wins) and
+    // the other field is updated in the same atomic upsert.
+    f.server
+        .repos
+        .metadata_record
+        .upsert_many(
+            &f.repo_id,
+            "/note.txt",
+            &[
+                ("_description".to_string(), Some("v2".to_string())),
+                ("invoice".to_string(), Some("i2".to_string())),
+                ("_description".to_string(), Some("v3".to_string())),
+            ],
+        )
+        .await
+        .expect("upsert_many");
+    assert_eq!(
+        metadata_field(&f, "note.txt", "_description").await,
+        Some("v3".to_string()),
+        "the last duplicate key value wins"
+    );
+    assert_eq!(
+        metadata_field(&f, "note.txt", "invoice").await,
+        Some("i2".to_string())
+    );
+
+    // Inject a failure on one key in a multi-field upsert.
+    f.server
+        .db
+        .execute_unprepared(&format!(
+            "CREATE TRIGGER fail_metadata_key BEFORE INSERT ON metadata_records \
+             WHEN NEW.repo_id = '{}' AND NEW.record_key = 'bad' \
+             BEGIN SELECT RAISE(ABORT, 'injected metadata failure'); END",
+            f.repo_id
+        ))
+        .await
+        .unwrap();
+    let resp = f
+        .client
+        .put_json(
+            &record_url,
+            Some(&f.api_token),
+            &serde_json::json!({
+                "record_id": record_id,
+                "data": {
+                    "_description": "should-not-stick",
+                    "invoice": "should-not-stick",
+                    "bad": "x"
+                }
+            }),
+        )
+        .await;
+    assert_eq!(resp.status(), 500, "the injected failure must surface");
+    assert_eq!(
+        metadata_field(&f, "note.txt", "_description").await,
+        Some("v3".to_string()),
+        "a failed upsert must not delete or overwrite the previous description"
+    );
+    assert_eq!(
+        metadata_field(&f, "note.txt", "invoice").await,
+        Some("i2".to_string()),
+        "a failed upsert must not delete or overwrite the previous invoice"
+    );
+    assert_eq!(
+        metadata_field(&f, "note.txt", "bad").await,
+        None,
+        "the failed key must not be stored"
+    );
+    f.server
+        .db
+        .execute_unprepared("DROP TRIGGER fail_metadata_key")
+        .await
+        .unwrap();
+
+    let rows = f
+        .server
+        .db
+        .query_all_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "SELECT record_key FROM metadata_records WHERE repo_id = $1 \
+             AND file_path = '/note.txt' ORDER BY record_key",
+            [f.repo_id.clone().into()],
+        ))
+        .await
+        .unwrap();
+    let keys: Vec<String> = rows
+        .iter()
+        .map(|row| row.try_get::<String>("", "record_key").unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        vec!["_description".to_string(), "invoice".to_string()],
+        "one row per business key, no duplicates"
+    );
 }
