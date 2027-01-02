@@ -586,12 +586,15 @@ async fn administrator_cannot_demote_itself_while_owning_a_shared_library() {
         )
         .await;
     assert_eq!(resp.status(), 400);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error_msg"]
+            .as_str()
+            .is_some_and(|message| message.contains("revoke the library sharing")),
+        "the shared-library guard must be the reason while sharing exists: {body}"
+    );
 
     assert_eq!(set_visibility(&f, "private").await.status(), 200);
-    // The last active administrator cannot demote itself. Keep a second admin
-    // so this test still exercises the shared-library guard being lifted after
-    // the library is made private.
-    create_test_admin(&f.server.db, "admin2@example.com", "password").await;
     let resp = f
         .server
         .client()
@@ -601,9 +604,68 @@ async fn administrator_cannot_demote_itself_while_owning_a_shared_library() {
             &json!({"is_staff": false}),
         )
         .await;
-    // The test's admin token may lose its admin privileges after this succeeds;
-    // the assertion is only about the guard above.
-    assert!(matches!(resp.status().as_u16(), 200 | 403));
+    // With sharing revoked, the sole administrator is still protected: demoting
+    // itself would leave the server with no active administrator.
+    assert_eq!(
+        resp.status(),
+        400,
+        "the last active administrator must not demote itself"
+    );
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert!(
+        body["error_msg"]
+            .as_str()
+            .is_some_and(|message| message.contains("last active administrator")),
+        "the last-admin guard must explain the refusal: {body}"
+    );
+
+    // Add a second active administrator: now the shared-library guard is the
+    // only thing blocking demotion, and revoking the sharing lets it succeed.
+    let client = f.server.client();
+    let created = client
+        .post_json(
+            "/api/v2.1/admin/users/",
+            Some(&f.admin_token),
+            &json!({
+                "email": "second@example.com",
+                "password": "password123",
+                "is_staff": true,
+            }),
+        )
+        .await;
+    assert_eq!(
+        created.status(),
+        200,
+        "creating a second administrator failed"
+    );
+
+    assert_eq!(set_visibility(&f, "public").await.status(), 200);
+    let resp = client
+        .put_json(
+            "/api/v2.1/admin/users/admin@example.com/",
+            Some(&f.admin_token),
+            &json!({"is_staff": false}),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        400,
+        "the shared-library guard must still block demotion"
+    );
+
+    assert_eq!(set_visibility(&f, "private").await.status(), 200);
+    let resp = client
+        .put_json(
+            "/api/v2.1/admin/users/admin@example.com/",
+            Some(&f.admin_token),
+            &json!({"is_staff": false}),
+        )
+        .await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "demotion must succeed when another active administrator remains"
+    );
 }
 
 #[tokio::test]

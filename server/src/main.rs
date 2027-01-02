@@ -1484,6 +1484,7 @@ fn read_password_line<R: std::io::BufRead>(reader: R) -> anyhow::Result<String> 
     Ok(password.to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn adduser(
     db: DatabaseConnection,
     config: Config,
