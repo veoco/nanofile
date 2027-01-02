@@ -77,6 +77,14 @@ Two protections apply to every pass:
 Run `nanofile gc --dry-run` to see what a pass would remove without touching
 anything.
 
+Library history retention (`history_limit` and `history_ttl_days`) is applied
+during GC passes. While collection is off, old commits and file versions are
+kept even when a library's retention policy would otherwise prune them, and
+deleting a file or library does not free disk until collection runs. Deleted
+files, deleted libraries and the activity feed have **no automatic expiry**:
+they remain until the trash is emptied, the library itself is purged, or an
+operator removes them explicitly after a backup.
+
 All six are **"needs a restart"** rows: the **Restart server** button in the
 settings page header applies them at once, because it rebuilds the settings
 table, the caches and the background tasks in place. The rows that genuinely need

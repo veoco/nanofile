@@ -41,13 +41,13 @@ size, searchable, and filterable by sharing state (**All**, **Private**, **Share
   description sits under the name; the owner's name, shown to recipients, moves into
   the badge's tooltip.
 - The **⋯** menu on a row opens **edit**: change the name and description, set
-  **history retention** (how many versions to keep, how many days to keep them), and
-  see that library's WebDAV address. A library owner who is also an administrator
+  **history retention** (how many versions to keep, how many days to keep them;
+  applied by garbage collection), and see that library's WebDAV address. A library owner who is also an administrator
   gets **Sharing** here; it sets the library to **Only me**, **Selected users** or
   **All users (read-only)**; see
   [Users and sharing](/guide/admin/users-and-sharing#sharing-policy).
 - Deleting a library moves it to the **Deleted Libraries** tab of the trash; it does
-  not vanish on the spot.
+  not vanish on the spot, and the entry has no automatic expiry.
 
 ## The file browser
 

@@ -63,6 +63,8 @@ of a fake preview, but their text is still indexed for search.
   or deleted for good.
 
 Emptying the trash is final. Restore first, or download a copy before you empty it.
+Neither trash tab expires automatically, and history retention is applied only
+when garbage collection runs; see [Logs and maintenance](/guide/operate/maintenance).
 
 ## Shared libraries
 
