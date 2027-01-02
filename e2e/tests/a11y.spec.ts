@@ -21,7 +21,7 @@ test("a dialog is named, traps focus, closes on Escape and restores focus", asyn
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute("aria-labelledby", "create-user-dialog-title");
   // The accessible name comes from the title heading, not a generic "dialog".
-  await expect(page.getByRole("dialog", { name: /New user|新建用户/ })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /new user|新建用户/i })).toBeVisible();
 
   // Everything around the dialog is inert, including the app chrome.
   await expect(page.locator("header").first()).toHaveAttribute("inert", "");

@@ -1139,7 +1139,14 @@ if (resultsRoot && scrollRoot) {
   }
 }
 
+var historyPath = window.location.pathname + window.location.search;
 window.addEventListener("popstate", function () {
+  // Skip links and other in-page anchors add a history entry that only changes
+  // the fragment. The search state and page content are unchanged, so handle
+  // nothing: reloading here (or re-running the query) would throw away the
+  // focus the fragment navigation just placed on the target.
+  if (window.location.pathname + window.location.search === historyPath) return;
+  historyPath = window.location.pathname + window.location.search;
   if (!resultsRoot) {
     window.location.reload();
     return;

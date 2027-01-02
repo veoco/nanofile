@@ -6,8 +6,8 @@
    and the topline carries the size and the two actions, so there is no second
    title row; the viewer is the rest of the column and the page's only scroller. #}
 {% block main_layout %}
-<div class="content" id="main-content" tabindex="-1">
-<main role="main" aria-label="{{ t.tr("a11y.main_content") }}"
+<div class="content">
+<main role="main" aria-label="{{ t.tr("a11y.main_content") }}" id="main-content" tabindex="-1"
       class="flex-1 min-w-0 min-h-0 flex flex-col relative bg-canvas">
     <div class="topline">
         {% include "includes/breadcrumb.html" %}
