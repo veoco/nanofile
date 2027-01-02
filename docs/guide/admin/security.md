@@ -113,10 +113,15 @@ locally.
 
 ## Credential revocation
 
-A password change or deactivation revokes every credential the account holds:
-other devices, sync clients and API keys, plus unused reset links. A device wipe
-is narrower: it revokes only what the wiped device holds — its sessions, sync
-tokens and two-factor device trust. See
+A self-service password change keeps the current browser session and revokes the
+account's other sessions, remembered two-factor devices, sync tokens, API keys,
+client-login handoffs, ZIP links, notification JWTs and unused reset links.
+Changing or resetting another account's password as an administrator revokes
+every credential of that account, current sessions included. Deactivation and
+deletion revoke them all as well. A device wipe is narrower: it revokes what the
+wiped device holds — its sessions, sync tokens and two-factor device trust —
+plus the account's ZIP download links and notification JWTs; other devices and
+API keys are untouched. See
 [Account security](/guide/use/account-security).
 
 ## The master secret

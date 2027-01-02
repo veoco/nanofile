@@ -74,14 +74,20 @@ The official clients have two browser flows on top of the token API:
   completed flow keeps returning the same `apiToken`, only within 300 seconds of
   the browser first opening the link; after that, polls answer
   `{"status":"error"}`. The client stores the token as its account token.
+  `server.sso_enabled=false` closes the whole local-browser SSO flow: creating
+  or polling a link answers `403`, the entry and completion pages answer `400`
+  with `Feature is not enabled.`, and `server-info` stops advertising
+  `client-sso-via-local-browser`. Links not yet completed stay unusable until the
+  switch is turned back on; the separate `/client-login/` handoff is unaffected.
 
 A client that was wiped remotely reports itself to
 [`POST /api2/device-wiped/`](/reference/api/operations/post-api2-device-wiped),
-which revokes that device's sessions and every outstanding capability URL of the
-account. The call is public by protocol — the token being revoked authenticates
-it, in the `Authorization` header or in a form field — and refuses a token
-without device metadata (`400`, `token has no device`) or one still pending
-two-factor verification.
+which revokes that device's API tokens, sync tokens and two-factor device trust,
+plus the account's outstanding ZIP download links and notification JWTs; other
+devices and API keys are untouched. The call is public by protocol — the token
+being revoked authenticates it, in the `Authorization` header or in a form field
+— and refuses a token without device metadata (`400`, `token has no device`) or
+one still pending two-factor verification.
 
 ## Sessions
 

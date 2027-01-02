@@ -36,8 +36,9 @@ Nanofile 接受四种凭据。[概述](/zh/reference/api/#authentication) 列出
 
 - **在浏览器中打开** —— `POST /api2/client-login/` 签发一次性令牌；客户端随后打开 `{site_url}/client-login/?token=…`，页面先显示确认表单。读者提交后才完成浏览器登录（跨站导航无法静默替换已有会话）。令牌 30 秒后过期，且要求账号凭据，不接受 API 密钥。
 - **单点登录** —— `POST /api2/client-sso-link/` 启动移动端与桌面端使用的流程。创建调用按协议匿名；返回的链接始终使用配置的 `server.site_url`（从不使用请求的 `Host`），并按客户端地址限流（`auth.sso_link_max_per_hour`）。`GET /api2/client-sso-link/{token}/` 轮询它：先是 `waiting`，然后 `success` 带账号名与 `apiToken`，或 `error`。链接只能在浏览器首次打开后的 300 秒内完成；已完成流程也只在同一窗口内持续返回同一个 `apiToken`，之后轮询返回 `{"status":"error"}`。客户端把它存为账号令牌。
+  `server.sso_enabled=false` 会关闭整个本地浏览器 SSO 流程：创建或轮询链接返回 `403`，入口页与完成页返回 `400` 与 `Feature is not enabled.`，`server-info` 也不再广告 `client-sso-via-local-browser`。尚未完成的链接在重新开启该开关前不可用；独立的 `/client-login/` 交接流程不受影响。
 
-被远程擦除的客户端向 [`POST /api2/device-wiped/`](/zh/reference/api/operations/post-api2-device-wiped) 上报自己，该调用吊销这台设备的会话以及该账号所有未使用的传输能力 URL。调用按协议公开——用被吊销的令牌自身认证，放在 `Authorization` 头或表单字段里——并拒绝没有设备信息的令牌（`400`、`token has no device`）或仍处于两步验证等待状态的令牌。
+被远程擦除的客户端向 [`POST /api2/device-wiped/`](/zh/reference/api/operations/post-api2-device-wiped) 上报自己，该调用吊销这台设备的 API 令牌、同步令牌与两步验证设备信任，以及该账号未使用的 ZIP 下载链接与通知 JWT；其他设备与 API 密钥不受影响。调用按协议公开——用被吊销的令牌自身认证，放在 `Authorization` 头或表单字段里——并拒绝没有设备信息的令牌（`400`、`token has no device`）或仍处于两步验证等待状态的令牌。
 
 ## 会话
 
