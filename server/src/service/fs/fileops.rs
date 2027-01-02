@@ -66,8 +66,8 @@ impl FileOpsService {
 
     /// Move or copy one entry for the WebDAV surface in a single commit.
     ///
-    /// Returns `true` when an existing destination was replaced. See
-    /// [`crate::service::fs::transfer`] for the atomicity and lock rules.
+    /// Returns `true` when an existing destination was replaced. See the
+    /// `service::fs::transfer` module for the atomicity and lock rules.
     #[allow(clippy::too_many_arguments)]
     pub async fn transfer_entry(
         &self,
