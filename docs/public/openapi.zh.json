@@ -2840,7 +2840,7 @@
     "/api/v2.1/activities/": {
       "get": {
         "summary": "动态流",
-        "description": "调用者可见的文件与资料库事件。`page` 默认 1，`per_page` 默认 25（上限 100）；`repo_id` 与 `op_user` 过滤事件流。\n\n头像 URL 是绝对地址，因为 Android 客户端直接加载它。`old_path`、`old_name`、`old_repo_name` 每个事件都发（seahub 按条件发）；Android 客户端要求重命名事件一定有 `old_name`。需要 `activity.read`。\n\n一次同步提交算一个事件：其中的 `create`/`delete` 按对象类型分组，组内多于一个对象时用 `batch_create`/`batch_delete`，只有一个时用 `create`/`delete`。`count` 是本次操作的对象总数，而 `details` 最多返回 200 条，因此 `count` 可能大于 `details.length`。\n\n**Seafile** —— 路由与外层结构相同。Nanofile 不记录评论或分享事件，动态里只有文件与资料库操作。",
+        "description": "调用者可见的文件与资料库事件。`page` 默认 1，`per_page` 默认 25（上限 100）；`repo_id` 与 `op_user` 过滤事件流。\n\n事件流覆盖调用者拥有或作为成员加入的资料库，以及调用者自己在已经离开的资料库中的操作；公开资料库不包含在内，API 密钥的资料库范围还会进一步收窄。动态是实时动态而不是审计日志：删除资料库或账号会移除其事件，超过 90 天的事件由清理任务删除。网页 `/activities/` 对同一账号显示同一批事件。\n\n头像 URL 是绝对地址，因为 Android 客户端直接加载它。`old_path`、`old_name`、`old_repo_name` 每个事件都发（seahub 按条件发）；Android 客户端要求重命名事件一定有 `old_name`。需要 `activity.read`。\n\n一次同步提交算一个事件：其中的 `create`/`delete` 按对象类型分组，组内多于一个对象时用 `batch_create`/`batch_delete`，只有一个时用 `create`/`delete`。`count` 是本次操作的对象总数，而 `details` 最多返回 200 条，因此 `count` 可能大于 `details.length`。\n\n**Seafile** —— 路由与外层结构相同。Nanofile 不记录评论或分享事件，动态里只有文件与资料库操作。",
         "operationId": "get-api-v2-1-activities",
         "tags": [
           "分享"

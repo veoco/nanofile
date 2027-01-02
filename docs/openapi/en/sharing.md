@@ -534,6 +534,13 @@ Requires `star.write` and read access to the library.
 File and library events visible to the caller. `page` defaults to 1 and
 `per_page` to 25 (clamped to 100); `repo_id` and `op_user` filter the feed.
 
+The feed covers the libraries the caller owns or is a member of, plus the
+caller's own operations in libraries they have since left; public libraries are
+not included, and an API key's library scope narrows it further. Activity is a
+live feed, not an audit log: deleting a library or an account removes its events,
+and events older than 90 days are pruned by the cleanup task. The Web
+`/activities/` page shows the same events for the same account.
+
 **Response `200`**
 
 ```json

@@ -106,10 +106,26 @@ description, or delete a link. See
 Emptying is final: do not press it on something you might want back. The procedure
 is in [Files and sharing](/guide/use/files-and-sharing#versions-and-trash).
 
-## Activity
+## Activity {#activity}
 
-`/activities/` is what happened on the server — created, modified, renamed, moved,
-deleted — newest first. An entry links back to its library and directory.
+`/activities/` is the live file-activity feed: events created, modified, renamed,
+moved or deleted in the libraries you can reach, newest first, 25 per page with
+newer/older links. Each entry links back to its library and directory.
+
+- **Scope.** The feed covers the libraries you own or are a member of, plus your
+  own operations in libraries you have since left. A **public** library is
+  readable by every account but its activity is not broadcast to non-members;
+  only its owner and members see it. The API's `/api/v2.1/activities/` feed and
+  this page apply the same rules.
+- **Retention.** Events are kept for 90 days. The hourly
+  [Expired data cleanup](/guide/operate/maintenance#scheduled-cleanup) removes
+  older events and their detail rows; there is no longer-term activity archive.
+- **Deletion.** This is a live feed, not an audit log: deleting a library removes
+  its events immediately, and deleting an account removes the events that account
+  performed from every feed. Restoring a deleted library does not bring its
+  activity back.
+- **Filters.** The page also accepts the API's `repo_id` and `op_user` query
+  parameters to narrow the feed.
 
 ## Search
 

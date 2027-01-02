@@ -81,6 +81,10 @@ Two account-safety rules apply to every administrator:
   Sessions, sync tokens, API keys, 2FA device trusts, pending client-login
   handoffs, ZIP links and notification JWTs stop working, just as they do on a
   self-service password change. Deactivation and deletion revoke them too.
+- **Deleting an account removes its activity.** The activity feed is live
+  history, not an audit log: events performed by the deleted account disappear
+  from every library's feed. Deleting a library likewise removes its events. See
+  [Web interface](/guide/use/web-interface#activity).
 
 ### Space quota
 
