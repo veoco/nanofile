@@ -19,6 +19,11 @@ The password is read from an interactive prompt by default. `--password-stdin`
 reads it from the first line of standard input, and `--password-file <path>` reads
 it from a file; both keep it out of shell history and `ps` output.
 
+`adduser` enforces `auth.password_min_length` and
+`auth.require_strong_password` like every other password-setting path. Passing
+`--ignore-password-policy` bypasses the policy for that account and prints a
+warning; use it only as a deliberate, documented exception.
+
 Invitation-code registration can be enabled in `[auth]` for self-registration.
 
 ### Registration modes
@@ -65,6 +70,17 @@ are all considered verified.
 account and can create, edit and delete one: admin rights, active/inactive and an
 individual space quota are all in the edit dialog. `adduser` is the command-line
 equivalent, see [Command line](/reference/cli).
+
+Two account-safety rules apply to every administrator:
+
+- **The last active administrator is protected.** Demoting, deactivating or
+  deleting the only remaining administrator is refused; promote or activate
+  another administrator first. Concurrent changes are serialized, so two
+  simultaneous demotions cannot leave the server without an administrator.
+- **Changing or resetting a password revokes that account's credentials.**
+  Sessions, sync tokens, API keys, 2FA device trusts, pending client-login
+  handoffs, ZIP links and notification JWTs stop working, just as they do on a
+  self-service password change. Deactivation and deletion revoke them too.
 
 ### Space quota
 

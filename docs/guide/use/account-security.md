@@ -78,10 +78,12 @@ an administrator under **System Settings → Authentication / Rate limits**.
 
 | Action | What it affects |
 |---|---|
-| Changing your password | sessions on the account's **other devices**, every sync token, every API key |
-| Enabling two-factor | other browser sessions, every sync token, every API key, remembered 2FA devices |
-| Disabling the account | every credential the account holds: other sessions and devices, repository sync tokens, API keys, 2FA device trusts and unused password-reset links |
-| Remote wipe | only the credentials of the wiped device — other devices, API keys and reset links are untouched |
+| Changing your password | the current browser session is kept; sessions on the account's **other devices**, remembered 2FA devices, every sync token, every API key, pending client-login handoffs, ZIP download links, notification JWTs and unused password-reset links are revoked |
+| Enabling two-factor | other browser sessions, every sync token, every API key and remembered 2FA devices, plus the handoff/ZIP/notification/reset-link revocation above |
+| Administrator changes or resets the password | every credential of that account, including all sessions, sync tokens, API keys, 2FA device trusts, client-login handoffs, ZIP links and notification JWTs |
+| Disabling the account | every credential the account holds: sessions and devices, repository sync tokens, API keys, 2FA device trusts, client-login handoffs, ZIP links, notification JWTs and unused password-reset links |
+| Deleting the account | all of the above; the account's rows are removed |
+| Remote wipe | the credentials of the wiped device, plus every ZIP download link and notification JWT of the account; other devices and API keys are untouched |
 | Revoking one entry under Sessions & Credentials | that entry alone |
 | Rotating the master secret `server.secret_key` | every stored session is signed out at the next start; sync clients break; TOTP and queued mail become unreadable. Encrypted blocks become unreadable too only when the block key is derived from `server.secret_key` (that is, when `storage.encryption_key` is unset). API keys are not tied to the key — revoke them explicitly if it leaked (see [Security](/guide/admin/security)) |
 

@@ -13,12 +13,14 @@ nanofile [--config <path>] server    start the server explicitly
 ```
 nanofile adduser [--email <address>] [--regular]
                  [--password <value> | --password-stdin | --password-file <path>]
+                 [--ignore-password-policy]
 ```
 
 Creates an account. It is an administrator by default; `--regular` creates a
 non-admin user. Prefer the interactive prompt, `--password-stdin` or
 `--password-file` over `--password`, which is visible in shell history and `ps`
-output.
+output. The configured password policy is enforced; `--ignore-password-policy`
+bypasses it with a warning and should be a documented exception.
 
 ## Block maintenance
 

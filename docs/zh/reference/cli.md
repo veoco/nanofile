@@ -12,9 +12,10 @@ nanofile [--config <路径>] server   显式启动服务器
 ```
 nanofile adduser [--email <地址>] [--regular]
                  [--password <值> | --password-stdin | --password-file <路径>]
+                 [--ignore-password-policy]
 ```
 
-创建账号，默认为管理员；`--regular` 创建普通用户。优先用交互式提示、`--password-stdin` 或 `--password-file`，而不是 `--password`——后者会出现在 shell 历史与 `ps` 输出里。
+创建账号，默认为管理员；`--regular` 创建普通用户。优先用交互式提示、`--password-stdin` 或 `--password-file`，而不是 `--password`——后者会出现在 shell 历史与 `ps` 输出里。配置的密码策略会被执行；`--ignore-password-policy` 会跳过策略并打印警告，只应作为有记录的例外。
 
 ## 块维护
 
