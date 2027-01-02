@@ -61,6 +61,10 @@ function numericDateTime(d) {
   return numericDate(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
 }
 
+function numericTime(d) {
+  return pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
 // `Intl` when it can format for the document's language, `fallback(d)` when it
 // cannot. An unparseable timestamp is empty either way, never "Invalid Date".
 function localized(ts, options, key, fallback) {
@@ -74,9 +78,7 @@ function localized(ts, options, key, fallback) {
 // language and clock, so no column reserves a width.
 /** Time-of-day only, used next to Today/Yesterday in compact metadata rows. */
 export function formatLocalTime(ts) {
-  const date = new Date(ts * 1000);
-  if (!Number.isFinite(date.getTime())) return "";
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return localized(ts, { hour: "numeric", minute: "2-digit" }, "time", numericTime);
 }
 
 export function formatLocalDateTime(ts) {
