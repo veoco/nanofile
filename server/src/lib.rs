@@ -131,6 +131,11 @@ pub struct AppState {
     quota_seed: Arc<tokio::sync::OnceCell<Result<(), String>>>,
     /// Aggregated authentication rate limiters: login, reset, registration, TOTP, 2FA-disable.
     pub auth_limiters: Arc<AuthRateLimiters>,
+    /// Per-client budget for the unauthenticated sync metadata reads
+    /// (`folder-perm`/`locked-files`): they carry their token in the body, so no
+    /// middleware authenticates them and nothing else bounds how often one address
+    /// can ask. Fixed rather than configurable, and separate from the login budgets.
+    pub sync_batch_limiter: Arc<infra::rate_limit::GenericRateLimiter>,
     /// One-time proof-of-work challenges for the anonymous web forms. Process-local:
     /// a restart drops them and the visitor reloads the form.
     pub pow: Arc<PowStore>,
@@ -376,6 +381,10 @@ impl AppState {
                 });
 
         let auth_limiters = AuthRateLimiters::new(&config.auth);
+        let sync_batch_limiter = Arc::new(infra::rate_limit::GenericRateLimiter::new(
+            crate::handler::sync::SYNC_BATCH_PER_IP_PER_MINUTE,
+            60,
+        ));
         let pow = Arc::new(PowStore::new());
 
         // A migration-free feature can still be misconfigured into never firing;
@@ -537,6 +546,7 @@ impl AppState {
             notification_manager,
             indexer,
             auth_limiters,
+            sync_batch_limiter,
             pow,
             csrf_secret,
             token_cipher,

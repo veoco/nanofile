@@ -10,7 +10,7 @@ pub mod permission;
 pub mod protocol;
 pub mod quota;
 
-use axum::Router;
+use axum::{Router, http::HeaderMap};
 
 use crate::AppState;
 use base::error::AppError;
@@ -38,6 +38,63 @@ pub(crate) fn cap_and_dedupe_ids(ids: Vec<String>) -> Result<Vec<String>, AppErr
         .into_iter()
         .filter(|id| seen.insert(id.clone()))
         .collect())
+}
+
+/// Largest JSON batch accepted by the unauthenticated metadata reads
+/// (`folder-perm`, `locked-files`). Both take one entry per library the client
+/// syncs, so a thousand is far beyond any real batch while bounding the token
+/// lookups an anonymous caller can trigger in one request.
+pub(crate) const MAX_SYNC_BATCH_ENTRIES: usize = 1000;
+
+/// Per-client-address request budget for those two reads, per minute.
+///
+/// They are intentionally unauthenticated (seaf-daemon sends its repository
+/// tokens in the body), so without a budget one address can keep a stream of
+/// thousand-entry token probes running. The limit is generous for a client that
+/// batches once per sync cycle and independent of the login/search budgets.
+pub(crate) const SYNC_BATCH_PER_IP_PER_MINUTE: u32 = 120;
+
+/// Read and parse an unauthenticated JSON batch under the shared body and entry
+/// caps. Callers pass their own `(repo_id, token, ts)` element type.
+pub(crate) async fn read_sync_batch<T: serde::de::DeserializeOwned>(
+    body: axum::body::Body,
+) -> Result<Vec<T>, AppError> {
+    let bytes =
+        crate::handler::read_body_limited(body, crate::handler::MAX_SMALL_BODY_BYTES).await?;
+    let entries: Vec<T> = serde_json::from_slice(&bytes)
+        .map_err(|e| AppError::BadRequest(format!("invalid JSON: {e}")))?;
+    if entries.len() > MAX_SYNC_BATCH_ENTRIES {
+        return Err(AppError::BadRequest(format!(
+            "too many entries in one request: {} (limit {MAX_SYNC_BATCH_ENTRIES})",
+            entries.len()
+        )));
+    }
+    Ok(entries)
+}
+
+/// Charge one request to the caller's address budget for an unauthenticated
+/// sync batch read. Keyed by endpoint and client address, so the two lists do
+/// not consume each other's budget and a forwarded client is charged separately.
+pub(crate) fn charge_sync_batch_budget(
+    state: &AppState,
+    addr: std::net::SocketAddr,
+    headers: &HeaderMap,
+    endpoint: &str,
+) -> Result<(), AppError> {
+    let client_ip = crate::middleware::effective_client_ip(
+        &addr,
+        headers,
+        &state.config().server.trusted_proxies,
+        state.config().server.trust_cf_connecting_ip,
+    );
+    if state
+        .sync_batch_limiter
+        .check_and_record(&format!("{endpoint}:{client_ip}"))
+    {
+        Ok(())
+    } else {
+        Err(AppError::TooManyRequests)
+    }
 }
 
 pub fn sync_routes() -> Router<Arc<AppState>> {

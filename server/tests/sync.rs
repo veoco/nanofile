@@ -7,6 +7,7 @@
 mod common;
 
 mod sync_aux_test;
+mod sync_batch_limit_test;
 mod sync_flow_test;
 mod sync_merge_test;
 mod sync_permission_matrix_test;

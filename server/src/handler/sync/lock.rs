@@ -1,11 +1,13 @@
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path, Query, State},
+    http::{HeaderMap, StatusCode},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::{charge_sync_batch_budget, read_sync_batch};
 use crate::AppState;
 use crate::middleware::auth::SyncRepoWrite;
 use base::error::AppError;
@@ -82,19 +84,34 @@ pub async fn unlock_file(
 }
 
 /// `POST /seafhttp/repo/locked-files`
+///
+/// Unauthenticated by design like `folder-perm`; the shared body/entry caps,
+/// per-address budget and per-request memoization bound the work a caller can
+/// cause with entries that only carry repository tokens.
 pub async fn list_locked_files_post(
     State(state): State<Arc<AppState>>,
-    body: String,
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    body: axum::body::Body,
 ) -> Result<(StatusCode, Json<Vec<LockedFilesRes>>), AppError> {
-    let requests: Vec<LockedFilesReq> = serde_json::from_str(&body)
-        .map_err(|e| AppError::BadRequest(format!("invalid JSON: {}", e)))?;
+    charge_sync_batch_budget(&state, addr, &headers, "locked-files")?;
+    let requests: Vec<LockedFilesReq> = read_sync_batch(body).await?;
 
     let svc = state.file_service();
-    let mut results = Vec::new();
+    // One lookup per distinct (repo, token) pair; duplicates only differ by ts.
+    let mut resolved: HashMap<(String, String), (Vec<(String, i32)>, i64)> = HashMap::new();
+    let mut results = Vec::with_capacity(requests.len());
     for req in &requests {
-        let (files, lock_ts) = svc
-            .get_locked_files_for_repo(&req.repo_id, &req.token)
-            .await?;
+        let key = (req.repo_id.clone(), req.token.clone());
+        let (files, lock_ts) = if let Some(cached) = resolved.get(&key) {
+            cached.clone()
+        } else {
+            let result = svc
+                .get_locked_files_for_repo(&req.repo_id, &req.token)
+                .await?;
+            resolved.insert(key, result.clone());
+            result
+        };
         results.push(LockedFilesRes {
             repo_id: req.repo_id.clone(),
             ts: lock_ts,
