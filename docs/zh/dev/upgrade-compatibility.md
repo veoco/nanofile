@@ -20,6 +20,7 @@ Nanofile 会读取自 0.1.0 起每个版本写入的数据：0.1.0 是最低支�
 | `instance_meta` 中缺失的会话指纹行 | 这不是旧的应用数据：它是升级时避免让所有人退出登录的方式 | `server/src/service/auth/session_fingerprint.rs` | 除非会话策略改变，否则保留。 |
 | 旧的缩略图尺寸与文件名方案（数据库清理迁移 + 启动时清理缓存 + 惰性删除 `{path}_{size}.png`） | ≤0.1.14 的界面与命名 | `server/src/service/fs/thumbnail.rs`、`migration/src/m20260918_000002_purge_legacy_thumbnail_sizes.rs`、启动流程 | 当最低来源版本为 0.1.15 或更新时可移除，或整体清理一次缩略图缓存后移除。 |
 | 锁路径以 `/` 开头存储（读取时规范化，惰性重写） | ≤0.1.22 | `server/src/fs/core/lock.rs`、`server/src/service/fs/file.rs` 与 `dir.rs` 中的查找逻辑 | 当最低来源版本为 0.1.23 或更新时可移除；锁记录是临时数据，因此做一次归一化也可以移除。 |
+| 旧扁平文件标签（`file_tags(repo_id, file_path, tag_name)`） | 0.1.0–0.1.8；0.1.9 的标签重设计原本会直接丢弃它们 | `migration/src/m20260807_000001_stage_legacy_file_tags.rs` 暂存旧行，`migration/src/m20270102_000002_backfill_legacy_file_tags.rs` 创建标签定义与关联 | 当最低来源版本为 0.1.9 或更新时可移除。 |
 | 活动详情回退到 `activities.detail` JSON（`item_count = 0`） | ≤0.1.22 | `server/src/service/activity/mod.rs` | 只有在 `activity_items` 的一次性补扫发布后才能移除；旧记录没有别的来源。 |
 | 明文 TOTP 种子（无 `totp1:` 前缀） | ≤0.1.14 | `infra/src/crypto/totp_encryption.rs` | 当存在对 `user_2fa.totp_secret` 的启动重写时可移除（种子记录本身就是数据，只靠版本下限没有用）。 |
 | 明文令牌值（无 `enc1:` 前缀） | ≤0.1.14 的同步令牌、瞬态 SSO（单点登录）记录、队列邮件与已保存的密钥类设置 | `infra/src/crypto/token_encryption.rs` | 当所有值都在启动时被重写后可移除；同步令牌的启动扫描已经覆盖了它那一半。 |
