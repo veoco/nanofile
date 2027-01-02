@@ -12,7 +12,7 @@ Nanofile 接受四种凭据。[概述](/zh/reference/api/#authentication) 列出
 
 ## 账号令牌
 
-账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号的用户名与密码换取，之后以 `Authorization: Bearer <token>`（旧式 `Authorization: Token <token>` 也可以）发送到所有 API 接口。令牌一直有效，直到被吊销，或到 `auth.api_token_ttl_days`（默认 180 天）为止；设为 `0` 才永不过期；过期后请求返回 `401`。
+账号令牌由 [`POST /api2/auth-token/`](/zh/reference/api/operations/post-api2-auth-token) 用账号的用户名与密码换取，之后以 `Authorization: Bearer <token>`（旧式 `Authorization: Token <token>` 也可以）发送到所有 API 接口。令牌一直有效，直到被吊销，或到 `auth.api_token_ttl_days`（默认 180 天）为止；过期后请求返回 `401`。该寿命至少为 1 天：`0` 会被设置保存和启动校验拒绝，不再表示“永不过期”；同一正数寿命适用于记住我的 Web 会话以及邀请、client-login 与 SSO 交接。
 
 登录接口接受 `multipart/form-data` 请求体与设备信息（`platform`、`device_id`、`device_name`、`client_version`），会话列表会显示这些字段。`GET /api2/auth/ping/` 对任何有效凭据返回 `"pong"`，是检查凭据最省事的方式。[`POST /api2/logout-device/`](/zh/reference/api/operations/post-api2-logout-device) 吊销本次请求使用的令牌；只有会话 Cookie 时无法指明要吊销哪个令牌。
 

@@ -33,7 +33,8 @@ turning it off) clears the old remembered devices too.
 **In the browser,** signing in means password first, then the 6-digit code, and
 every new sign-in asks for a code. **Remember me** only decides how long the
 session is kept: one day when it is unticked, otherwise `auth.api_token_ttl_days`
-(180 days out of the box). There is no "trust this device" checkbox on the web.
+(180 days out of the box; the value must be at least 1, and 0 is rejected).
+There is no "trust this device" checkbox on the web.
 **In a client,** the login can trust the device: tick "trust this device" and that
 device is not asked again for **90 days** — see
 [Connecting clients](/guide/use/clients). Codes have their own attempt limit

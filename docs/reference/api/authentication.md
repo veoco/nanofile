@@ -21,7 +21,10 @@ An account token is minted by
 account's username and password, and sent as `Authorization: Bearer <token>` (the
 legacy `Authorization: Token <token>` works too) on every API surface. A token
 lives until it is revoked, or for `auth.api_token_ttl_days` after it is issued (180
-days by default; `0` means no expiry); an expired token answers `401`.
+days by default); an expired token answers `401`. The configured lifetime must be
+at least one day: `0` is rejected by settings saves and startup rather than
+meaning "never expires", and the same positive lifetime applies to remembered
+Web sessions and the invitation, client-login and SSO handoffs.
 
 The login endpoint accepts a `multipart/form-data` body and device metadata
 (`platform`, `device_id`, `device_name`, `client_version`), which the sessions
