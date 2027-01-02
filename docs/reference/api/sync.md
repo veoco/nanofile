@@ -37,7 +37,7 @@ Besides the usual codes, the daemon depends on these:
 | `400` | Malformed request, or a missing `token` header (`token is null`). |
 | `403` | No permission, cross-library token, or `File <path> is locked`. |
 | `443` | The upload would exceed the owner's storage quota. |
-| `444` | The library was deleted. |
+| `444` | The library was deleted (library-scoped endpoints; see the per-endpoint notes for `head-commits-multi`, `accessible-repos`, `folder-perm` and `locked-files`). |
 | `446` | Blocks are missing for an uploaded file. |
 
 ## Protocol version {#get-seafhttp-protocol-version}
@@ -101,6 +101,9 @@ mapping each id to its head commit id.
 This endpoint and `protocol-version` are **unauthenticated** by protocol: the
 daemon calls them with no credentials, so the multi endpoint validates ids
 strictly instead of trusting the caller.
+
+Deleted libraries and libraries without a head are omitted from the mapping;
+this endpoint does not answer `444` for an individual id.
 
 ## List FS object ids {#get-seafhttp-repo-repo-id-fs-id-list}
 
@@ -237,6 +240,9 @@ Body: a JSON array of `{"repo_id", "token", "ts"}` entries.
 `{"repo_id", "ts", "locked_files": [{"path", "by_me"}]}`, where `by_me` is `1`
 for the caller's own locks and `0` otherwise.
 
+An invalid or revoked token produces an entry with an empty `locked_files`
+list rather than a `444` error.
+
 ## Folder permissions {#post-seafhttp-repo-folder-perm}
 
 `POST /seafhttp/repo/folder-perm`
@@ -264,6 +270,8 @@ SeaDrive's daemon parses this response with the same routine it uses for
 `/api2/repos/`, so the members are the ones that routine requires: `version`,
 `id`, `head_commit_id`, `name`, `mtime`, `permission`, `type`, `owner`. A library
 with no commit yet reports the all-zero `head_commit_id` sentinel.
+Deleted libraries are simply absent; this endpoint never answers `444` for one
+library.
 
 **Response `200`**
 
