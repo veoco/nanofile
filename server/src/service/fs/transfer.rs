@@ -38,6 +38,7 @@ pub(crate) struct TransferContext<'a> {
     pub indexer: Option<&'a crate::indexer::TextIndexer>,
     pub scheduler: &'a IndexScheduler,
     pub default_quota: u64,
+    pub thumbnail_dir: Option<&'a std::path::Path>,
 }
 
 pub(crate) struct TransferRequest<'a> {
@@ -377,30 +378,6 @@ pub(crate) async fn transfer_entry(
             )
             .await;
         }
-        // The replaced target's path-attached data belongs to the old resource,
-        // not to the entry that now occupies the path.
-        if let Err(e) = ctx
-            .repos
-            .file_tag
-            .delete_by_path_prefix(req.repo_id, req.dst_path)
-            .await
-        {
-            tracing::warn!(
-                "Failed to clear replaced target tags at {}: {e}",
-                req.dst_path
-            );
-        }
-        if let Err(e) = ctx
-            .repos
-            .face_tags
-            .delete_by_path_prefix(req.repo_id, req.dst_path)
-            .await
-        {
-            tracing::warn!(
-                "Failed to clear replaced target face tags at {}: {e}",
-                req.dst_path
-            );
-        }
     }
 
     if req.is_move {
@@ -418,22 +395,6 @@ pub(crate) async fn transfer_entry(
             None,
         )
         .await;
-        if let Err(e) = ctx
-            .repos
-            .file_tag
-            .update_paths_for_rename(req.src_path, req.dst_path, req.repo_id)
-            .await
-        {
-            tracing::warn!("Failed to update file tag paths for {}: {e}", req.src_path);
-        }
-        if let Err(e) = ctx
-            .repos
-            .face_tags
-            .update_paths_for_rename(req.src_path, req.dst_path, req.repo_id)
-            .await
-        {
-            tracing::warn!("Failed to update face-tag paths for {}: {e}", req.src_path);
-        }
     } else {
         activity_log::log_activity(
             ctx.db,
@@ -447,6 +408,26 @@ pub(crate) async fn transfer_entry(
             Some(src_entry.id.as_str()),
             None,
             None,
+        )
+        .await;
+    }
+
+    // Path-keyed attachments follow a MOVE; a COPY never inherits the replaced
+    // target's stars, tags, metadata or thumbnail cache.
+    if req.is_move {
+        crate::service::fs::path_attachments::move_paths(
+            ctx.db,
+            req.repo_id,
+            &[(req.src_path.to_string(), req.dst_path.to_string())],
+            ctx.thumbnail_dir,
+        )
+        .await;
+    } else {
+        crate::service::fs::path_attachments::delete_paths(
+            ctx.db,
+            req.repo_id,
+            &[req.dst_path.to_string()],
+            ctx.thumbnail_dir,
         )
         .await;
     }

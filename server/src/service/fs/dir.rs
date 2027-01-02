@@ -541,6 +541,7 @@ impl DirService {
         modifier: &str,
         user_id: i32,
     ) -> Result<(), AppError> {
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         crate::service::fs::file::rename_entry(
             self.db(),
             &self.repos,
@@ -552,6 +553,7 @@ impl DirService {
             true,
             self.indexer.as_ref(),
             &self.scheduler,
+            Some(thumbnail_dir.as_path()),
         )
         .await
     }
@@ -598,6 +600,7 @@ impl DirService {
         email: &str,
         user_id: i32,
     ) -> Result<(), AppError> {
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         crate::service::fs::file::move_entry(
             self.db(),
             &self.repos,
@@ -609,6 +612,7 @@ impl DirService {
             true,
             self.indexer.as_ref(),
             &self.scheduler,
+            Some(thumbnail_dir.as_path()),
         )
         .await
         .map(|_| ())

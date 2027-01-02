@@ -386,7 +386,10 @@ impl AppState {
 
     /// In-place file renames (commit + index scheduling).
     pub fn file_mutation_service(&self) -> crate::service::facades::FileMutationFacade {
-        crate::service::facades::FileMutationFacade::new(self.services.repos().clone())
+        crate::service::facades::FileMutationFacade::new(
+            self.services.repos().clone(),
+            self.config.get().storage.thumbnail_dir.clone(),
+        )
     }
 
     /// The full-text indexing service for an explicit file operation.

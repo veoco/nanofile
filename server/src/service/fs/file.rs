@@ -28,6 +28,7 @@ pub(crate) async fn rename_entry(
     is_dir: bool,
     indexer: Option<&crate::indexer::TextIndexer>,
     scheduler: &crate::service::index::IndexScheduler,
+    thumbnail_dir: Option<&std::path::Path>,
 ) -> Result<(), AppError> {
     base::sanitize::validate_filename(new_name)
         .map_err(|e| AppError::BadRequest(format!("invalid filename: {e}")))?;
@@ -147,29 +148,13 @@ pub(crate) async fn rename_entry(
     )
     .await;
 
-    if let Err(e) = repos
-        .starred
-        .update_paths_for_rename(path, &new_path, repo_id)
-        .await
-    {
-        tracing::warn!("Failed to update starred path for {path}: {e}");
-    }
-
-    if let Err(e) = repos
-        .file_tag
-        .update_paths_for_rename(path, &new_path, repo_id)
-        .await
-    {
-        tracing::warn!("Failed to update file tag paths for {path}: {e}");
-    }
-
-    if let Err(e) = repos
-        .face_tags
-        .update_paths_for_rename(path, &new_path, repo_id)
-        .await
-    {
-        tracing::warn!("Failed to update face-tag paths for {path}: {e}");
-    }
+    crate::service::fs::path_attachments::move_paths(
+        db,
+        repo_id,
+        &[(path.to_string(), new_path)],
+        thumbnail_dir,
+    )
+    .await;
 
     Ok(())
 }
@@ -264,6 +249,7 @@ pub(crate) async fn move_entry(
     is_dir: bool,
     indexer: Option<&crate::indexer::TextIndexer>,
     scheduler: &crate::service::index::IndexScheduler,
+    thumbnail_dir: Option<&std::path::Path>,
 ) -> Result<String, AppError> {
     // One lock covers both tree mutations and the commit. Taking it per phase
     // let another writer advance HEAD between the removal and the re-add; the
@@ -463,20 +449,13 @@ pub(crate) async fn move_entry(
     )
     .await;
 
-    if let Err(e) = repos
-        .file_tag
-        .update_paths_for_rename(path, &new_path, repo_id)
-        .await
-    {
-        tracing::warn!("Failed to update file tag paths for {path}: {e}");
-    }
-    if let Err(e) = repos
-        .face_tags
-        .update_paths_for_rename(path, &new_path, repo_id)
-        .await
-    {
-        tracing::warn!("Failed to update face-tag paths for {path}: {e}");
-    }
+    crate::service::fs::path_attachments::move_paths(
+        db,
+        repo_id,
+        &[(path.to_string(), new_path.clone())],
+        thumbnail_dir,
+    )
+    .await;
 
     Ok(new_path)
 }
@@ -948,6 +927,7 @@ impl FileService {
         email: &str,
         user_id: i32,
     ) -> Result<(), AppError> {
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         rename_entry(
             self.db(),
             &self.repos,
@@ -959,6 +939,7 @@ impl FileService {
             false,
             self.indexer.as_ref(),
             &self.scheduler,
+            Some(thumbnail_dir.as_path()),
         )
         .await?;
 
@@ -973,6 +954,7 @@ impl FileService {
         email: &str,
         user_id: i32,
     ) -> Result<(), AppError> {
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         let _new_path = move_entry(
             self.db(),
             &self.repos,
@@ -984,6 +966,7 @@ impl FileService {
             false,
             self.indexer.as_ref(),
             &self.scheduler,
+            Some(thumbnail_dir.as_path()),
         )
         .await?;
 

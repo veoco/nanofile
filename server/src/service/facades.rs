@@ -1389,11 +1389,15 @@ impl PasswordFacade {
 /// In-place file renames, which also commit and schedule indexing.
 pub struct FileMutationFacade {
     repos: Arc<Repositories>,
+    thumbnail_dir: std::path::PathBuf,
 }
 
 impl FileMutationFacade {
-    pub fn new(repos: Arc<Repositories>) -> Self {
-        Self { repos }
+    pub fn new(repos: Arc<Repositories>, thumbnail_dir: std::path::PathBuf) -> Self {
+        Self {
+            repos,
+            thumbnail_dir,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1420,6 +1424,7 @@ impl FileMutationFacade {
             is_dir,
             indexer,
             scheduler,
+            Some(self.thumbnail_dir.as_path()),
         )
         .await
     }

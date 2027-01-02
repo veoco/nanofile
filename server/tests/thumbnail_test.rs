@@ -397,3 +397,133 @@ async fn test_thumbnail_etag_conditional_request() {
         .to_string();
     assert_ne!(etag, new_etag, "edited file must change the thumbnail ETag");
 }
+
+/// The thumbnail cache is keyed by path. Moving/renaming a file drops the old
+/// row and disk entry so the new path regenerates from the committed file, and
+/// `batch_move` does the same for every moved entry.
+#[tokio::test]
+async fn test_move_and_batch_move_invalidate_thumbnail_cache() {
+    let f = TestFixture::new().await;
+    let png = png_bytes(&image::DynamicImage::ImageRgb8(
+        image::RgbImage::from_pixel(32, 32, image::Rgb([20, 90, 160])),
+    ));
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "pic.png", &png)
+        .await;
+    assert!(resp.status().is_success());
+
+    let cache_dir = f
+        .server
+        .block_dir
+        .parent()
+        .expect("block dir has a parent")
+        .join("thumbnails")
+        .join(infra::crypto::fs_id::sha1_hex(f.repo_id.as_bytes()));
+    let read_names = || -> Vec<String> {
+        std::fs::read_dir(&cache_dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let thumb_url = |path: &str| format!("/api2/repos/{}/thumbnail/?p={}&size=48", f.repo_id, path);
+
+    let resp = f
+        .client
+        .get(&thumb_url("/pic.png"), Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let old_names = read_names();
+    assert_eq!(old_names.len(), 1, "one cache file for /pic.png");
+    assert!(
+        f.server
+            .repos
+            .thumbnail
+            .find_by_repo_path_size(&f.repo_id, "/pic.png", 48)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // Single-file move to /dest.
+    let resp = f.client.create_dir(&f.api_token, &f.repo_id, "/dest").await;
+    assert_eq!(resp.status(), 201);
+    let resp = f
+        .client
+        .move_file(&f.api_token, &f.repo_id, "/pic.png", &f.repo_id, "/dest")
+        .await;
+    assert_eq!(resp.status(), 200, "single move failed");
+    assert!(
+        f.server
+            .repos
+            .thumbnail
+            .find_by_repo_path_size(&f.repo_id, "/pic.png", 48)
+            .await
+            .unwrap()
+            .is_none(),
+        "the old path's thumbnail row must be removed on move"
+    );
+    assert!(
+        read_names().is_empty(),
+        "the old path's cache file must be removed on move: {:?}",
+        read_names()
+    );
+
+    let resp = f
+        .client
+        .get(&thumb_url("/dest/pic.png"), Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200, "thumbnail at the new path");
+    assert_eq!(read_names().len(), 1, "new path generates its own cache");
+    assert!(
+        f.server
+            .repos
+            .thumbnail
+            .find_by_repo_path_size(&f.repo_id, "/dest/pic.png", 48)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // batch_move to /dest/moved.
+    let resp = f
+        .client
+        .create_dir(&f.api_token, &f.repo_id, "/dest/moved")
+        .await;
+    assert_eq!(resp.status(), 201);
+    let resp = f
+        .client
+        .batch_move(
+            &f.api_token,
+            &f.repo_id,
+            "/dest",
+            &["pic.png"],
+            &f.repo_id,
+            "/dest/moved",
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "batch move failed");
+    assert!(
+        f.server
+            .repos
+            .thumbnail
+            .find_by_repo_path_size(&f.repo_id, "/dest/pic.png", 48)
+            .await
+            .unwrap()
+            .is_none(),
+        "batch_move must remove the old path's thumbnail row"
+    );
+    assert!(
+        read_names().is_empty(),
+        "batch_move must remove the old path's cache file: {:?}",
+        read_names()
+    );
+    let resp = f
+        .client
+        .get(&thumb_url("/dest/moved/pic.png"), Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200, "thumbnail at the batch-moved path");
+    assert_eq!(read_names().len(), 1);
+}

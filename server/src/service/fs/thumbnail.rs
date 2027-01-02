@@ -63,9 +63,7 @@ impl ThumbnailService {
     /// The extension follows the container the bytes were encoded in, so cache files stay
     /// readable by an operator (and by `file`).
     fn thumbnail_file_path(&self, repo_id: &str, path: &str, size: u32, ext: &str) -> PathBuf {
-        let hash = thumbnail_key(repo_id, path);
-        self.thumbnail_repo_dir(repo_id)
-            .join(format!("{hash}_{size}.{ext}"))
+        cache_file_path(&self.thumbnail_dir, repo_id, path, size, ext)
     }
 
     /// Get or generate a thumbnail for a file.
@@ -644,6 +642,23 @@ fn etag_for(data: &[u8]) -> String {
 /// collision-free while removing all path semantics.
 fn thumbnail_dir_name(repo_id: &str) -> String {
     infra::crypto::fs_id::sha1_hex(repo_id.as_bytes())
+}
+
+/// Deterministic on-disk cache path for one thumbnail.
+///
+/// Shared with the path-attachment cleanup so a moved or deleted file can remove
+/// the exact files its thumbnail rows point at.
+pub(crate) fn cache_file_path(
+    thumbnail_dir: &Path,
+    repo_id: &str,
+    path: &str,
+    size: u32,
+    ext: &str,
+) -> PathBuf {
+    let hash = thumbnail_key(repo_id, path);
+    thumbnail_dir
+        .join(thumbnail_dir_name(repo_id))
+        .join(format!("{hash}_{size}.{ext}"))
 }
 
 /// Deterministic, collision-free filename prefix for a thumbnail: SHA-256(repo_id + path), matching

@@ -79,12 +79,14 @@ impl FileOpsService {
         email: &str,
         user_id: i32,
     ) -> Result<bool, AppError> {
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
         let ctx = crate::service::fs::transfer::TransferContext {
             db: self.db(),
             repos: &self.repos,
             indexer: self.indexer.as_ref(),
             scheduler: &self.scheduler,
             default_quota: self.config.get().storage.default_user_quota_bytes,
+            thumbnail_dir: Some(thumbnail_dir.as_path()),
         };
         crate::service::fs::transfer::transfer_entry(
             &ctx,
@@ -624,6 +626,27 @@ impl FileOpsService {
                     .await;
             }
         }
+
+        // Path-keyed stars, tags, face rows, metadata and thumbnail caches
+        // follow the move, exactly as they do for a single rename/move.
+        let attachment_moves: Vec<(String, String)> = entries_to_move
+            .iter()
+            .zip(&entries_to_add)
+            .map(|(source, added)| {
+                (
+                    join_path(src_parent_dir, &source.name),
+                    join_path(dst_dir, &added.name),
+                )
+            })
+            .collect();
+        let thumbnail_dir = self.config.get().storage.thumbnail_dir.clone();
+        crate::service::fs::path_attachments::move_paths(
+            db,
+            repo_id,
+            &attachment_moves,
+            Some(thumbnail_dir.as_path()),
+        )
+        .await;
 
         Ok(results)
     }

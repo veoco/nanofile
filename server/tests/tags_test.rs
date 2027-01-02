@@ -827,3 +827,249 @@ async fn test_tag_prefix_rename_moves_descendants_only() {
         ]
     );
 }
+
+async fn record_id_at(f: &TestFixture, parent_dir: &str, name: &str) -> String {
+    let resp = f
+        .client
+        .get(
+            &record_url(&f.repo_id, parent_dir, name),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    body["results"][0]["_id"].as_str().unwrap().to_string()
+}
+
+async fn set_metadata_field(f: &TestFixture, parent_dir: &str, name: &str, key: &str, value: &str) {
+    let record_id = record_id_at(f, parent_dir, name).await;
+    let resp = f
+        .client
+        .put_json(
+            &format!("{}record/", metadata_base(&f.repo_id)),
+            Some(&f.api_token),
+            &serde_json::json!({ "record_id": record_id, "data": { key: value } }),
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "setting {key} on {parent_dir}/{name}");
+}
+
+async fn metadata_field_at(
+    f: &TestFixture,
+    parent_dir: &str,
+    name: &str,
+    key: &str,
+) -> Option<String> {
+    let resp = f
+        .client
+        .get(
+            &record_url(&f.repo_id, parent_dir, name),
+            Some(&f.api_token),
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    body["results"][0][key].as_str().map(str::to_string)
+}
+
+async fn starred_paths(f: &TestFixture) -> Vec<String> {
+    let resp = f
+        .client
+        .get("/api/v2.1/starred-items/", Some(&f.api_token))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let mut paths: Vec<String> = body["starred_item_list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].as_str().unwrap().to_string())
+        .collect();
+    paths.sort();
+    paths
+}
+
+async fn star_path(f: &TestFixture, path: &str) {
+    let resp = f.client.star_item(&f.api_token, &f.repo_id, path).await;
+    assert_eq!(resp.status(), 200, "starring {path}");
+}
+
+/// A single-file move carries the star, tag and metadata record with it; a
+/// subsequent rename carries them again.
+#[tokio::test]
+async fn test_single_move_and_rename_update_star_tag_and_metadata() {
+    let f = TestFixture::new().await;
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/dest")
+            .await
+            .status(),
+        201
+    );
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "move-me.txt", b"data")
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    let tag_id = create_tag(&f, "move-tag", "#112233").await;
+    set_file_tag(&f, "/", "move-me.txt", &tag_id).await;
+    set_metadata_field(&f, "/", "move-me.txt", "_description", "follows").await;
+    star_path(&f, "/move-me.txt").await;
+
+    let resp = f
+        .client
+        .move_file(
+            &f.api_token,
+            &f.repo_id,
+            "/move-me.txt",
+            &f.repo_id,
+            "/dest",
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "single move failed");
+
+    assert_eq!(
+        starred_paths(&f).await,
+        vec!["/dest/move-me.txt"],
+        "the star must follow the moved file"
+    );
+    assert_eq!(
+        tag_row_ids_at(&f, "/dest", "move-me.txt").await,
+        vec![tag_id.clone()]
+    );
+    assert!(tag_row_ids_at(&f, "/", "move-me.txt").await.is_empty());
+    assert_eq!(
+        metadata_field_at(&f, "/dest", "move-me.txt", "_description").await,
+        Some("follows".to_string()),
+        "metadata must follow the moved file"
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/", "move-me.txt", "_description").await,
+        None,
+        "the old path must not keep the metadata record"
+    );
+
+    let resp = f
+        .client
+        .rename_file(&f.api_token, &f.repo_id, "/dest/move-me.txt", "renamed.txt")
+        .await;
+    assert_eq!(resp.status(), 200, "rename failed");
+    assert_eq!(starred_paths(&f).await, vec!["/dest/renamed.txt"]);
+    assert_eq!(
+        tag_row_ids_at(&f, "/dest", "renamed.txt").await,
+        vec![tag_id]
+    );
+    assert!(tag_row_ids_at(&f, "/dest", "move-me.txt").await.is_empty());
+    assert_eq!(
+        metadata_field_at(&f, "/dest", "renamed.txt", "_description").await,
+        Some("follows".to_string())
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/dest", "move-me.txt", "_description").await,
+        None
+    );
+}
+
+/// `batch_move` must do exactly what single move/rename do for every entry,
+/// including descendants of a moved directory.
+#[tokio::test]
+async fn test_batch_move_updates_star_tag_and_metadata_for_files_and_directories() {
+    let f = TestFixture::new().await;
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/dest")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/dir1")
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        f.client
+            .create_dir(&f.api_token, &f.repo_id, "/dir1/nested")
+            .await
+            .status(),
+        201
+    );
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "a.txt", b"a")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = f
+        .client
+        .upload_file(
+            &f.api_token,
+            &f.repo_id,
+            "/dir1/nested",
+            "deep.txt",
+            b"deep",
+        )
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    let tag_id = create_tag(&f, "batch-move-tag", "#445566").await;
+    set_file_tag(&f, "/", "a.txt", &tag_id).await;
+    set_file_tag(&f, "/dir1/nested", "deep.txt", &tag_id).await;
+    set_metadata_field(&f, "/", "a.txt", "_description", "file-meta").await;
+    set_metadata_field(&f, "/dir1/nested", "deep.txt", "_description", "deep-meta").await;
+    star_path(&f, "/a.txt").await;
+    star_path(&f, "/dir1").await;
+    star_path(&f, "/dir1/nested/deep.txt").await;
+
+    let resp = f
+        .client
+        .post_form(
+            &format!("/api2/repos/{}/fileops/move/?p=/", f.repo_id),
+            Some(&f.api_token),
+            &[
+                ("file_names", "a.txt:dir1"),
+                ("dst_repo", &f.repo_id),
+                ("dst_dir", "/dest"),
+            ],
+        )
+        .await;
+    assert_eq!(resp.status(), 200, "batch move failed");
+
+    assert_eq!(
+        starred_paths(&f).await,
+        vec!["/dest/a.txt", "/dest/dir1", "/dest/dir1/nested/deep.txt"],
+        "batch_move must move every star, including the directory and its descendant"
+    );
+    assert_eq!(
+        tag_row_ids_at(&f, "/dest", "a.txt").await,
+        vec![tag_id.clone()]
+    );
+    assert_eq!(
+        tag_row_ids_at(&f, "/dest/dir1/nested", "deep.txt").await,
+        vec![tag_id.clone()]
+    );
+    assert!(tag_row_ids_at(&f, "/", "a.txt").await.is_empty());
+    assert!(
+        tag_row_ids_at(&f, "/dir1/nested", "deep.txt")
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/dest", "a.txt", "_description").await,
+        Some("file-meta".to_string())
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/dest/dir1/nested", "deep.txt", "_description").await,
+        Some("deep-meta".to_string())
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/", "a.txt", "_description").await,
+        None
+    );
+    assert_eq!(
+        metadata_field_at(&f, "/dir1/nested", "deep.txt", "_description").await,
+        None
+    );
+}

@@ -6,6 +6,7 @@ pub mod file;
 pub mod fileops;
 pub(crate) mod index_sync;
 pub mod metadata;
+pub(crate) mod path_attachments;
 pub mod quota;
 pub mod scratch;
 pub mod search;
