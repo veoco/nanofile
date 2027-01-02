@@ -156,10 +156,21 @@ mod tests {
         let failed = insert(&repos, "failed").await;
 
         let now = chrono::Utc::now().timestamp();
-        repos.email_message.mark_sent(sent, now).await.unwrap();
+        // A terminal write is fenced by the attempt that claimed the row.
         repos
             .email_message
-            .mark_attempt_failed(failed, None, "smtp refused")
+            .claim(sent, 0, now, now + 300)
+            .await
+            .unwrap();
+        repos.email_message.mark_sent(sent, 1, now).await.unwrap();
+        repos
+            .email_message
+            .claim(failed, 0, now, now + 300)
+            .await
+            .unwrap();
+        repos
+            .email_message
+            .mark_attempt_failed(failed, 1, None, "smtp refused")
             .await
             .unwrap();
 
@@ -184,9 +195,17 @@ mod tests {
     #[tokio::test]
     async fn a_status_filter_narrows_the_rows_but_not_the_totals() {
         let repos = test_repos().await;
+        let now = chrono::Utc::now().timestamp();
         let sent = insert(&repos, "sent").await;
         insert(&repos, "pending").await;
-        repos.email_message.mark_sent(sent, 1).await.unwrap();
+        assert!(
+            repos
+                .email_message
+                .claim(sent, 0, now, now + 300)
+                .await
+                .unwrap()
+        );
+        repos.email_message.mark_sent(sent, 1, now).await.unwrap();
 
         let failed_only = outbox_page(&repos, Some("failed"), 0).await.unwrap();
         assert!(failed_only.messages.is_empty());
@@ -220,7 +239,7 @@ mod tests {
         );
         repos
             .email_message
-            .mark_attempt_failed(id, Some(now + 30), "temporary failure")
+            .mark_attempt_failed(id, 1, Some(now + 30), "temporary failure")
             .await
             .unwrap();
 
@@ -251,13 +270,28 @@ mod tests {
     #[tokio::test]
     async fn the_row_actions_report_what_they_removed() {
         let repos = test_repos().await;
+        let now = chrono::Utc::now().timestamp();
         let pending = insert(&repos, "pending").await;
         let sent = insert(&repos, "sent").await;
         let failed = insert(&repos, "failed").await;
-        repos.email_message.mark_sent(sent, 1).await.unwrap();
+        assert!(
+            repos
+                .email_message
+                .claim(sent, 0, now, now + 300)
+                .await
+                .unwrap()
+        );
+        repos.email_message.mark_sent(sent, 1, now).await.unwrap();
+        assert!(
+            repos
+                .email_message
+                .claim(failed, 0, now, now + 300)
+                .await
+                .unwrap()
+        );
         repos
             .email_message
-            .mark_attempt_failed(failed, None, "refused")
+            .mark_attempt_failed(failed, 1, None, "refused")
             .await
             .unwrap();
 

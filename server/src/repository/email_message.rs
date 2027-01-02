@@ -61,21 +61,44 @@ pub trait EmailMessageRepository: Send + Sync {
     ) -> Result<bool, AppError>;
 
     /// Extend a held lease, so a slow delivery is not reaped and re-sent mid-flight.
-    async fn renew_lease(&self, id: i32, lease_until: i64) -> Result<(), AppError>;
+    ///
+    /// Fenced like the terminal writes: only the attempt currently holding the row may renew it.
+    /// `false` means the attempt no longer owns the row (it was reaped, reclaimed or finished), so
+    /// the caller must stop treating the lease as its own.
+    async fn renew_lease(
+        &self,
+        id: i32,
+        expected_attempts: i32,
+        lease_until: i64,
+    ) -> Result<bool, AppError>;
 
     /// Clear leases that expired without the attempt completing, returning how many rows became
     /// claimable again. An expired lease means the holder died mid-send; the row is still pending
     /// with its attempt counted, so clearing the lease is all the next drain needs.
     async fn reap_expired_leases(&self, now: i64) -> Result<u64, AppError>;
     /// Delivered: record the time and clear the ciphertext, which must not survive in the database.
-    async fn mark_sent(&self, id: i32, sent_at: i64) -> Result<(), AppError>;
+    ///
+    /// Fenced by `expected_attempts`: the write only lands while the row is still pending under
+    /// that attempt and its lease is still held. `false` means the attempt is stale — another
+    /// attempt reclaimed the row, the lease was reaped, or it already reached a terminal state —
+    /// and the caller must leave the row alone.
+    async fn mark_sent(
+        &self,
+        id: i32,
+        expected_attempts: i32,
+        sent_at: i64,
+    ) -> Result<bool, AppError>;
     /// This attempt failed: `Some(next)` keeps the row pending for a retry, `None` marks it failed.
+    ///
+    /// Fenced exactly like [`Self::mark_sent`]: a stale attempt cannot reschedule, fail or clear
+    /// the body of a row that moved on without it.
     async fn mark_attempt_failed(
         &self,
         id: i32,
+        expected_attempts: i32,
         next_attempt_at: Option<i64>,
         error: &str,
-    ) -> Result<(), AppError>;
+    ) -> Result<bool, AppError>;
     async fn requeue(&self, id: i32, now: i64) -> Result<bool, AppError>;
 
     async fn delete_by_id(&self, id: i32) -> Result<bool, AppError>;
@@ -101,6 +124,21 @@ impl DbEmailMessageRepository {
 
     fn finished_filter() -> sea_orm::sea_query::SimpleExpr {
         email_message::Column::Status.is_in([Status::Sent.id(), Status::Failed.id()])
+    }
+
+    /// Filters shared by every write an in-flight attempt makes: the row is still the pending
+    /// message that attempt claimed, its attempt counter has not moved, and it still holds a
+    /// lease. The attempt counter is the fencing token — every claim increments it — and the
+    /// non-null lease keeps a reaped row from being finalized by the attempt that lost it.
+    fn held_attempt(
+        id: i32,
+        expected_attempts: i32,
+    ) -> sea_orm::query::UpdateMany<email_message::Entity> {
+        email_message::Entity::update_many()
+            .filter(email_message::Column::Id.eq(id))
+            .filter(email_message::Column::Status.eq(Status::Pending.id()))
+            .filter(email_message::Column::Attempts.eq(expected_attempts))
+            .filter(email_message::Column::LeaseUntil.is_not_null())
     }
 }
 
@@ -226,16 +264,20 @@ impl EmailMessageRepository for DbEmailMessageRepository {
         Ok(result.rows_affected == 1)
     }
 
-    async fn renew_lease(&self, id: i32, lease_until: i64) -> Result<(), AppError> {
-        email_message::Entity::update_many()
-            .filter(email_message::Column::Id.eq(id))
+    async fn renew_lease(
+        &self,
+        id: i32,
+        expected_attempts: i32,
+        lease_until: i64,
+    ) -> Result<bool, AppError> {
+        let result = Self::held_attempt(id, expected_attempts)
             .set(email_message::ActiveModel {
                 lease_until: Set(Some(lease_until)),
                 ..Default::default()
             })
             .exec(self.db.as_ref())
             .await?;
-        Ok(())
+        Ok(result.rows_affected == 1)
     }
 
     async fn reap_expired_leases(&self, now: i64) -> Result<u64, AppError> {
@@ -252,9 +294,13 @@ impl EmailMessageRepository for DbEmailMessageRepository {
         Ok(result.rows_affected)
     }
 
-    async fn mark_sent(&self, id: i32, sent_at: i64) -> Result<(), AppError> {
-        email_message::Entity::update_many()
-            .filter(email_message::Column::Id.eq(id))
+    async fn mark_sent(
+        &self,
+        id: i32,
+        expected_attempts: i32,
+        sent_at: i64,
+    ) -> Result<bool, AppError> {
+        let result = Self::held_attempt(id, expected_attempts)
             .set(email_message::ActiveModel {
                 status: Set(Status::Sent.id().to_string()),
                 sent_at: Set(Some(sent_at)),
@@ -269,23 +315,23 @@ impl EmailMessageRepository for DbEmailMessageRepository {
             })
             .exec(self.db.as_ref())
             .await?;
-        Ok(())
+        Ok(result.rows_affected == 1)
     }
 
     async fn mark_attempt_failed(
         &self,
         id: i32,
+        expected_attempts: i32,
         next_attempt_at: Option<i64>,
         error: &str,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let (status, next) = match next_attempt_at {
             Some(next) => (Status::Pending, next),
             // Kept as `failed` rather than deleted: the admin page shows the reason, and the
             // encrypted body stays until retention prunes it so a manual retry can still deliver.
             None => (Status::Failed, 0),
         };
-        email_message::Entity::update_many()
-            .filter(email_message::Column::Id.eq(id))
+        let result = Self::held_attempt(id, expected_attempts)
             .set(email_message::ActiveModel {
                 status: Set(status.id().to_string()),
                 next_attempt_at: Set(next),
@@ -297,10 +343,12 @@ impl EmailMessageRepository for DbEmailMessageRepository {
             })
             .exec(self.db.as_ref())
             .await?;
-        Ok(())
+        Ok(result.rows_affected == 1)
     }
 
     async fn requeue(&self, id: i32, now: i64) -> Result<bool, AppError> {
+        // An explicit operation from the terminal `failed` state: the row becomes pending again
+        // with no lease, so the next claim starts a fresh attempt under a new fencing token.
         let result = email_message::Entity::update_many()
             .filter(email_message::Column::Id.eq(id))
             .filter(email_message::Column::Status.eq(Status::Failed.id()))
@@ -308,6 +356,7 @@ impl EmailMessageRepository for DbEmailMessageRepository {
                 status: Set(Status::Pending.id().to_string()),
                 next_attempt_at: Set(now),
                 last_error: Set(None),
+                lease_until: Set(None),
                 ..Default::default()
             })
             .exec(self.db.as_ref())

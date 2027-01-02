@@ -2,12 +2,21 @@
 //! restart. Delivery is **at-least-once** — a row is claimed by incrementing `attempts` in a
 //! conditional `UPDATE`, so a process that dies mid-send leaves it pending and it is tried again;
 //! duplicates are possible and harmless for a notification or a reset link.
+//!
+//! Every write an attempt makes after the claim is fenced by the attempt counter it claimed under
+//! and by the lease that claim took. The lease is renewed while a delivery is in flight, so a long
+//! SMTP exchange is not reaped underneath itself. If the process stalls past the lease and another
+//! drain reclaims the row, the old attempt's result is dropped: it can neither overwrite `sent`
+//! with `pending`/`failed` nor clear the body of a row that moved on. At-least-once allows a
+//! duplicate delivery after such a stall; it never allows a delivered row to be rewritten as
+//! undelivered.
 
 use base::error::AppError;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use infra::crypto::token_encryption::TokenCipher;
 use infra::entity::email_message;
+use std::time::Duration;
 
 use crate::repository::Repositories;
 use crate::repository::email_message::NewEmailMessage;
@@ -94,6 +103,11 @@ pub async fn enqueue(
 /// `Ok(true)` means it was delivered; `Ok(false)` covers every other outcome — another attempt
 /// claimed it, the body is unreadable, or SMTP refused — with the row already updated to say which.
 /// Errors are database failures, which the caller should log rather than retry blindly.
+///
+/// The terminal write is conditional on the attempt still owning the row: if the lease expired and
+/// another drain reclaimed it, the stale result is discarded and the row is left as the newer
+/// attempt left it. While the SMTP exchange is in flight the lease is extended so a slow delivery
+/// keeps ownership; a delivery that outlives its lease anyway loses the right to finalize.
 pub async fn attempt(
     repos: &Repositories,
     cipher: &TokenCipher,
@@ -123,39 +137,87 @@ pub async fn attempt(
     let Some(raw) = raw else {
         // Give up immediately rather than retrying: no amount of waiting makes
         // an unreadable body readable (the usual cause is a rotated secret).
-        repos
+        let applied = repos
             .email_message
             .mark_attempt_failed(
                 row.id,
+                attempt_no,
                 None,
                 "the queued message body is missing or cannot be decrypted; \
                  this usually means the server secret_key changed",
             )
             .await?;
+        if !applied {
+            tracing::debug!(
+                row_id = row.id,
+                attempt = attempt_no,
+                "dropped the result of a stale delivery attempt"
+            );
+        }
         return Ok(false);
     };
 
     let failure = match MailTransport::new(settings, hello_name) {
-        Ok(transport) => transport
-            .send_raw(&settings.from_address, &row.to_address, raw)
-            .await
-            .err()
-            .map(|e| e.to_string()),
+        Ok(transport) => {
+            // Renew well before the lease runs out: three ticks fit in one lease, so a single
+            // missed tick cannot make the row claimable by another drain.
+            let renew_every = Duration::from_secs((POLICY.lease_secs / 3).max(1) as u64);
+            let mut ticker =
+                tokio::time::interval_at(tokio::time::Instant::now() + renew_every, renew_every);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut lease_until = POLICY.lease_until(now);
+            let send = transport.send_raw(&settings.from_address, &row.to_address, raw);
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    result = &mut send => break result.err().map(|e| e.to_string()),
+                    _ = ticker.tick() => {
+                        lease_until = lease_until.saturating_add(POLICY.lease_secs);
+                        if !repos.email_message.renew_lease(row.id, attempt_no, lease_until).await? {
+                            // The lease was reaped or reclaimed: this attempt no longer owns the
+                            // row, so abandon the exchange and let the fencing drop its result.
+                            break Some(
+                                "the delivery attempt lost its queue lease; another attempt owns the message"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         Err(e) => Some(e.to_string()),
     };
 
     match failure {
         None => {
-            repos.email_message.mark_sent(row.id, now).await?;
+            let applied = repos
+                .email_message
+                .mark_sent(row.id, attempt_no, now)
+                .await?;
+            if !applied {
+                tracing::warn!(
+                    row_id = row.id,
+                    attempt = attempt_no,
+                    "discarded a delivery receipt from a stale attempt; the row moved on"
+                );
+                return Ok(false);
+            }
             Ok(true)
         }
         Some(error) => {
             let next = (attempt_no < settings.max_attempts as i32)
                 .then(|| next_attempt_at(now, attempt_no));
-            repos
+            let applied = repos
                 .email_message
-                .mark_attempt_failed(row.id, next, &error)
+                .mark_attempt_failed(row.id, attempt_no, next, &error)
                 .await?;
+            if !applied {
+                tracing::warn!(
+                    row_id = row.id,
+                    attempt = attempt_no,
+                    "discarded a failed-delivery report from a stale attempt; the row moved on"
+                );
+            }
             Ok(false)
         }
     }
@@ -447,11 +509,21 @@ mod tests {
         );
 
         let renewed = POLICY.lease_until(1_000);
-        repos
-            .email_message
-            .renew_lease(row.id, renewed)
-            .await
-            .unwrap();
+        assert!(
+            !repos
+                .email_message
+                .renew_lease(row.id, 0, renewed)
+                .await
+                .unwrap(),
+            "an attempt that does not hold the lease cannot renew it"
+        );
+        assert!(
+            repos
+                .email_message
+                .renew_lease(row.id, 1, renewed)
+                .await
+                .unwrap()
+        );
         assert_eq!(
             repos
                 .email_message
@@ -539,18 +611,23 @@ mod tests {
             )
             .await
             .unwrap();
-            let status = if kind == "old_sent" {
-                Status::Sent
+            assert!(
+                repos
+                    .email_message
+                    .claim(row.id, 0, now, POLICY.lease_until(now))
+                    .await
+                    .unwrap()
+            );
+            if kind == "old_sent" {
+                assert!(repos.email_message.mark_sent(row.id, 1, now).await.unwrap());
             } else {
-                Status::Failed
-            };
-            repos
-                .email_message
-                .mark_attempt_failed(row.id, None, "gone")
-                .await
-                .unwrap();
-            if status == Status::Sent {
-                repos.email_message.mark_sent(row.id, now).await.unwrap();
+                assert!(
+                    repos
+                        .email_message
+                        .mark_attempt_failed(row.id, 1, None, "gone")
+                        .await
+                        .unwrap()
+                );
             }
         }
         let pending = enqueue(
@@ -658,7 +735,12 @@ mod tests {
         .unwrap();
         repos
             .email_message
-            .mark_attempt_failed(row.id, None, "gave up")
+            .claim(row.id, 0, 0, POLICY.lease_until(0))
+            .await
+            .unwrap();
+        repos
+            .email_message
+            .mark_attempt_failed(row.id, 1, None, "gave up")
             .await
             .unwrap();
 
@@ -674,5 +756,195 @@ mod tests {
         assert!(after.last_error.is_none());
         // A row that is not failed cannot be requeued again.
         assert!(!repos.email_message.requeue(row.id, 60).await.unwrap());
+    }
+
+    /// The core fence: an attempt that lost its claim must not be able to rewrite the row.
+    /// Attempt 1's lease expires and is reaped, attempt 2 claims and delivers, then attempt 1
+    /// comes back with either a receipt or a failure. Neither may touch the delivered row.
+    #[tokio::test]
+    async fn a_stale_attempt_cannot_overwrite_a_delivered_row() {
+        let repos = repos().await;
+        let row = enqueue(
+            &repos,
+            &cipher(),
+            "password_reset",
+            "a@example.com",
+            None,
+            "s",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+
+        // Attempt 1 claims, then its lease expires and is reaped.
+        assert!(
+            repos
+                .email_message
+                .claim(row.id, 0, 100, POLICY.lease_until(100))
+                .await
+                .unwrap()
+        );
+        assert_eq!(reap_leases(&repos, 500).await.unwrap(), 1);
+
+        // Attempt 2 claims and delivers.
+        assert!(
+            repos
+                .email_message
+                .claim(row.id, 1, 500, POLICY.lease_until(500))
+                .await
+                .unwrap()
+        );
+        assert!(repos.email_message.mark_sent(row.id, 2, 501).await.unwrap());
+        let delivered = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivered.status, Status::Sent.id());
+        assert_eq!(delivered.sent_at, Some(501));
+        assert!(delivered.body_enc.is_none(), "delivery clears the body");
+
+        // Attempt 1 finally returns: neither its success nor its timeout may land.
+        assert!(!repos.email_message.mark_sent(row.id, 1, 400).await.unwrap());
+        assert!(
+            !repos
+                .email_message
+                .mark_attempt_failed(row.id, 1, Some(430), "SMTP delivery timed out")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repos
+                .email_message
+                .renew_lease(row.id, 1, 900)
+                .await
+                .unwrap()
+        );
+
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Sent.id(), "sent must stay sent");
+        assert_eq!(after.sent_at, Some(501));
+        assert_eq!(after.attempts, 2);
+        assert_eq!(after.lease_until, None);
+        assert!(
+            after.body_enc.is_none(),
+            "stale failure must not restore the body"
+        );
+        assert_eq!(after.last_error, None);
+    }
+
+    /// The mirror image: attempt 2 fails terminally and attempt 1's late receipt must not
+    /// turn the failed row into `sent` or clear its retained body.
+    #[tokio::test]
+    async fn a_stale_attempt_cannot_overwrite_a_failed_row() {
+        let repos = repos().await;
+        let row = enqueue(
+            &repos,
+            &cipher(),
+            "test",
+            "a@example.com",
+            None,
+            "s",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+
+        repos
+            .email_message
+            .claim(row.id, 0, 100, POLICY.lease_until(100))
+            .await
+            .unwrap();
+        reap_leases(&repos, 500).await.unwrap();
+        repos
+            .email_message
+            .claim(row.id, 1, 500, POLICY.lease_until(500))
+            .await
+            .unwrap();
+        assert!(
+            repos
+                .email_message
+                .mark_attempt_failed(row.id, 2, None, "550 refused")
+                .await
+                .unwrap()
+        );
+
+        assert!(!repos.email_message.mark_sent(row.id, 1, 400).await.unwrap());
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Failed.id());
+        assert_eq!(after.last_error.as_deref(), Some("550 refused"));
+        assert!(
+            after.body_enc.is_some(),
+            "a failed row keeps its body for a manual retry"
+        );
+    }
+
+    /// Once a lease is reaped, the attempt that held it has no write left until it claims again
+    /// under a new attempt number. This closes the window in which a timed-out attempt could
+    /// land while the row is waiting to be reclaimed.
+    #[tokio::test]
+    async fn a_reaped_attempt_cannot_finalize_the_row() {
+        let repos = repos().await;
+        let row = enqueue(
+            &repos,
+            &cipher(),
+            "test",
+            "a@example.com",
+            None,
+            "s",
+            b"raw",
+            100,
+        )
+        .await
+        .unwrap();
+        repos
+            .email_message
+            .claim(row.id, 0, 100, POLICY.lease_until(100))
+            .await
+            .unwrap();
+        assert_eq!(reap_leases(&repos, 500).await.unwrap(), 1);
+
+        assert!(!repos.email_message.mark_sent(row.id, 1, 400).await.unwrap());
+        assert!(
+            !repos
+                .email_message
+                .mark_attempt_failed(row.id, 1, Some(430), "timed out")
+                .await
+                .unwrap()
+        );
+
+        let after = repos
+            .email_message
+            .find_by_id(row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.status, Status::Pending.id());
+        assert_eq!(after.attempts, 1);
+        assert_eq!(after.lease_until, None);
+        assert!(after.body_enc.is_some());
+        assert_eq!(after.last_error, None);
+        // The next claim (attempt 2) can now take over and finalize normally.
+        assert!(
+            repos
+                .email_message
+                .claim(row.id, 1, 500, POLICY.lease_until(500))
+                .await
+                .unwrap()
+        );
+        assert!(repos.email_message.mark_sent(row.id, 2, 501).await.unwrap());
     }
 }
