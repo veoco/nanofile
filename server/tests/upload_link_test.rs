@@ -794,6 +794,8 @@ async fn test_upload_link_list_repo_links() {
 async fn test_upload_link_view_page_expired() {
     let f = TestFixture::new().await;
 
+    // Negative expire_days is rejected now, so create a valid link and move its
+    // stored deadline into the past to exercise expiry on the page.
     let resp = f
         .client
         .post_json(
@@ -802,13 +804,27 @@ async fn test_upload_link_view_page_expired() {
             &serde_json::json!({
                 "repo_id": f.repo_id,
                 "path": "/",
-                "expire_days": -1,
+                "expire_days": 1,
             }),
         )
         .await;
     assert_eq!(resp.status(), 200);
     let body: serde_json::Value = resp.json().await.unwrap();
     let token = body["token"].as_str().unwrap().to_string();
+    let expired = f
+        .server
+        .repos
+        .upload_link
+        .update(
+            &token,
+            f.user_id,
+            Some(Some(chrono::Utc::now().timestamp() - 1)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(expired, "the upload link row must be updated");
 
     let page = f.client.get(&format!("/u/{}/", token), None).await;
     assert_eq!(page.status(), 404, "expired upload link must return 404");
@@ -837,12 +853,26 @@ async fn test_upload_link_clean_invalid_removes_expired() {
         .post_json(
             "/api/v2.1/upload-links/",
             Some(&f.api_token),
-            &serde_json::json!({"repo_id": f.repo_id, "path": "/", "expire_days": -1}),
+            &serde_json::json!({"repo_id": f.repo_id, "path": "/", "expire_days": 1}),
         )
         .await;
     assert_eq!(resp2.status(), 200);
     let body2: serde_json::Value = resp2.json().await.unwrap();
     let expired_token = body2["token"].as_str().unwrap().to_string();
+    let expired = f
+        .server
+        .repos
+        .upload_link
+        .update(
+            &expired_token,
+            f.user_id,
+            Some(Some(chrono::Utc::now().timestamp() - 1)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(expired, "the upload link row must be updated");
 
     let clean = f
         .client
@@ -1082,7 +1112,7 @@ async fn test_upload_link_expiry_update_revokes_minted_upload_token() {
         .put_json(
             &format!("/api/v2.1/upload-links/{}/", token),
             Some(&f.api_token),
-            &serde_json::json!({"expire_days": -1}),
+            &serde_json::json!({"expire_days": 1}),
         )
         .await;
     assert_eq!(upd.status(), 200, "update expiry should succeed");

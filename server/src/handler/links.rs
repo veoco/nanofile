@@ -35,15 +35,42 @@ pub struct CreateLinkRequest {
     pub description: Option<String>,
 }
 
+/// Upper bound for `expire_days`: one hundred years. Anything larger is a client
+/// bug (or an overflow attempt on `now + days * 86400`), and links that should
+/// never expire use `0` or omit the field.
+pub(crate) const MAX_EXPIRE_DAYS: i64 = 36_500;
+
+/// Parse one non-null `expire_days` value strictly.
+///
+/// JSON integers and decimal-integer strings (the form encoding the desktop
+/// client uses) are accepted; `0` means "never expires" and yields `None`.
+/// Fractional numbers, non-numeric strings, booleans, objects, arrays, negative
+/// values and values above [`MAX_EXPIRE_DAYS`] are a 400 — never silently "no
+/// expiry", which would turn a typo into a permanent anonymous capability.
+fn parse_expire_days_value(value: &serde_json::Value) -> Result<Option<i64>, AppError> {
+    let days = match value {
+        serde_json::Value::Number(n) => n.as_i64(),
+        // A form field submitted empty means "not set", like an omitted field.
+        serde_json::Value::String(s) if s.is_empty() => return Ok(None),
+        serde_json::Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        AppError::BadRequest(format!(
+            "expire_days invalid, should be an integer between 0 and {MAX_EXPIRE_DAYS}"
+        ))
+    })?;
+
+    if !(0..=MAX_EXPIRE_DAYS).contains(&days) {
+        return Err(AppError::BadRequest(format!(
+            "expire_days invalid, should be between 0 and {MAX_EXPIRE_DAYS}"
+        )));
+    }
+    Ok((days > 0).then_some(days))
+}
+
 fn parse_link_request(v: &serde_json::Value) -> Result<CreateLinkRequest, AppError> {
     let get_str = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
-    let get_i64 = |k: &str| {
-        v.get(k).and_then(|x| match x {
-            serde_json::Value::Number(n) => n.as_i64(),
-            serde_json::Value::String(s) => s.parse().ok(),
-            _ => None,
-        })
-    };
 
     let repo_id = get_str("repo_id")
         .filter(|s| !s.is_empty())
@@ -52,12 +79,27 @@ fn parse_link_request(v: &serde_json::Value) -> Result<CreateLinkRequest, AppErr
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::BadRequest("path invalid".into()))?;
 
+    // Missing and JSON `null` both mean "no expiry"; any other value is validated.
+    let expire_days = match v.get("expire_days") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => parse_expire_days_value(value)?,
+    };
+    let expiration_time = match v.get("expiration_time") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => Some(s.clone()),
+        Some(_) => {
+            return Err(AppError::BadRequest(
+                "expiration_time invalid, should be a string".into(),
+            ));
+        }
+    };
+
     Ok(CreateLinkRequest {
         repo_id,
         path,
         password: get_str("password"),
-        expire_days: get_i64("expire_days"),
-        expiration_time: get_str("expiration_time"),
+        expire_days,
+        expiration_time,
         description: get_str("description"),
     })
 }
@@ -99,10 +141,24 @@ pub struct ListUploadLinksQuery {
 pub struct UpdateLinkRequest {
     #[serde(default, deserialize_with = "deserialize_nullable")]
     pub password: Option<Option<String>>,
+    /// Raw value so an invalid shape is answered by the same strict parser (400)
+    /// as creation instead of axum's extractor rejection (422 and no `error_msg`).
     #[serde(default, deserialize_with = "deserialize_nullable")]
-    pub expire_days: Option<Option<i64>>,
+    pub expire_days: Option<Option<serde_json::Value>>,
     #[serde(default, deserialize_with = "deserialize_nullable")]
     pub description: Option<Option<String>>,
+}
+
+/// Validate the update form of `expire_days`: missing = keep, `null` or `0` =
+/// clear (never expires), a positive integer in range = set; anything else 400.
+fn parse_update_expire_days(
+    raw: Option<Option<serde_json::Value>>,
+) -> Result<Option<Option<i64>>, AppError> {
+    match raw {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(value)) => Ok(Some(parse_expire_days_value(&value)?)),
+    }
 }
 
 /// GET /api/v2.1/share-links/
@@ -247,6 +303,7 @@ pub async fn update_share_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let expire_days = parse_update_expire_days(req.expire_days)?;
     let info = state
         .share_link_service()
         .update_share_link_v21(
@@ -254,7 +311,7 @@ pub async fn update_share_link_v21(
             &token,
             auth.user_id,
             req.password,
-            req.expire_days,
+            expire_days,
             req.description,
             &auth.repo_scope(),
         )
@@ -372,6 +429,7 @@ pub async fn update_upload_link_v21(
     Path(token): Path<String>,
     Json(req): Json<UpdateLinkRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let expire_days = parse_update_expire_days(req.expire_days)?;
     // The service applies the caller's per-library write ceiling before writing
     // the row and returns the old id so the tokens minted from the link can be
     // revoked below.
@@ -381,7 +439,7 @@ pub async fn update_upload_link_v21(
             &state.config(),
             &token,
             auth.user_id,
-            req.expire_days,
+            expire_days,
             req.password,
             req.description,
             &auth.repo_scope(),

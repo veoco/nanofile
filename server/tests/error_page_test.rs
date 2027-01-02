@@ -117,7 +117,7 @@ async fn an_expired_share_link_says_so() {
             &serde_json::json!({
                 "repo_id": f.repo_id,
                 "path": "/",
-                "expire_days": -1,
+                "expire_days": 1,
             }),
         )
         .await;
@@ -126,6 +126,26 @@ async fn an_expired_share_link_says_so() {
         .as_str()
         .unwrap()
         .to_string();
+    // `expire_days: -1` is rejected now; move the stored deadline into the past.
+    let link = f
+        .server
+        .repos
+        .share_link
+        .find_by_token(&token)
+        .await
+        .unwrap()
+        .expect("share link row");
+    f.server
+        .repos
+        .share_link
+        .update_share_link_fields(
+            link.id,
+            None,
+            Some(Some(chrono::Utc::now().timestamp() - 1)),
+            None,
+        )
+        .await
+        .unwrap();
 
     let (status, body) = browse(&f, &format!("/d/{token}/")).await;
     assert_eq!(status, 404);

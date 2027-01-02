@@ -377,8 +377,8 @@ async fn test_share_link_expired() {
         .await;
     assert!(up.status().is_success());
 
-    // Create share link with negative expire_days (past expiry)
-    // expire_days=-1 → now - 86400, always expired
+    // Negative expire_days is rejected now, so create a valid link and move its
+    // stored deadline into the past to exercise expiry on both reads and pages.
     let resp = f
         .client
         .post_json(
@@ -387,13 +387,32 @@ async fn test_share_link_expired() {
             &serde_json::json!({
                 "repo_id": f.repo_id,
                 "path": "/temp.txt",
-                "expire_days": -1,
+                "expire_days": 1,
             }),
         )
         .await;
     assert_eq!(resp.status(), 200, "create share link failed");
     let body: serde_json::Value = resp.json().await.unwrap();
     let token = body["token"].as_str().unwrap().to_string();
+    let link = f
+        .server
+        .repos
+        .share_link
+        .find_by_token(&token)
+        .await
+        .unwrap()
+        .expect("share link row");
+    f.server
+        .repos
+        .share_link
+        .update_share_link_fields(
+            link.id,
+            None,
+            Some(Some(chrono::Utc::now().timestamp() - 1)),
+            None,
+        )
+        .await
+        .unwrap();
 
     let dl = f.client.get(&format!("/f/{}/", token), None).await;
     assert_eq!(dl.status(), 404, "expired link must return 404");

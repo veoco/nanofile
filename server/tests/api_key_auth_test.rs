@@ -992,13 +992,28 @@ async fn a_read_ceiling_cannot_manage_share_and_upload_links() {
         .post_json(
             "/api/v2.1/upload-links/",
             Some(&f.api_token),
-            &json!({"repo_id": f.repo_id, "path": "/", "expire_days": -1}),
+            &json!({"repo_id": f.repo_id, "path": "/", "expire_days": 1}),
         )
         .await
         .json()
         .await
         .unwrap();
     let expired_token = expired["token"].as_str().unwrap().to_string();
+    // `expire_days: -1` is rejected now; move the stored deadline into the past.
+    assert!(
+        f.server
+            .repos
+            .upload_link
+            .update(
+                &expired_token,
+                f.user_id,
+                Some(Some(chrono::Utc::now().timestamp() - 1)),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    );
     let resp = f
         .client
         .delete("/api/v2.1/upload-links/clean-invalid/", Some(&key))
