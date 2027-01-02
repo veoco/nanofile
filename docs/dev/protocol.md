@@ -215,8 +215,9 @@ These behaviours are deliberate, because an official client depends on them:
   still well formed.
 - Repo events use `path="/"` and an empty `name`, matching seahub; nanofile's own
   repo-rename events have no seahub equivalent and keep the new repo name.
-- Server-side merges with no conflict use the upstream description
-  `Auto merge by system`.
+- Server-side merges use the upstream description `Auto merge by system`,
+  including merges that produce a conflict; conflict commits additionally carry
+  `conflict: 1` and create the renamed conflict copy.
 
 ## Tests
 
