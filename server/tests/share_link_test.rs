@@ -1412,9 +1412,16 @@ async fn test_links_are_revoked_when_the_creator_is_deactivated() {
     );
 
     let svc = server::service::admin::AdminUserService::new(f.server.repos.clone());
-    svc.update_user(f.user_id, false, false, None)
-        .await
-        .expect("deactivation succeeds");
+    svc.update_user(
+        f.user_id,
+        server::service::admin::AdminUserUpdate {
+            is_admin: false,
+            is_active: false,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("deactivation succeeds");
 
     assert_eq!(
         f.client

@@ -4,6 +4,7 @@
 use crate::common;
 
 use common::TestServer;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::json;
 
 async fn admin_token(server: &TestServer, email: &str, password: &str) -> String {
@@ -13,6 +14,15 @@ async fn admin_token(server: &TestServer, email: &str, password: &str) -> String
         .as_str()
         .expect("login token")
         .to_string()
+}
+
+async fn find_user(server: &TestServer, email: &str) -> infra::entity::user::Model {
+    infra::entity::user::Entity::find()
+        .filter(infra::entity::user::Column::Email.eq(email))
+        .one(&*server.db)
+        .await
+        .expect("query user")
+        .expect("user row")
 }
 
 #[tokio::test]
@@ -209,5 +219,151 @@ async fn sysadmin_create_user_rejects_a_password_below_the_policy() {
     assert!(
         body.contains("Password must be at least 8 characters long."),
         "the banner must name the policy: {body}"
+    );
+}
+
+/// AUD-SEC-01: a rejected update must not apply any field. The old handler wrote
+/// `is_staff`/`is_active`/quota before it validated the password, so a 400 could
+/// still promote or deactivate the account.
+#[tokio::test]
+async fn admin_update_weak_password_has_no_side_effects() {
+    let server = TestServer::start().await;
+    common::create_test_admin(&server.db, "root@example.com", "password123").await;
+    common::create_test_user(&server.db, "user@example.com", "password123").await;
+    let admin = admin_token(&server, "root@example.com", "password123").await;
+    let user = admin_token(&server, "user@example.com", "password123").await;
+    let client = server.client();
+    let before = find_user(&server, "user@example.com").await;
+
+    // Weak password combined with promotion, deactivation, a quota change and a
+    // rename: every field must be rejected together.
+    let rejected = client
+        .put_json(
+            "/api/v2.1/admin/users/user@example.com/",
+            Some(&admin),
+            &json!({
+                "password": "short",
+                "is_staff": true,
+                "is_active": false,
+                "quota_total": 42,
+                "name": "Renamed",
+            }),
+        )
+        .await;
+    assert_eq!(rejected.status(), 400, "a weak password must be rejected");
+
+    let row = find_user(&server, "user@example.com").await;
+    assert!(!row.is_admin, "400 must not promote the account");
+    assert!(row.is_active, "400 must not deactivate the account");
+    assert_eq!(row.storage_quota, None, "400 must not change the quota");
+    assert_eq!(row.display_name, None, "400 must not change the name");
+    assert_eq!(
+        row.password_hash, before.password_hash,
+        "400 must not change the password hash"
+    );
+
+    // The account keeps its old permissions and its old token keeps working.
+    assert_eq!(
+        client
+            .get("/api/v2.1/admin/users/", Some(&user))
+            .await
+            .status(),
+        403,
+        "the user must not have been promoted"
+    );
+    assert_eq!(
+        client
+            .get("/api2/account/info/", Some(&user))
+            .await
+            .status(),
+        200,
+        "the old token must still authenticate an active account"
+    );
+    assert_eq!(
+        client
+            .login("user@example.com", "password123")
+            .await
+            .status(),
+        200,
+        "the old password must still work"
+    );
+}
+
+/// AUD-SEC-01: invalid quota/name/bool fields are rejected before any write, and
+/// a valid combined edit commits all fields together.
+#[tokio::test]
+async fn admin_update_validates_every_field_before_writing() {
+    let server = TestServer::start().await;
+    common::create_test_admin(&server.db, "root@example.com", "password123").await;
+    common::create_test_user(&server.db, "user@example.com", "password123").await;
+    let admin = admin_token(&server, "root@example.com", "password123").await;
+    let client = server.client();
+
+    for body in [
+        json!({"is_staff": true, "quota_total": -1}),
+        json!({"is_staff": true, "name": "bad/name"}),
+        json!({"is_staff": true, "is_active": "definitely-not-a-bool"}),
+        json!({"is_staff": true, "role": "superuser"}),
+    ] {
+        let resp = client
+            .put_json(
+                "/api/v2.1/admin/users/user@example.com/",
+                Some(&admin),
+                &body,
+            )
+            .await;
+        assert_eq!(
+            resp.status(),
+            400,
+            "invalid update must be rejected: {body}"
+        );
+        let row = find_user(&server, "user@example.com").await;
+        assert!(
+            !row.is_admin,
+            "no field may be written on rejection: {body}"
+        );
+    }
+
+    let accepted = client
+        .put_json(
+            "/api/v2.1/admin/users/user@example.com/",
+            Some(&admin),
+            &json!({
+                "password": "newpassword123",
+                "is_staff": true,
+                "quota_total": 12,
+                "name": "Renamed",
+            }),
+        )
+        .await;
+    assert_eq!(
+        accepted.status(),
+        200,
+        "a valid combined update must succeed"
+    );
+    let body: serde_json::Value = accepted.json().await.unwrap();
+    assert_eq!(body["is_staff"], true);
+    assert_eq!(body["name"], "Renamed");
+    assert_eq!(body["quota_total"], 12 * 1024 * 1024);
+
+    let row = find_user(&server, "user@example.com").await;
+    assert!(row.is_admin);
+    assert_eq!(row.storage_quota, Some(12 * 1024 * 1024));
+    assert_eq!(row.display_name.as_deref(), Some("Renamed"));
+    assert_ne!(
+        client
+            .login("user@example.com", "password123")
+            .await
+            .status(),
+        200,
+        "the old password must stop working"
+    );
+    assert_eq!(
+        client
+            .login("user@example.com", "newpassword123")
+            .await
+            .status(),
+        200,
+        "the new password must work"
     );
 }

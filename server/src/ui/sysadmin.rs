@@ -239,7 +239,15 @@ pub async fn update_user(
     let is_active = form.is_active.is_some();
 
     if let Err(e) = svc
-        .update_user(user_id, is_admin, is_active, storage_quota)
+        .update_user(
+            user_id,
+            crate::service::admin::AdminUserUpdate {
+                is_admin,
+                is_active,
+                storage_quota,
+                ..Default::default()
+            },
+        )
         .await
     {
         return render_sysadmin_error(&state, &user, e).await;

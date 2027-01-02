@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::AppState;
 use crate::handler::json_or_form::JsonOrForm;
 use crate::middleware::auth::AuthUser;
-use crate::service::admin::UserAdminInfo;
+use crate::service::admin::{AdminUserUpdate, UserAdminInfo};
 use crate::service::user::{effective_quota_total, primary_avatar_url};
 use base::error::AppError;
 
@@ -308,6 +308,8 @@ pub async fn update_user(
         .await?
         .ok_or_else(|| AppError::NotFound(format!("User {email} not found.")))?;
 
+    // Parse and validate every field, and hash a new password, before any
+    // database write. A rejected request must leave the account untouched.
     let is_admin = get_bool(&body, "is_staff", "is_staff")?.unwrap_or(existing.is_admin);
     let is_active = get_bool(&body, "is_active", "is_active")?.unwrap_or(existing.is_active);
     let quota_total = get_i64(&body, "quota_total", "quota_total")?;
@@ -316,33 +318,41 @@ pub async fn update_user(
         None => existing.storage_quota,
     };
     let name = validate_name(get_str(&body, "name"))?;
-    let password = get_str(&body, "password");
     validate_role(get_str(&body, "role"))?;
+    let password_hash = match get_str(&body, "password") {
+        Some(password) => {
+            let config = state.config();
+            crate::service::auth::password::validate_password(
+                &password,
+                config.auth.password_min_length,
+                config.auth.require_strong_password,
+            )
+            .map_err(AppError::BadRequest)?;
+            Some(
+                crate::service::auth::password::hash_password_async(
+                    password,
+                    config.auth.password_hash_iterations,
+                )
+                .await,
+            )
+        }
+        None => None,
+    };
 
-    // The service answers with the row it already read (plus the new flags), so
-    // only a changed display name needs another write; no read-back is needed.
-    let mut updated = svc
-        .update_user(existing.id, is_admin, is_active, storage_quota)
+    // Flags, quota, display name and password are one transaction in the
+    // service: the whole update succeeds or the account stays as it was.
+    let updated = svc
+        .update_user(
+            existing.id,
+            AdminUserUpdate {
+                is_admin,
+                is_active,
+                storage_quota,
+                display_name: name,
+                password_hash,
+            },
+        )
         .await?;
-    if let Some(name) = name {
-        svc.update_display_name(existing.id, name.clone()).await?;
-        apply_display_name(&mut updated, name);
-    }
-    if let Some(password) = password {
-        let config = state.config();
-        crate::service::auth::password::validate_password(
-            &password,
-            config.auth.password_min_length,
-            config.auth.require_strong_password,
-        )
-        .map_err(AppError::BadRequest)?;
-        let hash = crate::service::auth::password::hash_password_async(
-            password,
-            config.auth.password_hash_iterations,
-        )
-        .await;
-        svc.update_password(existing.id, hash).await?;
-    }
 
     let mut item = item_from_admin_info(&state, &updated);
     item["update_status_tip"] = Value::String(String::new());

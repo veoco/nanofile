@@ -2,12 +2,27 @@ use async_trait::async_trait;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    QuerySelect, Set, TransactionTrait,
 };
 use std::sync::Arc;
 
 use base::error::AppError;
 use infra::entity::user;
+
+/// The complete set of account fields an administrator update may change.
+///
+/// The caller validates and hashes first; the repository applies every field in
+/// one transaction so a failure cannot leave a partial update behind.
+#[derive(Debug, Clone, Default)]
+pub struct UserAccountUpdate {
+    pub is_admin: bool,
+    pub is_active: bool,
+    pub storage_quota: Option<i64>,
+    /// `None` leaves the display name untouched; `Some(None)` clears it.
+    pub display_name: Option<Option<String>>,
+    /// An already-validated password hash; `None` leaves the password untouched.
+    pub password_hash: Option<String>,
+}
 
 #[async_trait]
 pub trait UserRepository: Send + Sync {
@@ -50,6 +65,13 @@ pub trait UserRepository: Send + Sync {
         password_hash: String,
         email_verified: bool,
     ) -> Result<user::Model, AppError>;
+    /// Apply an administrator's account edit (flags, quota, display name and
+    /// password hash) in a single transaction; `None` when the account is gone.
+    async fn apply_account_update(
+        &self,
+        user_id: i32,
+        update: UserAccountUpdate,
+    ) -> Result<Option<user::Model>, AppError>;
 }
 
 pub struct DbUserRepository {
@@ -308,5 +330,39 @@ impl UserRepository for DbUserRepository {
         };
         let result = model.insert(self.db.as_ref()).await?;
         Ok(result)
+    }
+
+    async fn apply_account_update(
+        &self,
+        user_id: i32,
+        update: UserAccountUpdate,
+    ) -> Result<Option<user::Model>, AppError> {
+        let db = self.db.as_ref();
+        db.transaction(|txn| {
+            Box::pin(async move {
+                let Some(mut row) = user::Entity::find_by_id(user_id).one(txn).await? else {
+                    return Ok::<Option<user::Model>, sea_orm::DbErr>(None);
+                };
+                let mut active: user::ActiveModel = row.clone().into();
+                active.is_admin = Set(update.is_admin);
+                active.is_active = Set(update.is_active);
+                active.storage_quota = Set(update.storage_quota);
+                if let Some(name) = &update.display_name {
+                    active.display_name = Set(name.clone());
+                }
+                if let Some(hash) = &update.password_hash {
+                    active.password_hash = Set(hash.clone());
+                }
+                row = active.update(txn).await?;
+                Ok::<Option<user::Model>, sea_orm::DbErr>(Some(row))
+            })
+        })
+        .await
+        .map_err(|e: sea_orm::TransactionError<sea_orm::DbErr>| match e {
+            sea_orm::TransactionError::Connection(e) => {
+                AppError::internal(format!("account update transaction: {e}"))
+            }
+            sea_orm::TransactionError::Transaction(e) => AppError::from(e),
+        })
     }
 }

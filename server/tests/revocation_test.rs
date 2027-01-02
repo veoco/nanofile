@@ -526,9 +526,17 @@ async fn deactivating_an_account_revokes_outstanding_capability_tokens() {
 
     let svc = server::service::admin::AdminUserService::new(f.server.repos.clone())
         .with_token_manager(f.server.state.token_manager.clone());
-    svc.update_user(f.user_id, is_admin, false, storage_quota)
-        .await
-        .unwrap();
+    svc.update_user(
+        f.user_id,
+        server::service::admin::AdminUserUpdate {
+            is_admin,
+            is_active: false,
+            storage_quota,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     assert!(
         f.server.state.token_manager.validate(&token).is_none(),
@@ -765,7 +773,14 @@ async fn deactivation_revokes_credentials_and_reset_links() {
     f.server
         .state
         .admin_user_service()
-        .update_user(f.user_id, false, false, None)
+        .update_user(
+            f.user_id,
+            server::service::admin::AdminUserUpdate {
+                is_admin: false,
+                is_active: false,
+                ..Default::default()
+            },
+        )
         .await
         .expect("deactivate the account");
 
@@ -817,7 +832,14 @@ async fn deactivation_revokes_credentials_and_reset_links() {
     f.server
         .state
         .admin_user_service()
-        .update_user(f.user_id, false, true, None)
+        .update_user(
+            f.user_id,
+            server::service::admin::AdminUserUpdate {
+                is_admin: false,
+                is_active: true,
+                ..Default::default()
+            },
+        )
         .await
         .expect("reactivate the account");
     assert!(

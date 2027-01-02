@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::repository::Repositories;
+use crate::repository::user::UserAccountUpdate;
 use base::error::AppError;
 use infra::entity::user;
 
@@ -41,6 +42,20 @@ pub struct AdminAccount {
 pub struct UserDirectoryEntry {
     pub email: String,
     pub name: String,
+}
+
+/// A complete administrator edit of one account. Every field is parsed,
+/// validated and (for a password) hashed before the service is called, so the
+/// service applies the whole change in one transaction or not at all.
+#[derive(Debug, Clone, Default)]
+pub struct AdminUserUpdate {
+    pub is_admin: bool,
+    pub is_active: bool,
+    pub storage_quota: Option<i64>,
+    /// `None` leaves the display name unchanged; `Some(None)` clears it.
+    pub display_name: Option<Option<String>>,
+    /// An already-validated password hash.
+    pub password_hash: Option<String>,
 }
 
 fn admin_account(user: user::Model) -> AdminAccount {
@@ -220,14 +235,13 @@ impl AdminUserService {
         Ok(user_admin_info(created, usage))
     }
 
-    /// Update an account's flags and quota; returns the new row with its usage
-    /// (computed once, after the writes).
+    /// Apply an administrator's account edit atomically and return the updated
+    /// row with its usage. Every field is written in one transaction, so a
+    /// failure leaves the account exactly as it was.
     pub async fn update_user(
         &self,
         user_id: i32,
-        is_admin: bool,
-        is_active: bool,
-        storage_quota: Option<i64>,
+        update: AdminUserUpdate,
     ) -> Result<UserAdminInfo, AppError> {
         let old = self
             .repos
@@ -240,7 +254,7 @@ impl AdminUserService {
         // administrator can manage one. Demoting the owner would leave the
         // library nobody can administer, so require the administrator to revoke
         // the sharing first.
-        if old.is_admin && !is_admin && self.owns_shared_libraries(user_id).await? {
+        if old.is_admin && !update.is_admin && self.owns_shared_libraries(user_id).await? {
             return Err(AppError::BadRequest(
                 "revoke the library sharing before demoting this account".into(),
             ));
@@ -250,23 +264,35 @@ impl AdminUserService {
         // rows would let every old session, sync token and API key work again as
         // soon as the account is re-enabled, and an unused reset link would keep
         // offering account takeover for the rest of its TTL.
-        let was_active = Some(old.is_active);
+        let was_active = old.is_active;
 
-        self.repos.user.update_is_admin(user_id, is_admin).await?;
-        self.repos.user.update_is_active(user_id, is_active).await?;
-        self.repos
+        let updated = self
+            .repos
             .user
-            .update_storage_quota(user_id, storage_quota)
-            .await?;
+            .apply_account_update(
+                user_id,
+                UserAccountUpdate {
+                    is_admin: update.is_admin,
+                    is_active: update.is_active,
+                    storage_quota: update.storage_quota,
+                    display_name: update.display_name,
+                    password_hash: update.password_hash,
+                },
+            )
+            .await?
+            .ok_or_else(|| AppError::NotFound("user not found".into()))?;
+
         // Deactivating an account must revoke the anonymous links it created immediately.
         crate::service::sharing::share::invalidate_link_creator_cache(user_id, None);
         // The token-only endpoints (`/blks/`, `/upload-blks-api/`) authenticate
         // with an in-memory capability rather than a session; without this an
         // already-minted URL would keep working for its remaining TTL.
-        if !is_active && let Some(manager) = &self.token_manager {
+        if !updated.is_active
+            && let Some(manager) = &self.token_manager
+        {
             manager.revoke_user(user_id);
         }
-        if !is_active && was_active != Some(false) {
+        if was_active && !updated.is_active {
             crate::service::auth::token::revoke_all_credentials(
                 &self.repos,
                 self.token_manager.as_ref(),
@@ -276,14 +302,6 @@ impl AdminUserService {
             .await?;
         }
 
-        // Build the answer from the row already read (plus the new flags), so
-        // the caller does not have to read the account again; the display name
-        // is not part of this method and is only re-read if the caller changes
-        // it.
-        let mut updated = old;
-        updated.is_admin = is_admin;
-        updated.is_active = is_active;
-        updated.storage_quota = storage_quota;
         let usage = self.compute_usage(user_id).await?;
         Ok(user_admin_info(updated, usage))
     }
