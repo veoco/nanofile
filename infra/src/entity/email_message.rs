@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
-    /// `password_reset` | `new_device` | `api_key_created` | `new_login` | `test`.
+    /// `password_reset` | `email_verification` | `new_device` | `api_key_created` |
+    /// `new_login` | `test`. Kept as the stored identifier; the enum lives in
+    /// `service::mail::MailKind`.
     #[sea_orm(not_null)]
     pub kind: String,
     #[sea_orm(not_null)]

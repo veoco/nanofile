@@ -105,10 +105,13 @@ impl JobKey {
 /// reader's language rather than the name it was spawned with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ServiceKey {
-    /// Watches for the events that send mail.
+    /// Forwards repository HEAD updates to authenticated WebSocket subscribers.
+    /// It does not send mail and does not watch for mail-triggering events.
     EventListener,
-    /// Delivers the outbox, and retries what could not be delivered. A queue
-    /// insertion wakes it; the timer only paces retries.
+    /// Delivers the outbox, and retries temporarily failed deliveries whose
+    /// retry budget is not exhausted. A queue insertion wakes it; the timer only
+    /// paces retries. A terminally `failed` message is never picked up here; an
+    /// administrator requeues it by hand from the outbox.
     MailOutbox,
 }
 
