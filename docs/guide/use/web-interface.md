@@ -192,7 +192,7 @@ answering `400` when `search_path` is sent without a single library.
 
 When nothing is found the page shows a compact empty state: with filters active
 it offers **Clear filters**; otherwise it can focus the query box or clear the
-search. A one-line note below reminds you that a file uploaded or imported just
+search. A one-line note below reminds you that a file uploaded or synced just
 now may still be waiting for the index. A failed in-place filter refresh keeps
 the results already shown and offers a retry.
 

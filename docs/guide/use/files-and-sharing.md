@@ -21,6 +21,8 @@ library still allows downloads.
   go into the directory you are viewing.
 - A progress panel opens in the bottom-right corner. You can minimise it while the
   upload continues.
+- A `.zip` you upload is stored as an ordinary file. Nanofile does not extract
+  archives or import their contents; ZIP is used only for download archives.
 
 ### Download
 

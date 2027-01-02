@@ -34,7 +34,8 @@ running as the same user. The per-platform mechanisms and the probe are in
 - **Media thumbnails need `ffmpeg`.** Its path is `storage.ffmpeg_path`; saving it
   re-resolves that grant at once, so the next media request runs the binary you
   just configured. People tags and OCR on HEIC/HEIF/AVIF photos use the same
-  helper to decode the image first.
+  helper to decode the image first. The helper is `ffmpeg` only; `ffprobe` is
+  neither required nor called.
 - **On a host that cannot confine the helper, media thumbnails are off.** The media
   profile is the only one that executes an external program, so it requires the file
   and network protections, not just the resource bound. A host that refuses them —

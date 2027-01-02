@@ -65,7 +65,9 @@ within a 20-second budget per pass.
 HEIC, HEIF and AVIF photos are scanned too: the `image` crate cannot decode
 them, so the still is decoded through `storage.ffmpeg_path` first and only the
 decoded frame reaches the detector. Without a configured `ffmpeg` those files
-are skipped with a reason; configure one and the backfill picks them up.
+are skipped with a reason; configure one and the backfill picks them up. Unlike
+OCR, which records the missing decoder as a failed extraction and waits for its
+one-hour cooldown, a skipped face scan is retried as soon as a decoder exists.
 
 ## Corrections
 

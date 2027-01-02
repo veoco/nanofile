@@ -55,9 +55,9 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 
 **缩略图或预览不工作。** `[sandbox] enabled` 关着时这些功能一律不运行，也不会退回服务器进程内解析。见[沙盒](/zh/guide/admin/sandbox)。
 
-**媒体缩略图失败。** 需要 `ffmpeg`，路径由 `storage.ffmpeg_path` 指定。保存路径会立即重新解析这份授权。
+**媒体缩略图失败。** 需要 `ffmpeg`，路径由 `storage.ffmpeg_path` 指定。保存路径会立即重新解析这份授权。辅助程序只用 `ffmpeg`，不需要 `ffprobe`。
 
-**HEIC/HEIF/AVIF 图片被跳过。** 它们在做人物检测或 OCR 前要经媒体辅助进程解码。配置 `ffmpeg`；辅助进程可用后补扫会重试这些文件。
+**HEIC/HEIF/AVIF 图片被跳过。** 它们在做人物检测或 OCR 前要经媒体辅助进程解码。配置 `ffmpeg`。人脸扫描记为跳过，解码器可用后就会重试；OCR 记为提取失败，要等一小时失败冷却后才重试。
 
 ## 邮件
 
@@ -77,7 +77,7 @@ description: 排查启动、同步、搜索、媒体、邮件、上传与反向�
 4. `server.max_chunk_size_mb`——断点续传的单分块上限，默认 32 MiB；
 5. `storage.max_temp_uploads` 与 `storage.max_temp_upload_bytes`——在途可恢复上传的数量与总字节数。
 
-zip 上限不在这份清单里：它们只限制「打包下载」。
+zip 上限不在这份清单里：它们只限制「打包下载」。上传的压缩包不会被解压或导入；zip 只是当作普通文件保存。
 
 **单个大文件上传缓冲太多内存。** `server.max_chunk_size_mb` 限制单个断点续传分块（默认 32 MiB）。只有确实发送更大分块的客户端才需要调高。
 

@@ -78,7 +78,9 @@ the library, or use `POST /api/reindex/`).
 
 - PNG, JPEG, WebP, BMP, GIF, TIFF and ICO are decoded in the OCR worker.
 - HEIC, HEIF and AVIF are decoded to a still frame through the configured
-  `storage.ffmpeg_path` first; without `ffmpeg` those files are not OCR'd.
+  `storage.ffmpeg_path` first; without `ffmpeg` those files are not OCR'd, and
+  the file is recorded as a failed extraction that the backfill retries after its
+  one-hour cooldown. The helper is `ffmpeg` only; `ffprobe` is not required.
 - One image may be at most 32 MiB, and at most 300 text lines are recognised
   per image or PDF page. The text is capped at the same 8 MiB as document
   extraction.
@@ -149,8 +151,10 @@ the Seafile OCR feature or create the Seafile metadata records.
 - **A mixed PDF still lacks its scan pages.** It was indexed before OCR was
   enabled; re-index the library. Enabling OCR later only re-examines files
   the index had skipped.
-- **HEIC/AVIF images are not read.** Configure `storage.ffmpeg_path`; the
-  backfill retries those files once the helper is available.
+- **HEIC/AVIF images are not read.** Configure `storage.ffmpeg_path`. OCR records
+  the missing helper as a failed extraction and the backfill retries it after the
+  one-hour failure cooldown; a face scan is instead skipped and retried as soon as
+  a decoder exists. See [Sandbox](/guide/admin/sandbox).
 - **Everything is slow.** Lower `max_side`, raise `min_score`, or turn OCR off.
   A PDF scan stops at the 150-second soft deadline; the OCR worker is separate
   from document parsing and thumbnails, so it does not hold their permits while

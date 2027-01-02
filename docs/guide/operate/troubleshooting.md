@@ -103,11 +103,13 @@ do not run at all, and they do not fall back to parsing inside the server proces
 See [Sandbox](/guide/admin/sandbox).
 
 **Media thumbnails fail.** They need `ffmpeg`; its path is `storage.ffmpeg_path`.
-Saving the path re-resolves the grant immediately.
+Saving the path re-resolves the grant immediately. The helper is `ffmpeg` only;
+`ffprobe` is not required.
 
 **HEIC/HEIF/AVIF images are skipped.** They are decoded through the media helper
-before face detection or OCR. Configure `ffmpeg`; the backfill retries those files
-once the helper is available.
+before face detection or OCR. Configure `ffmpeg`. A face scan is recorded as
+skipped and retried as soon as a decoder exists; OCR records a failed extraction
+and retries only after its one-hour failure cooldown.
 
 ## Email
 
@@ -142,6 +144,8 @@ login page hides the create-account link. See
    total size of in-flight resumable uploads.
 
 The zip caps are not on this list: they only limit building a zip for download.
+Uploaded archives are never unpacked or imported; a zip you upload is stored as
+an ordinary file.
 
 **One large upload buffers too much memory.** `server.max_chunk_size_mb` caps a
 single resumable chunk (default 32 MiB). Raise it only for a client that really sends
