@@ -481,7 +481,9 @@ fb.what_is_link_for = "What is this link for?"
 fb.will_upload_current_dir = "They will be uploaded to the current directory"
 
 # Data pages (from template agent)
-activity.desc = "Recent file operations across your libraries."
+activity.desc = "Recent file operations in libraries you can access."
+activity.prev_page = "Newer"
+activity.next_page = "Older"
 activity.from = "from"
 activity.no_activity = "No activity recorded yet."
 activity.no_activity_hint = "Create, upload, rename, move, or delete files to see activity here."

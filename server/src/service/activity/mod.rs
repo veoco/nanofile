@@ -191,17 +191,112 @@ pub struct ActivityPageItem {
     pub merge_kept: bool,
 }
 
-/// Load the newest `limit` activities of one user for the Web UI. The library
-/// and author names are resolved with two batch queries instead of one lookup
-/// per row; `detail_limit` caps the detail names the page renders per activity.
+/// One page of the Web UI activity feed, scoped exactly like the
+/// `/api/v2.1/activities/` endpoint: every library the user owns or belongs to,
+/// plus the user's own history in libraries they have since left.
+pub struct ActivityPage {
+    pub items: Vec<ActivityPageItem>,
+    pub total: u64,
+    pub page: u32,
+    pub per_page: u32,
+    pub has_previous: bool,
+    pub has_next: bool,
+}
+
+/// Libraries the user may read: owned plus member libraries. Public libraries are
+/// deliberately not included — the feed is scoped to libraries the account owns or
+/// belongs to, just like the activity API.
+async fn readable_repo_ids(repos: &Repositories, user_id: i32) -> Result<Vec<String>, AppError> {
+    let mut repo_ids: Vec<String> = repos
+        .repo
+        .find_by_owner_id(user_id)
+        .await?
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    for m in &repos.member.find_by_user_id(user_id).await? {
+        if !repo_ids.contains(&m.repo_id) {
+            repo_ids.push(m.repo_id.clone());
+        }
+    }
+    Ok(repo_ids)
+}
+
+/// Load one page of the activity feed visible to a signed-in Web user.
+///
+/// This uses the same visibility rules as [`ActivityService::get_activities`]:
+/// activities in libraries the user owns or is a member of (filtered by the
+/// optional library and operator filters), plus the user's own operations in
+/// libraries they no longer belong to. The Web page and the API therefore show
+/// the same set of events for the same account.
 pub async fn load_activity_page(
     repos: &Repositories,
     user_id: i32,
-    limit: u64,
+    page: u32,
+    per_page: u32,
+    repo_id: Option<&str>,
+    op_user: Option<&str>,
+    detail_limit: usize,
+) -> Result<ActivityPage, AppError> {
+    let page = page.clamp(1, MAX_ACTIVITY_PAGE);
+    let per_page = per_page.clamp(1, MAX_ACTIVITY_PER_PAGE);
+    let offset = u64::from(page - 1) * u64::from(per_page);
+
+    let repo_ids = readable_repo_ids(repos, user_id).await?;
+    // An email that matches no user yields an empty page, as in the API.
+    let op_user_id = match op_user {
+        Some(email) => match repos.user.find_by_email(email).await? {
+            Some(u) => Some(u.id),
+            None => {
+                return Ok(ActivityPage {
+                    items: Vec::new(),
+                    total: 0,
+                    page,
+                    per_page,
+                    has_previous: page > 1,
+                    has_next: false,
+                });
+            }
+        },
+        None => None,
+    };
+
+    let activities = repos
+        .activity
+        .find_by_repo_ids_filtered(
+            repo_ids.clone(),
+            op_user_id,
+            repo_id,
+            offset,
+            u64::from(per_page),
+            Some(user_id),
+        )
+        .await?;
+    let total = repos
+        .activity
+        .count_by_repo_ids_filtered(repo_ids, op_user_id, repo_id, Some(user_id))
+        .await?;
+    let items = hydrate_activity_page(repos, &activities, detail_limit).await?;
+    let has_next = offset + (activities.len() as u64) < total;
+    Ok(ActivityPage {
+        items,
+        total,
+        page,
+        per_page,
+        has_previous: page > 1,
+        has_next,
+    })
+}
+
+/// Resolve library and author names for a page of summaries in two batch queries
+/// instead of one lookup per row; `detail_limit` caps the detail names kept per
+/// activity.
+async fn hydrate_activity_page(
+    repos: &Repositories,
+    activities: &[activity::Model],
     detail_limit: usize,
 ) -> Result<Vec<ActivityPageItem>, AppError> {
-    let activities = repos.activity.find_recent_by_user(user_id, limit).await?;
-    let displays = load_activity_displays(repos, &activities, detail_limit).await?;
+    let displays = load_activity_displays(repos, activities, detail_limit).await?;
 
     // Events repeat libraries and authors; look each distinct id up once.
     let mut seen_repos = HashSet::new();
@@ -232,7 +327,7 @@ pub async fn load_activity_page(
         .collect();
 
     let mut rows = Vec::with_capacity(activities.len());
-    for a in &activities {
+    for a in activities {
         let Some(display) = displays.get(&a.id) else {
             continue;
         };
@@ -281,18 +376,8 @@ impl ActivityService {
         let per_page = per_page.clamp(1, MAX_ACTIVITY_PER_PAGE);
         let offset = u64::from(page - 1) * u64::from(per_page);
 
-        let mut repo_ids: Vec<String> = repos
-            .repo
-            .find_by_owner_id(user_id)
-            .await?
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
-        for m in &repos.member.find_by_user_id(user_id).await? {
-            if !repo_ids.contains(&m.repo_id) {
-                repo_ids.push(m.repo_id.clone());
-            }
-        }
+        // Shared with the Web feed so the two surfaces cannot drift apart.
+        let mut repo_ids = readable_repo_ids(repos, user_id).await?;
         // A key bound to specific libraries must not learn about the others
         // through the activity feed.
         repo_ids.retain(|id| repo_scope.allows_read(id));

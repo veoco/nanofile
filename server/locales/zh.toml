@@ -481,7 +481,9 @@ fb.what_is_link_for = "这个链接用于什么？"
 fb.will_upload_current_dir = "它们将上传到当前目录"
 
 # Data pages (from template agent)
-activity.desc = "各资料库最近的文件操作。"
+activity.desc = "你可以访问的资料库中最近的文件操作。"
+activity.prev_page = "更新"
+activity.next_page = "更早"
 activity.from = "来自"
 activity.no_activity = "还没有动态记录。"
 activity.no_activity_hint = "创建、上传、重命名、移动或删除文件后，这里会显示动态。"

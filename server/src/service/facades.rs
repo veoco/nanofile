@@ -33,7 +33,6 @@ use crate::fs::zip::{ZipFileEntry, ZipLimits};
 use crate::i18n::I18n;
 use crate::indexer::TextIndexer;
 use crate::repository::Repositories;
-use crate::service::activity::ActivityPageItem;
 use crate::service::admin::tasks::RunsPage;
 use crate::service::api_key::{ApiKeyUpdate, ApiKeyView, CreatedApiKey, NewApiKey};
 use crate::service::auth::access_token::AccessTokenManager;
@@ -1013,8 +1012,15 @@ impl ActivityFacade {
     }
 
     delegate_async! {
-        load_activity_page(user_id: i32, limit: u64, detail_limit: usize)
-            -> Result<Vec<ActivityPageItem>, AppError> => crate::service::activity::load_activity_page
+        load_activity_page(
+            user_id: i32,
+            page: u32,
+            per_page: u32,
+            repo_id: Option<&str>,
+            op_user: Option<&str>,
+            detail_limit: usize,
+        ) -> Result<crate::service::activity::ActivityPage, AppError>
+            => crate::service::activity::load_activity_page
     }
 
     delegate_async! {

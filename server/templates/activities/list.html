@@ -77,4 +77,21 @@
     {% endfor %}
 </div>
 {% endif %}
+
+{% if has_previous || has_next %}
+<div class="flex items-center justify-between gap-2 mt-4">
+    {% if has_previous %}
+    <a href="/activities/?page={{ page - 1 }}{% if !filter_query.is_empty() %}&{{ filter_query }}{% endif %}" class="btn btn-line btn-sm">
+        {{ icons::icon_arrow_left("w-3.5 h-3.5") }}
+        {{ t.tr("activity.prev_page") }}
+    </a>
+    {% else %}<span></span>{% endif %}
+    {% if has_next %}
+    <a href="/activities/?page={{ page + 1 }}{% if !filter_query.is_empty() %}&{{ filter_query }}{% endif %}" class="btn btn-line btn-sm">
+        {{ t.tr("activity.next_page") }}
+        {{ icons::icon_arrow_right("w-3.5 h-3.5") }}
+    </a>
+    {% else %}<span></span>{% endif %}
+</div>
+{% endif %}
 {% endblock %}

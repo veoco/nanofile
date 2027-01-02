@@ -4,6 +4,7 @@ use common::TestFixture;
 use common::create_test_user;
 use common::sync_commit;
 use reqwest::Method;
+use sea_orm::ActiveModelTrait;
 use sea_orm::ColumnTrait;
 use sea_orm::ConnectionTrait;
 use sea_orm::DatabaseBackend;
@@ -2094,5 +2095,206 @@ async fn concurrent_creates_are_all_aggregated() {
         detail.len(),
         CALLS,
         "an aggregated activity item was lost: {detail:?}"
+    );
+}
+
+/// Log a Web UI session for `email`.
+async fn ui_login(base_url: &str, email: &str, password: &str) -> reqwest::Client {
+    let client = reqwest::Client::builder()
+        .cookie_store(true)
+        .build()
+        .unwrap();
+    let resp = client
+        .post(format!("{base_url}/accounts/login/"))
+        .form(&[("email", email), ("password", password)])
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        resp.status() == 302 || resp.status() == 200,
+        "login for {email} failed with {}",
+        resp.status()
+    );
+    client
+}
+
+/// AUD-UI-01: the Web activity page uses the same library visibility as the
+/// activity API. A member of a shared library sees other members' operations,
+/// not only their own; a non-member sees none of them.
+#[tokio::test]
+async fn test_ui_activities_page_shows_accessible_library_activity() {
+    let f = TestFixture::new().await;
+    let (user2_id, api_token2) = create_second_user(&f).await;
+    common::add_repo_member(&f.server.db, &f.repo_id, user2_id, "rw").await;
+    let _outsider_id = create_test_user(&f.server.db, "outsider@test.com", "password3").await;
+
+    let resp = f
+        .client
+        .upload_file(&f.api_token, &f.repo_id, "/", "owner-file.txt", b"owner")
+        .await;
+    assert_eq!(resp.status(), 200);
+    let resp = f
+        .client
+        .upload_file(&api_token2, &f.repo_id, "/", "member-file.txt", b"member")
+        .await;
+    assert_eq!(resp.status(), 200);
+
+    // The member's page shows the owner's upload and their own, like the API.
+    let member = ui_login(&f.server.base_url, "user2@test.com", "password2").await;
+    let html = member
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("owner-file.txt"),
+        "a member must see the owner's activity in the shared library"
+    );
+    assert!(
+        html.contains("member-file.txt"),
+        "a member must see their own activity too"
+    );
+    assert!(
+        html.contains(&f.email),
+        "the page names the member who performed the operation"
+    );
+
+    // The owner's page shows the member's upload as well.
+    let owner = ui_login(&f.server.base_url, &f.email, &f.password).await;
+    let html = owner
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains("member-file.txt"),
+        "the owner must see the member's activity"
+    );
+
+    // The API for the same member reports the same library events.
+    let resp = f
+        .client
+        .get("/api/v2.1/activities/?per_page=100", Some(&api_token2))
+        .await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    let paths: Vec<&str> = body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|ev| ev["path"].as_str())
+        .collect();
+    assert!(paths.contains(&"/owner-file.txt"), "{paths:?}");
+    assert!(paths.contains(&"/member-file.txt"), "{paths:?}");
+
+    // A signed-in user with no access to the library sees none of it.
+    let outsider = ui_login(&f.server.base_url, "outsider@test.com", "password3").await;
+    let html = outsider
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!html.contains("owner-file.txt"), "outsider must not see it");
+    assert!(
+        !html.contains("member-file.txt"),
+        "outsider must not see it"
+    );
+}
+
+/// AUD-UI-01: the Web feed paginates over the visible set instead of stopping
+/// at a fixed 50 rows, and accepts the same repo_id/op_user filters as the API.
+#[tokio::test]
+async fn test_ui_activities_page_paginates_and_filters() {
+    let f = TestFixture::new().await;
+    let now = chrono::Utc::now().timestamp();
+    for i in 0..30i32 {
+        infra::entity::activity::ActiveModel {
+            id: sea_orm::NotSet,
+            repo_id: Set(f.repo_id.clone()),
+            commit_id: Set("0000000000000000000000000000000000000000".to_string()),
+            op_type: Set("create".to_string()),
+            obj_type: Set("file".to_string()),
+            path: Set(format!("/bulk-{i}.txt")),
+            old_path: Set(None),
+            user_id: Set(f.user_id),
+            created_at: Set(now + 100 + i as i64),
+            detail: Set("{}".to_string()),
+            item_count: Set(0),
+            group_kind: Set("session".to_string()),
+        }
+        .insert(f.server.db.as_ref())
+        .await
+        .unwrap();
+    }
+
+    let owner = ui_login(&f.server.base_url, &f.email, &f.password).await;
+    let page1 = owner
+        .get(format!("{}/activities/", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page1.contains("bulk-29.txt"), "newest event is on page 1");
+    assert!(page1.contains("page=2"), "page 1 links to the next page");
+    assert!(
+        !page1.contains("bulk-0.txt"),
+        "the oldest bulk event is beyond the first page"
+    );
+
+    let page2 = owner
+        .get(format!("{}/activities/?page=2", f.server.base_url))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(page2.contains("bulk-0.txt"), "page 2 reaches older events");
+    assert!(page2.contains("page=1"), "page 2 links back to page 1");
+    assert!(
+        !page2.contains("bulk-29.txt"),
+        "the newest event is not repeated on page 2"
+    );
+
+    // Filters are accepted on the page just like on the API.
+    let filtered = owner
+        .get(format!(
+            "{}/activities/?repo_id=missing-library",
+            f.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!filtered.contains("bulk-29.txt"));
+
+    let by_operator = owner
+        .get(format!(
+            "{}/activities/?op_user=test%40example.com",
+            f.server.base_url
+        ))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(by_operator.contains("bulk-29.txt"));
+    assert!(
+        by_operator.contains("activities/?page=2&op_user=test%40example.com"),
+        "pagination links keep the active filter"
     );
 }

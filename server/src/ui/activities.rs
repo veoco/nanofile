@@ -1,7 +1,11 @@
 //! Web UI file activities page.
 use crate::filters;
 use askama::Template;
-use axum::{extract::State, response::Html};
+use axum::{
+    extract::{Query, State},
+    response::Html,
+};
+use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::AppState;
@@ -9,6 +13,21 @@ use crate::i18n::I18n;
 use base::error::AppError;
 
 use super::auth_extractor::WebUser;
+
+/// Events per page on `/activities/`. The API defaults to 25 as well, so the two
+/// surfaces paginate alike; the API ceiling (`MAX_ACTIVITY_PER_PAGE`) still applies.
+pub const ACTIVITY_PAGE_SIZE: u32 = 25;
+
+/// Detail rows rendered per activity on the page; the full list stays available
+/// through the API.
+const ACTIVITY_PAGE_DETAIL_LIMIT: usize = 4;
+
+#[derive(Deserialize, Default)]
+pub struct ActivityPageQuery {
+    pub page: Option<u32>,
+    pub repo_id: Option<String>,
+    pub op_user: Option<String>,
+}
 
 #[derive(Template)]
 #[template(path = "activities/list.html")]
@@ -22,6 +41,14 @@ pub struct ActivitiesTemplate {
     pub left_panel_repos: Vec<crate::service::repo::service::LeftPanelRepo>,
     pub sharing_enabled: bool,
     pub current_repo_id: Option<String>,
+    /// 1-based page number.
+    pub page: u32,
+    pub has_previous: bool,
+    pub has_next: bool,
+    /// Total events matching the current filters (all pages).
+    pub total: u64,
+    /// Encoded `repo_id`/`op_user` filter query, empty when neither is set.
+    pub filter_query: String,
 }
 
 pub struct ActivityView {
@@ -116,17 +143,41 @@ fn operation_label(t: &I18n, op_type: &str, obj_type: &str, count: usize) -> Str
     }
 }
 
-/// GET /activities/ — list file activity history.
+/// GET /activities/ — file activity across the libraries the signed-in user can
+/// access, matching the `/api/v2.1/activities/` feed. Optional `repo_id` and
+/// `op_user` filters and `page` pagination mirror the API's query parameters.
 pub async fn activities_page(
     user: WebUser,
     State(state): State<Arc<AppState>>,
+    Query(query): Query<ActivityPageQuery>,
 ) -> Result<Html<String>, AppError> {
-    // The service resolves the library and author names in batch; the page keeps
-    // labels, avatars and layout. The row renders at most four names.
-    let rows = state
+    let repo_filter = query
+        .repo_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let op_user_filter = query
+        .op_user
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let page = query.page.unwrap_or(1);
+
+    // The service resolves visibility, paging, the library and author names in
+    // batch; the page keeps labels, avatars and layout. The row renders at most
+    // four names.
+    let result = state
         .activity_service()
-        .load_activity_page(user.user_id, 50, 4)
+        .load_activity_page(
+            user.user_id,
+            page,
+            ACTIVITY_PAGE_SIZE,
+            repo_filter,
+            op_user_filter,
+            ACTIVITY_PAGE_DETAIL_LIMIT,
+        )
         .await?;
+    let rows = result.items;
 
     let t = I18n::get(user.language.as_deref());
 
@@ -219,6 +270,14 @@ pub async fn activities_page(
     }
 
     let ctx = crate::ui::ctx::build_page_ctx(&state, &user).await?;
+    let mut filter_pairs: Vec<(&str, &str)> = Vec::new();
+    if let Some(repo_id) = repo_filter {
+        filter_pairs.push(("repo_id", repo_id));
+    }
+    if let Some(op_user) = op_user_filter {
+        filter_pairs.push(("op_user", op_user));
+    }
+    let filter_query = serde_urlencoded::to_string(&filter_pairs).unwrap_or_default();
     let tpl = ActivitiesTemplate {
         urls: ctx.urls,
         t: ctx.t,
@@ -229,6 +288,11 @@ pub async fn activities_page(
         left_panel_repos: ctx.left_panel_repos,
         sharing_enabled: ctx.sharing_enabled,
         current_repo_id: None,
+        page: result.page,
+        has_previous: result.has_previous,
+        has_next: result.has_next,
+        total: result.total,
+        filter_query,
     };
 
     let html = tpl
