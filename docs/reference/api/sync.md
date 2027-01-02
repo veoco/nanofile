@@ -28,6 +28,10 @@ library's URL is `403`, as is an expired token or one whose account is no longer
 active. `protocol-version` and `head-commits-multi` need no credentials (see
 below).
 
+An API key with `sync.read` may call the read-only POST endpoints — `pack-fs`,
+`check-fs` and `check-blocks` — as well as the GET endpoints; mutating endpoints
+require `sync.write`. The key remains limited to its bound libraries.
+
 ## Status codes
 
 Besides the usual codes, the daemon depends on these:
@@ -243,6 +247,10 @@ for the caller's own locks and `0` otherwise.
 An invalid or revoked token produces an entry with an empty `locked_files`
 list rather than a `444` error.
 
+This endpoint needs no authentication header, so it accepts at most 1000 entries
+and 1 MiB of JSON per request (over the entry cap: `400`; over the body cap:
+`413`), with its own per-address budget of 120 requests per minute (`429`).
+
 ## Folder permissions {#post-seafhttp-repo-folder-perm}
 
 `POST /seafhttp/repo/folder-perm`
@@ -254,6 +262,10 @@ Body: a JSON array of `{"repo_id", "token", "ts"}` entries.
 Nanofile has no per-folder shares, so the only entry is the root permission and
 `group_perms` is always empty. An invalid token yields empty permission lists
 rather than an error.
+
+Like `locked-files`, this anonymous endpoint accepts at most 1000 entries and
+1 MiB of JSON per request (`400`/`413`), with its own per-address budget of 120
+requests per minute (`429`).
 
 ## Accessible libraries {#get-seafhttp-accessible-repos}
 

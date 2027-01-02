@@ -15,6 +15,8 @@
 
 同步令牌构造上绑定一个资料库。把令牌用在另一个资料库的 URL 上返回 `403`，过期令牌或账号不再活跃也一样。`protocol-version` 与 `head-commits-multi` 不需要凭据（见下）。
 
+带 `sync.read` 的 API 密钥除了 GET，还可以调用只读 POST 端点——`pack-fs`、`check-fs` 与 `check-blocks`；写端点需要 `sync.write`。密钥仍受其绑定的资料库范围限制。
+
 ## 状态码
 
 除常规状态码外，守护进程依赖这些：
@@ -165,6 +167,8 @@
 
 **响应 `200`** —— `{"repo_id", "ts", "locked_files": [{"path", "by_me"}]}` 数组，`by_me` 为 `1` 表示自己加的锁，`0` 表示别人。
 
+该端点不要求认证头，因此每个请求最多接受 1000 个条目和 1 MiB JSON（超过条目上限返回 `400`，超过请求体上限返回 `413`），并按来源地址各自拥有每分钟 120 次的预算（超出返回 `429`）。
+
 ## 目录权限 {#post-seafhttp-repo-folder-perm}
 
 `POST /seafhttp/repo/folder-perm`
@@ -172,6 +176,8 @@
 请求体：`{"repo_id", "token", "ts"}` 条目的 JSON 数组。
 
 **响应 `200`** —— `{"repo_id", "ts", "user_perms": [{"path": "/", "permission": "rw"}], "group_perms": []}` 数组。Nanofile 没有目录级分享，所以只有根权限一项，`group_perms` 永远为空。令牌无效时返回空权限列表而不是错误。
+
+与 `locked-files` 一样，这个匿名端点每个请求最多接受 1000 个条目和 1 MiB JSON（`400`/`413`），并按来源地址各自拥有每分钟 120 次的预算（`429`）。
 
 ## 可访问的资料库 {#get-seafhttp-accessible-repos}
 
